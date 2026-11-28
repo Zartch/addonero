@@ -1570,9 +1570,9 @@ _P2 = [_au(4, 200, 1, 10, "LONG"), _au(5, 100, 1, 55, "VERY_LONG"),
        _au(10, 300, 15, 5, "LONG", True), _au(12, 300, 7, 4, "VERY_LONG", True)]
 # clasificación pura
 _c = API.classify(API.as_live(_P1), API.as_live(_P2))
-check(_c[100] == {"new": 1, "sold": 1, "expired": 1, "cancelled": 1, "partial": 0},
+check(_c[100] == {"new": 1, "sold": 1, "expired": 1, "cancelled": 1, "partial": 0, "resold": 0},
       f"API: desaparecidas: SHORT → caducada, cara → cancelada, barata → vendida ({_c.get(100)})")
-check(_c[300] == {"new": 7, "sold": 0, "expired": 0, "cancelled": 10, "partial": 5},
+check(_c[300] == {"new": 7, "sold": 0, "expired": 0, "cancelled": 10, "partial": 5, "resold": 0},
       f"API: materiales: baja de cantidad = compra parcial; la cara que desaparece con la barata aún viva = cancelada ({_c.get(300)})")
 # fase 5: se compra primero lo más barato, y cada variante de equipo es un producto distinto
 _av = lambda i, price, bonus=None: {"id": i, "item": dict({"id": 500}, **({"bonus_lists": bonus} if bonus else {})),
@@ -2153,11 +2153,14 @@ _c8 = API.open_api(_a8); API.set_house(_c8, 111, "Casa de subastas de la Alianza
 _lv8 = [_au(1, 100, 5, 50, "LONG"), _au(2, 100, 5, 50, "LONG")]
 for _k in range(28):       # 28 fotos seguidas que caen en tres fechas: poco más de un día de medición
     API.ingest(_c8, 111, _ts(20, 22, 23) + _k * 3600, _lv8)
-    _lv8 = [_lv8[1], _au(100 + _k, 100, 5, 60 + _k, "LONG")]      # se vende la barata y entra otra más cara
+    # se vende la barata y entra otra más cara, con otra cantidad (la misma cantidad más cara sería reventa)
+    _lv8 = [_lv8[1], _au(100 + _k, 100, 6 + _k, 60 + _k, "LONG")]
 _r8, _cov8 = API.move_rates(_c8, 111, _ts(22, 2, 0))
 check(1.0 < _cov8 < 1.3, f"API: los días medidos son tiempo medido, no fechas distintas ({_cov8})")
 _t8 = API.turnover(_c8, 111, _ts(22, 2, 0))
-check(_t8 is not None and abs(_t8 - 12) < 0.01, f"API: rotación de la casa = vendidas al día entre lo que hay a la venta ({_t8})")
+# 27 intervalos de 1 h: se van la 1 y la 2 (5 cada una) y las nuevas de 6 a 30; a la venta, las dos últimas (31 y 32)
+_t8x = (10 + sum(range(6, 31))) / (27 / 24) / (31 + 32)
+check(_t8 is not None and abs(_t8 - _t8x) < 0.01, f"API: rotación de la casa = vendidas al día entre lo que hay a la venta ({_t8} / {_t8x})")
 def _cal8(**kw):
     _c8.execute("INSERT OR REPLACE INTO meta VALUES ('api_calibration_111', ?)", (json.dumps(kw),)); _c8.commit()
     return API.is_calibrated(_c8, 111)
@@ -2173,7 +2176,34 @@ _x = _rl(_o, [_o[1], _au(3, 100, 5, 950, "LONG")])
 check(_x["sold"] == 0 and _x["cancelled"] == 5 and _x["new"] == 5,
       f"recolocación: reaparece la misma cantidad un 5 % más barata: cancelada ({_x})")
 check(_rl(_o, [_o[1], _au(3, 100, 5, 1000, "LONG")])["sold"] == 0, "recolocación: al mismo precio, también")
-check(_rl(_o, [_o[1], _au(3, 100, 5, 1100, "LONG")])["sold"] == 5, "recolocación: si lo nuevo es más caro, fue una venta")
+_x = _rl(_o, [_o[1], _au(3, 100, 5, 1100, "LONG")])
+check(_x["sold"] == 0 and _x["resold"] == 5,
+      f"reventa: la barata desaparece y la misma cantidad reaparece más cara: sigue en el mercado, no es demanda ({_x})")
+check(_rl(_o, [_o[1], _au(3, 100, 5, 3500, "LONG")])["sold"] == 5,
+      "reventa: a más de 3 veces el precio es otra subasta: fue una venta")
+check(_rl([_au(1, 100, 1, 1000, "LONG")], [_au(3, 100, 1, 1100, "LONG")])["sold"] == 1,
+      "reventa: una sola unidad que reaparece más cara cuenta como venta (puede ser otro vendedor)")
+_o20 = [_au(1, 100, 20, 1000, "LONG"), _au(2, 100, 5, 1500, "LONG")]
+_x = _rl(_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1000, "LONG") for k in range(4)])
+check(_x["cancelled"] == 20 and _x["sold"] == 0, f"recolocación: un lote de 20 que reaparece en 4 de 5 al mismo precio ({_x})")
+_x = _rl(_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1200, "LONG") for k in range(4)])
+check(_x["resold"] == 20 and _x["sold"] == 0, f"reventa: el lote de 20 reaparece partido y más caro ({_x})")
+_x = _rl(_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1000, "LONG") for k in range(3)])
+check(_x["sold"] == 20, f"lotes partidos: si no suman lo mismo, no emparejan ({_x})")
+_x = _rl(_o, [_o[1], _au(3, 100, 5, 950, "LONG"), _au(4, 100, 5, 1200, "LONG")])
+check(_x["cancelled"] == 5 and _x["resold"] == 0, f"si encajan recolocación y reventa, gana la recolocación ({_x})")
+def _tot_ok(prev, cur):
+    """Control del total: lo que había + lo nuevo − lo que hay = lo que se ha ido, por categorías."""
+    P, C = API.as_live(prev), API.as_live(cur)
+    mv = API.classify(P, C)
+    for item, m in mv.items():
+        had = sum(v[1] for v in P.values() if v[0] == item); now = sum(v[1] for v in C.values() if v[0] == item)
+        if had + m["new"] - now != m["sold"] + m["resold"] + m["cancelled"] + m["expired"] + m["partial"]:
+            return False
+    return True
+check(all(_tot_ok(a, b) for a, b in [(_P1, _P2), (_o, [_o[1], _au(3, 100, 5, 1100, "LONG")]),
+                                      (_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1200, "LONG") for k in range(4)])]),
+      "control del total: cada unidad que se va cuenta en una sola categoría")
 check(_rl(_o, [_o[1], _au(3, 100, 4, 950, "LONG")])["sold"] == 5, "recolocación: con otra cantidad, fue una venta")
 check(_rl(_o, [_o[1], _au(3, 100, 5, 500, "LONG")])["sold"] == 5, "recolocación: a mitad de precio no es la misma subasta")
 _o2 = [_au(1, 100, 5, 1000, "LONG"), _au(2, 100, 5, 1000, "LONG"), _au(9, 100, 5, 1500, "LONG")]
@@ -2183,7 +2213,7 @@ check(_x["sold"] == 5 and _x["cancelled"] == 5, f"recolocación: cada subasta nu
 check(API.rule_since(_c8) == 0, "regla: un archivo nuevo la lleva desde la primera foto")
 _c8.execute("UPDATE meta SET value=? WHERE key='api_rule_t'", (str(_ts(21, 20, 23)),)); _c8.commit()
 _r8b, _cov8b = API.move_rates(_c8, 111, _ts(22, 2, 0))
-check(0.2 < _cov8b < 0.3 and abs(_r8b[100]["sold"] - _r8[100]["sold"]) < 0.01,
+check(0.2 < _cov8b < 0.3 and abs(_r8b[100]["sold"] - sum(range(25, 31)) / _cov8b) < 0.01,    # las 6 últimas: de 25 a 30
       f"regla: solo cuentan las fotos clasificadas con ella ({_cov8b} días)")
 _c8.execute("DELETE FROM meta WHERE key='api_rule_t'"); _c8.commit()
 check(API.move_rates(_c8, 111, _ts(22, 2, 0)) == ({}, 0), "regla: un archivo de antes, sin fotos nuevas, no da ventas por día")

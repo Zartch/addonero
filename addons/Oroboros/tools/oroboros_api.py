@@ -56,6 +56,7 @@ MV_PERCENT = 0.15                # valor de mercado: media del 15 % más barato 
 KEEP_DAYS = 14                   # api_item_hour en detalle; las semanas más viejas pasan a api_band_week
 MAX_GAP = 90 * 60                # más de 90 min entre fotos: no se clasifica (hueco)
 RELIST_DROP = 0.20               # recolocación: la misma cantidad reaparece hasta un 20 % más barata
+RESOLD_MAX = 3.0                 # reventa: la misma cantidad reaparece más cara, hasta 3 veces el precio
 TIME_LEFT = {"SHORT": 0, "MEDIUM": 1, "LONG": 2, "VERY_LONG": 3}
 
 SCHEMA = """
@@ -306,17 +307,60 @@ def as_live(auctions):
     return out
 
 
-def classify(prev, cur, gap=False):
+def _take(entries, q, lo, hi, nearest_high):
+    """Empareja una subasta desaparecida de `q` unidades con subastas nuevas (`entries`: [precio, cantidad,
+    usada]) de precio entre lo y hi: primero una sola de la misma cantidad y, si no, un lote partido (varias al
+    mismo precio por unidad que suman exactamente q). nearest_high: se prueban antes los precios más altos del
+    rango (recolocación, que baja hacia p) o los más bajos (reventa, que sube desde p). Marca las usadas."""
+    ok = [e for e in entries if not e[2] and lo <= e[0] <= hi]
+    ok.sort(key=lambda e: -e[0] if nearest_high else e[0])
+    for e in ok:
+        if e[1] == q:
+            e[2] = True
+            return True
+    for price in sorted({e[0] for e in ok}, reverse=nearest_high):
+        got, picked = 0, []
+        for e in sorted((e for e in ok if e[0] == price), key=lambda e: -e[1]):
+            if got + e[1] <= q:
+                got += e[1]
+                picked.append(e)
+        if got == q and len(picked) > 1:
+            for e in picked:
+                e[2] = True
+            return True
+    return False
+
+
+def _rematch(entries, q, p):
+    """¿Qué fue de una barata desaparecida? «cancelled» si reaparece igual o algo más barata (su dueño la
+    recolocó), «resold» si reaparece más cara hasta RESOLD_MAX veces (la compró alguien para revenderla, o el
+    dueño la subió: sigue en el mercado) o None (vendida de verdad). La recolocación gana si encajan las dos.
+    Una sola unidad no pasa a reventa: que aparezca otra algo más cara es lo normal (otro vendedor) y no hay
+    cantidad que las relacione."""
+    if not entries:
+        return None
+    if _take(entries, q, p * (1 - RELIST_DROP), p, True):
+        return "cancelled"
+    if q > 1 and _take(entries, q, p * (1 + 1e-9), p * RESOLD_MAX, False):
+        return "resold"
+    return None
+
+
+def _classify(prev, cur, gap=False):
     """Movimientos por objeto entre dos fotos ({id: (objeto, cantidad, precio, tl, variante)}).
-    Devuelve {objeto: {new, sold, expired, cancelled, partial}} (y «gap» si hay hueco), en unidades.
+    Devuelve (movimientos, vendidas, nuevas sin emparejar):
+      movimientos: {objeto: {new, sold, expired, cancelled, partial, resold}} (y «gap» si hay hueco), en unidades;
+      vendidas: [(objeto, variante, cantidad, precio)] de las dadas por vendidas (para mirarlas en la foto siguiente);
+      nuevas sin emparejar: {(objeto, variante): [(precio, cantidad)]}.
 
     Una subasta que desaparece cuenta como vendida solo si era barata (≤ mínimo × CHEAP) y no sigue
     viva ninguna más barata del mismo objeto y variante: quien compra, compra primero lo más barato,
     así que si la barata sigue ahí, la otra la retiró su dueño (cancelada).
 
-    Recolocación: si en la misma foto aparece otra subasta del mismo objeto y variante, con la misma
-    cantidad y a un precio igual o algo más bajo (hasta RELIST_DROP), es su dueño bajando el precio y
-    cuenta como cancelada. Cada subasta nueva empareja con una sola desaparecida."""
+    Recolocación: si en la misma foto aparece la misma cantidad del mismo objeto y variante (en una subasta o en
+    un lote partido al mismo precio por unidad) a un precio igual o algo más bajo (hasta RELIST_DROP), es su
+    dueño bajando el precio y cuenta como cancelada. Reventa: si reaparece más cara (hasta RESOLD_MAX veces), las
+    unidades siguen en el mercado: «resold», no es demanda. Cada subasta nueva empareja con una sola desaparecida."""
     key = lambda v: (v[0], v[4] if len(v) > 4 else "")
     mins, alive = {}, {}
     for aid, v in prev.items():
@@ -327,13 +371,12 @@ def classify(prev, cur, gap=False):
             mins[k] = p
         if aid in cur and (k not in alive or p < alive[k]):
             alive[k] = p
-    fresh = defaultdict(list)          # (objeto, variante, cantidad) → precios de las subastas nuevas
+    fresh = defaultdict(list)          # (objeto, variante) → [precio, cantidad, usada] de las subastas nuevas
     for aid, v in cur.items():
         if aid not in prev and v[2] is not None:
-            fresh[(*key(v), v[1])].append(v[2])
-    for ps in fresh.values():
-        ps.sort(reverse=True)
-    out = defaultdict(lambda: {"new": 0, "sold": 0, "expired": 0, "cancelled": 0, "partial": 0})
+            fresh[key(v)].append([v[2], v[1], False])
+    out = defaultdict(lambda: {"new": 0, "sold": 0, "expired": 0, "cancelled": 0, "partial": 0, "resold": 0})
+    gone = []
     # de cara a barata: la más cara desaparecida empareja antes con su recolocación
     for aid, v in sorted(prev.items(), key=lambda kv: -(kv[1][2] or 0)):
         item, q, p, tl = v[:4]
@@ -347,12 +390,9 @@ def classify(prev, cur, gap=False):
             elif p is None or p > mins[k2] * CHEAP or (k2 in alive and p > alive[k2]):
                 k = "cancelled"
             else:
-                k = "sold"
-                ps = fresh.get((*k2, q))
-                j = next((i for i, np_ in enumerate(ps or ()) if p * (1 - RELIST_DROP) <= np_ <= p), None)
-                if j is not None:
-                    ps.pop(j)
-                    k = "cancelled"            # recolocada: misma cantidad, mismo precio o algo menos
+                k = _rematch(fresh.get(k2), q, p) or "sold"
+                if k == "sold":
+                    gone.append((item, k2[1], q, p))
             o = out[item]
             o[k] = o.get(k, 0) + q
         elif nxt[1] < q:
@@ -364,6 +404,24 @@ def classify(prev, cur, gap=False):
     for aid, v in cur.items():
         if aid not in prev:
             out[v[0]]["new"] += v[1]
+    left = {k: [(e[0], e[1]) for e in es if not e[2]] for k, es in fresh.items()}
+    return dict(out), gone, {k: v for k, v in left.items() if v}
+
+
+def classify(prev, cur, gap=False):
+    """Movimientos por objeto entre dos fotos: lo primero que devuelve _classify (ver allí las reglas)."""
+    return _classify(prev, cur, gap)[0]
+
+
+def match_late(gone, fresh_left):
+    """Las dadas por vendidas en la foto anterior (`gone`, como las devuelve _classify) que reaparecen en esta
+    entre las nuevas sin emparejar: {objeto: {"resold": u, "cancelled": u}}. Mismas reglas que _classify."""
+    pool = {k: [[p, q, False] for p, q in v] for k, v in (fresh_left or {}).items()}
+    out = defaultdict(lambda: {"resold": 0, "cancelled": 0})
+    for item, var, q, p in sorted(gone or (), key=lambda g: -g[3]):
+        k = _rematch(pool.get((item, var)), q, p)
+        if k:
+            out[item][k] += q
     return dict(out)
 
 
