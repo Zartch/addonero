@@ -216,6 +216,12 @@ Las primeras fotos dan cifras muy altas: en la 111, unas 15 000 subastas normale
 - los «días de fotos» son tiempo medido: 24 fotos seguidas son un día, caigan en las fechas que caigan;
 - en la pestaña Ventas y con `--calibrar` ves qué parte de tus ventas reales ve la estimación y cuánto fuiste tú del total.
 
+**Desde el 28/11 (regla 2): venta, recolocación y reventa por separado.**
+- Una barata que desaparece y reaparece con la misma cantidad **más cara** (hasta 3 veces) es **reventa**: alguien la compró para revenderla, o su dueño la subió. Sigue en el mercado y no es demanda. Una sola unidad no pasa a reventa (otra algo más cara suele ser otro vendedor).
+- La recolocación y la reventa emparejan también con **lotes partidos** (un lote de 20 que reaparece en 4 de 5 al mismo precio) y con la **foto siguiente**: lo dado por vendido que reaparece una hora después se corrige.
+- La **demanda final** (vendidas y compras parciales) tiene su confianza sacada de la propia API, sin necesitar ventas tuyas: 3 días medidos para contar, 7 y días parecidos para media, 10 para alta; la casa tiene que rotar como mucho una vez al día. Con confianza media o alta manda sobre tus escaneos. Las fotos de antes de la regla 2 no cuentan.
+- El Inicio del panel enseña, por casa, lo que desapareció en 24 h: vendidas, retiradas o recolocadas, reventas y caducadas.
+
 ### Cuánto ocupa
 
 En `work/archivo.sqlite`:
@@ -455,7 +461,11 @@ Cómo decide:
 - **Riesgo:** de ese 30 %, lo que no es lote de prueba (sobre todo las reventas) usa como mucho la mitad, y el resto queda para lotes de prueba de fabricación.
 - **Ventas por día:** se estiman con las bajadas de cantidad publicada entre un día y el siguiente.
 - **Margen mínimo:** 8 % sobre el coste. Por debajo, la receta sale como no rentable, con el motivo.
-- **Aguasnegras → tu casa:** lista aparte en la pestaña Ideas. Compra en la subasta neutral (sin comisión para el comprador) lo que deja al menos un 15 % vendiéndolo en tu casa por debajo de lo más barato de allí y sin pasar de su mediana de 7 días. Solo materiales que se apilan y con ventas comprobadas en tu casa; como mucho, la mitad de lo que se vende en el horizonte. Entra primero lo que más gana en total (no el % de margen), con el oro libre de todos tus personajes tras la ruta y las ideas; lo que no cabe entero se reduce a lo que cabe. **Nada que gane menos que farmear:** cada objeto tiene que dar más de lo que sacas farmeando en un minuto (y al menos 20 platas), y el viaje, después de pagar los vuelos, más que el farmeo de ese rato. Minutos y vuelos en `catalog.json` (`neutral_trip`: 14 minutos y 60 platas, ida y vuelta desde Ventormenta). El ritmo de farmeo es el de la norma (abajo). Da las líneas `BUY` para pegar allí (foto de menos de 3 h).
+- **Aguasnegras y tu casa, en los dos sentidos** (28/11): lista aparte en la pestaña Ideas.
+  - **Aguasnegras → tu casa:** compra en la subasta neutral (sin comisión al comprar) lo que deja al menos un 15 % vendiéndolo en tu casa por debajo de lo más barato de allí y sin pasar de su mediana de 7 días; como mucho, la mitad de lo que se vende en tu casa en el horizonte.
+  - **Tu casa → Aguasnegras:** compra en tu casa lo que deja al menos un 15 % vendiéndolo allí con su comisión (15 %) y su depósito (5 veces el tuyo), en `catalog.json` (`neutral_ah`, sin comprobar en Forever). Como mucho, la mitad de lo que se vende allí en un día: no vuelves a republicar.
+  - Solo materiales que se apilan y con ventas al día probadas en destino.
+  - El oro (el libre de todos tus personajes tras la ruta y las ideas) se reparte **unidad a unidad por lo que deja cada oro**: con el oro justo, es lo que más gana en total. Una curva dice cuánto ganarías llevando 10, 25, 50 o 100 oro, tu oro libre o sin límite. La tabla de cada sentido lleva el precio en origen y en destino, la diferencia y las ventas al día allí con su confianza. **Nada que gane menos que farmear:** cada objeto tiene que dar más de lo que sacas farmeando en un minuto (y al menos 20 platas), y el viaje, después de pagar los vuelos, más que el farmeo de ese rato. Minutos y vuelos en `catalog.json` (`neutral_trip`: 14 minutos y 60 platas, ida y vuelta desde Ventormenta). El ritmo de farmeo es el de la norma (abajo). Da la ruta del viaje (foto de menos de 3 h): las compras en tu casa, el viaje, las ventas y las compras allí.
 - **Tu parte de las ventas:** el lote de una fabricación no pasa de la mitad de lo que se vende en el horizonte, igual que las reventas.
 - **Prueba de esfuerzo del depósito:** si con la mitad de las ventas estimadas el depósito perdido al republicar se come el margen, el lote se encoge hasta que no dé pérdidas, y lo dice.
 - **Techo de reventa:** una reventa (también desde Aguasnegras) no cuenta con vender más de un 15 % por encima de lo más barato de cada uno de los últimos 7 días. Si cada día vuelve a haber género al precio de hoy, ese es su precio.

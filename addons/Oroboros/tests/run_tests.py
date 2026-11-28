@@ -1993,6 +1993,8 @@ check(API.bargains(_c7, 111)["items"] == [], "gangas: sin variantes guardadas, l
 _c7.execute("INSERT INTO api_var VALUES (111, 55, '7')")
 check(len(API.bargains(_c7, 111)["items"]) == 1, "gangas: con variantes guardadas, el equipo de una sola variante sí cuenta")
 check("bargains" in _ii and "items" in _ii["bargains"], "panel: Inicio trae las gangas de la última foto")
+check(all("mix" in h for h in _ii["api"]["houses"]) and "demand" in _ii["top"],
+      "panel: Inicio trae, por casa, lo que desapareció por categorías, y los días medidos de la demanda")
 
 # Aguasnegras → tu casa (planificador)
 def _n7(neutral_lad, own=((1000, 50),), age=0, variants=(), stack=20):
@@ -2262,6 +2264,8 @@ _hb = _cl.execute("""SELECT h.sold, r.resold FROM api_item_hour h LEFT JOIN api_
 _bw = _cl.execute("SELECT SUM(sold), SUM(resold), SUM(hours) FROM api_band_week WHERE house=111 AND item_id=100").fetchone()
 check(_gl == 1 and _hb == (0, 5) and abs(_bw[0]) < 1e-9 and abs(_bw[1] - 5) < 1e-9 and abs(_bw[2] - 2) < 1e-9,
       f"reventa una foto después: la hora anterior pasa de vendida a reventa, también en las franjas, sin sumar horas ({_hb}, {_bw})")
+_mx = API.move_mix(_cl, 111, _T0 + 3 * 3600)
+check(_mx["resold"] == 5 and _mx["sold"] == 0, f"panel: lo que desapareció, por categorías: la reventa aparte de las ventas ({_mx})")
 _cl, _ = _late(gap_h=2)
 check(_cl.execute("SELECT sold FROM api_item_hour WHERE house=111 AND t=? AND item_id=100", (_T0 + 3600,)).fetchone() == (5,)
       and _cl.execute("SELECT COUNT(*) FROM api_item_resold").fetchone()[0] == 0
@@ -2305,6 +2309,9 @@ _dm8 = API.demand(_cd, 111, _td)
 _i8 = _dm8["items"].get(100, {})
 check(_dm8["house_ok"] and _dm8["days"] == 8 and abs(_i8.get("per_day", 0) - 10) < 0.5 and _i8.get("conf") == "media",
       f"demanda: 8 días estables a 10 al día, confianza media sin ventas tuyas ({_dm8['days']}, {_i8})")
+_cd.execute("DELETE FROM meta WHERE key='api_rule_v'")
+check(API.demand(_cd, 111, _td)["days"] == 0 and API.demand(_cd, 111, _td)["items"] == {},
+      "demanda: un archivo sin fotos de la regla actual (el panel aún va con el código de antes) no da demanda")
 _cd, _td = _dem(2, lambda d: 2)
 check(100 not in API.demand(_cd, 111, _td)["items"], "demanda: con 2 días medidos el objeto no cuenta")
 _cd, _td = _dem(8, lambda d: 1 if d % 2 else 6)

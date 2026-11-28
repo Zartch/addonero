@@ -523,18 +523,35 @@ function farmRateHtml(f) {
   return `<p class="sub">Mínimo de todo el plan: lo que sacas farmeando, ${money(f.gph)} a la hora${f.est ? " (supuesto: aún no hay nada medido con el addon)" : ` con ${mins(f.secs)} min activos medidos ${confPill(f.conf)}`}${parts ? ". " + parts : ""}.${down}</p>`;
 }
 
-// Aguasnegras → tu casa: lo que está más barato en la subasta neutral y se vende en la tuya
+// Aguasnegras y tu casa, en los dos sentidos: curva «invirtiendo X ganas Y» y una tabla por sentido
 function neutralHtml(n) {
   if (!n || !n.house) return "";
   const inc = n.items.filter(f => f.included);
-  const rows = n.items.map(f => `<tr${f.included ? "" : ' style="opacity:.6"'}><td>${esc(f.name)}</td><td class="n">${fmtN(f.units)}</td><td class="n">${money(f.max_buy)}</td><td class="n">${money(f.sell)}</td><td class="n">${money(f.cost * f.units)}</td><td class="n">${money(f.profit_total, { color: true })}</td><td class="n">${Math.round(f.margin * 100)} %</td><td>${f.included ? (f.why || []).some(w => w.startsWith("Reducido")) ? "entra, reducido" : "entra" : esc(f.skip || "")}</td></tr>`).join("");
   const verdict = n.stale ? '<span class="pill bad">foto de hace más de 3 h: no vayas con esta lista</span>'
     : n.worth ? '<span class="pill good">compensa el viaje</span>' : '<span class="pill mute">hoy no compensa el viaje</span>';
-  return `<div class="panel"><header><h2>Aguasnegras → tu casa</h2></header>
-    <p class="lead">Lo que está más barato en la subasta neutral (${esc(n.name || "")}) que en la tuya, ya con la comisión del 5 % al vender y el depósito. Solo materiales que se apilan y con ventas comprobadas en tu casa. Hay que ir a una subasta neutral, así que no entra en la ruta normal. Primero lo que más gana en total, con el oro libre (${money(n.budget)}). No se plantea lo que da menos que farmear (${money(n.farm_gph)} a la hora${n.farm_est ? ", supuesto" : ""}).</p>
+  const curve = (n.curve || []).length ? `<div class="tablewrap"><table><thead><tr><th>Invirtiendo</th><th class="n">Pones</th><th class="n">Ganas</th><th class="n">Tras los vuelos</th><th class="n">Objetos</th></tr></thead><tbody>${
+    n.curve.map(c => `<tr${c.free ? ' style="font-weight:600"' : ""}><td>${c.budget == null ? "sin límite" : money(c.budget)}${c.free ? ' <span class="pill gold">tu oro libre</span>' : ""}</td><td class="n">${money(c.invest)}</td><td class="n">${money(c.gross, { color: true })}</td><td class="n">${money(c.profit, { color: true })}</td><td class="n">${fmtN(c.n)}</td></tr>`).join("")}</tbody></table></div>` : "";
+  const state = f => f.included ? (f.why || []).some(w => w.startsWith("Reducido")) ? "entra, reducido" : "entra" : esc(f.skip || "");
+  const table = (dir, title) => {
+    const rows = n.items.filter(f => f.dir === dir);
+    if (!rows.length) return "";
+    return `<h3 style="margin-top:12px">${title}</h3><div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">En origen</th><th class="n">En destino</th><th class="n">Diferencia</th><th class="n">Se venden al día allí</th><th class="n">Unidades</th><th class="n">Pones</th><th class="n">Ganancia</th><th></th></tr></thead><tbody>${
+      rows.map(f => `<tr${f.included ? "" : ' style="opacity:.6"'}><td>${esc(f.name)}<ul class="why">${(f.why || []).map(w => `<li>${esc(w)}</li>`).join("")}</ul></td><td class="n">${money(f.src_price)}</td><td class="n">${money(f.dst_price)}</td><td class="n">${f.gap != null ? "+" + Math.round(f.gap * 100) + " %" : "?"}</td><td class="n">${f.vol_dest != null ? f.vol_dest.toFixed(f.vol_dest < 10 ? 1 : 0) : "?"} ${confPill(f.vol_conf)}</td><td class="n">${fmtN(f.units)}</td><td class="n">${money(f.investment)}</td><td class="n">${money(f.profit_total, { color: true })}</td><td>${state(f)}</td></tr>`).join("")}</tbody></table></div>`;
+  };
+  const d = n.demand || {}, dh = d.home || {}, dn = d.neutral || {};
+  const since = d.rule_t ? new Date(d.rule_t * 1000).toLocaleDateString("es-ES", { day: "numeric", month: "numeric" }) : null;
+  const dayNote = (h, name) => !h || h.days == null ? ""
+    : h.days < d.min_days ? `${name}: la API lleva ${h.days} ${h.days === 1 ? "día medido" : "días medidos"} con la regla nueva (reventas aparte)${since && h.days ? `, desde el ${since}` : h.days ? "" : "; empieza a contar cuando el panel meta su primera foto con el código nuevo (reinícialo si está abierto)"}. Sus ventas cuentan a partir de ${d.min_days} días y con confianza media a partir de ${d.med_days}; mientras, valen tus escaneos.`
+    : h.house_ok === false ? `${name}: la casa entera saldría vendida ${(h.turnover || 0).toFixed(1)} veces al día, así que sus ventas de la API no se dan por buenas.` : "";
+  const notes = [dayNote(dh, "Tu casa"), dayNote(dn, "Aguasnegras")].filter(Boolean);
+  const cut = Math.round((n.neutral_cut || 0) * 100);
+  return `<div class="panel"><header><h2>Aguasnegras y tu casa</h2></header>
+    <p class="lead">Lo que está más barato en una subasta que en la otra y se vende en destino, en los dos sentidos. Al comprar no hay comisión; al vender, el 5 % en tu casa y el ${cut} % en Aguasnegras, con un depósito ${n.neutral_deposit_mult} veces el tuyo${n.neutral_ah_est ? " (supuesto)" : " (sin comprobar en Forever)"}. Solo materiales que se apilan y con ventas al día probadas en destino. El oro se reparte por lo que deja cada oro, y no se plantea lo que da menos que farmear (${money(n.farm_gph)} a la hora${n.farm_est ? ", supuesto" : ""}).</p>
+    ${notes.length ? `<ul class="why">${notes.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${verdict}<span class="sub">${inc.length} objetos · pones ${money(n.invest)} · ganarías ${money(n.profit)} tras ${money(n.trip_cost)} de vuelos${n.trip_cost_est ? " (supuesto)" : ""} · mínimo para el viaje: ${money(n.trip_min)} (farmear ${n.trip_minutes} min)</span></div>
-    ${rows ? `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Unidades</th><th class="n">Compra hasta</th><th class="n">Vende a</th><th class="n">Pones</th><th class="n">Ganancia</th><th class="n">Margen</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">Ahora no hay nada que deje margen.</p>'}
-    ${n.route ? `<div class="route"><pre style="margin:0;white-space:pre-wrap">${esc(n.route)}</pre></div><div class="filters"><button class="btn" id="copyn">Copiar compras de Aguasnegras</button><span class="sub" id="copiedn" role="status"></span></div>` : ""}</div>`;
+    ${curve}
+    ${n.items.length ? table("an_casa", "Aguasnegras → tu casa") + table("casa_an", "Tu casa → Aguasnegras") : '<p class="sub">Ahora no hay nada que deje margen.</p>'}
+    ${n.route ? `<div class="route"><pre style="margin:0;white-space:pre-wrap">${esc(n.route)}</pre></div><div class="filters"><button class="btn" id="copyn">Copiar la ruta del viaje</button><span class="sub" id="copiedn" role="status"></span></div>` : ""}</div>`;
 }
 
 // Datos de Forever que el catálogo da por ciertos: cada uno con su marca y su fuente
@@ -586,7 +603,7 @@ function renderIdeas() {
   $("#v-ideas").querySelectorAll("[data-ich]").forEach(b => b.onclick = () => { ideaChar = b.dataset.ich; renderIdeas(); });
   const cn = $("#copyn");
   if (cn) cn.onclick = async () => {
-    try { await navigator.clipboard.writeText(PLAN.neutral.route); $("#copiedn").textContent = "Copiada. Pégala en el addon en la subasta neutral."; }
+    try { await navigator.clipboard.writeText(PLAN.neutral.route); $("#copiedn").textContent = "Copiada. Pégala en el addon antes de salir: empieza con las compras en tu casa."; }
     catch (e) { $("#copiedn").textContent = "Tu navegador no deja copiar: selecciona el texto y cópialo a mano."; }
   };
   const cb = $("#copyi");
@@ -922,13 +939,17 @@ async function loadInicio() {
   const banks = g.chars.map(c => `<div class="ini-row2"><span>${esc(c.name)}</span>${c.bank_t
     ? `<span style="color:${now - c.bank_t > 3 * 86400 ? "var(--bad)" : "var(--ink-hi)"}">${fmtAgo(c.bank_t, now)}</span>` : '<span style="color:var(--warn)">sin abrir</span>'}</div>`).join("");
   const apiT = Math.max(0, ...(a.houses || []).map(h => h.t || 0));
-  const cal = top.calibration, calOk = top.calibrated;
+  const cal = top.calibration, dem = top.demand || {};
+  const demOk = dem.days >= 3 && dem.house_ok, calOk = top.calibrated || demOk;
   const calTurn = cal && cal.turnover != null && cal.turnover > 1 ? `la casa saldría vendida ${cal.turnover.toFixed(1)} veces al día: cuenta recolocaciones como ventas` : "";
-  const calTxt = calOk ? `<span class="pill good">comprobadas con tus ventas (${Math.round((cal.coverage || 0) * 100)} %)</span>`
+  const calTxt = demOk ? `<span class="pill good">la API lleva ${dem.days} días medidos con las reventas aparte</span>`
+    : top.calibrated ? `<span class="pill good">comprobadas con tus ventas (${Math.round((cal.coverage || 0) * 100)} %)</span>`
     : `<span style="color:var(--warn);font-size:13px">sin comprobar${calTurn ? ": " + calTurn : cal && cal.sales ? ` con tus ventas (${cal.sales} ventas, ${Math.round((cal.coverage || 0) * 100)} %)` : " con tus ventas"}</span>`;
   const topList = calOk && top.items.length
     ? `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Vendidas/día</th><th class="n">Precio por unidad</th></tr></thead><tbody>${top.items.map(x => `<tr><td style="color:${qualTxt(x.quality)}">${esc(x.name)}</td><td class="n">${fmtN(x.sold)}</td><td class="n">${money(x.min)}</td></tr>`).join("")}</tbody></table></div>`
-    : '<p class="sub">Las ventas que estima la API aún no se han comprobado con tus ventas reales, así que aquí no se muestran: las primeras cifras eran recolocaciones, no ventas. Se comprueban solas cada día cuando vendes algo; mientras tanto están en la pestaña Ventas.</p>';
+    : '<p class="sub">Las ventas que estima la API aún no se muestran aquí: hacen falta 3 días medidos con la regla nueva (las reventas y recolocaciones aparte) y que la casa no salga vendida entera más de una vez al día. Mientras tanto están en la pestaña Ventas.</p>';
+  const mixes = a.houses.filter(h => h.mix && (h.mix.sold + h.mix.cancelled + h.mix.resold + h.mix.expired) > 0).map(h =>
+    `<li><b>${esc(facTxt(h.faction))} ${h.house}</b>: ${fmtN(h.mix.sold)} vendidas · ${fmtN(h.mix.cancelled)} retiradas o recolocadas · ${fmtN(h.mix.resold)} reventas · ${fmtN(h.mix.expired)} caducadas</li>`).join("");
   const bg = d.bargains || { items: [] };
   const bgList = bg.items.length
     ? `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Unidades</th><th class="n">Precio</th><th class="n">Habitual</th><th class="n">Descuento</th><th class="n">Diferencia</th></tr></thead><tbody>${bg.items.map(x => `<tr><td style="color:${qualTxt(x.quality)}">${esc(x.name)}</td><td class="n">${fmtN(x.qty)}</td><td class="n">${money(x.price)}</td><td class="n">${money(x.usual)}</td><td class="n">−${Math.round(x.discount * 100)} %</td><td class="n">${money(x.saving)}</td></tr>`).join("")}</tbody></table></div>
@@ -948,7 +969,8 @@ async function loadInicio() {
       <div class="ini-main">
         <div class="ini-houses"><div class="r h"><span>Casa de subastas</span><span>Última foto</span><span>Últimas 24 h</span><span style="text-align:right">Fotos</span></div>
           ${houses || '<p class="sub">Aún no hay fotos de la API.</p>'}
-          <p class="sub" style="margin:6px 8px 0">Una foto por hora, hacia el minuto 22; el panel la pide al 25 y solo mientras está abierto. En rojo, las horas sin foto: ahí no se estiman ventas.</p></div>
+          <p class="sub" style="margin:6px 8px 0">Una foto por hora, hacia el minuto 22; el panel la pide al 25 y solo mientras está abierto. En rojo, las horas sin foto: ahí no se estiman ventas.</p>
+          ${mixes ? `<p class="sub" style="margin:6px 8px 0">Lo que desapareció en las últimas 24 h, en unidades (las reventas reaparecen más caras: siguen en el mercado):</p><ul class="why" style="margin:0 8px">${mixes}</ul>` : ""}</div>
         <div class="ini-sep">${p ? `<div class="tiles">
           <div class="tile"><span class="k">Oro de tus personajes</span><span class="v">${money(p.gold)}</span></div>
           <div class="tile hero"><span class="k">Beneficio del plan</span><span class="v">${money(p.profit)}</span><span class="s">${p.roi ? "+" + Math.round(p.roi * 100) + " % sobre lo invertido" : ""}</span></div>

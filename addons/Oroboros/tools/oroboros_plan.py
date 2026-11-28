@@ -159,6 +159,7 @@ class Data:
         self.api_rates, self.api_days, self.api_calibrated = {}, 0, False
         # demanda final de la API con su confianza (sin ventas tuyas): manda sobre los escaneos
         self.api_demand = {"house_ok": False, "turnover": None, "days": 0, "items": {}}
+        self.api_rule_t = None        # desde cuándo clasifica la API con la regla actual (reventa aparte)
         self.icons = {}           # {objeto: número de icono} pedidos a la API (para la página)
         if archive and os.path.exists(archive):
             import oroboros_api
@@ -173,6 +174,7 @@ class Data:
                 self.api_rates, self.api_days = oroboros_api.sold_rates(acon, house, self.now)
                 self.api_calibrated = oroboros_api.is_calibrated(acon, house)
                 self.api_demand = oroboros_api.demand(acon, house, self.now)
+                self.api_rule_t = oroboros_api.rule_since(acon)
             acon.close()
         # variantes de equipo y lista completa de precios de la última foto de la API (fase 5)
         self.variants, self.ladders, self.neutral = set(), {}, None
@@ -1082,7 +1084,11 @@ def find_neutral(data, horizon_h, char, budget, farm_gph=None):
            "gross": 0, "worth": False, "route": "", "budget": budget, "farm_gph": farm, "farm_est": data.farm_est,
            "trip_min": trip_min, "item_min": item_min, "trip_minutes": round(trip_h * 60), "trip_cost": trip_cost,
            "trip_cost_est": "cost" not in trip, "curve": [], "neutral_cut": ah.get("cut", NEUTRAL_CUT),
-           "neutral_deposit_mult": ah.get("deposit_mult", NEUTRAL_DEPOSIT_MULT), "neutral_ah_est": not ah}
+           "neutral_deposit_mult": ah.get("deposit_mult", NEUTRAL_DEPOSIT_MULT), "neutral_ah_est": not ah,
+           # cuántos días lleva medidos la API con la regla actual en cada casa (hacen falta 3 para contar, 7 para media)
+           "demand": {"rule_t": getattr(data, "api_rule_t", None), "min_days": 3, "med_days": 7,
+                      "home": {k: (getattr(data, "api_demand", None) or {}).get(k) for k in ("days", "house_ok", "turnover")},
+                      "neutral": {k: ((data.neutral or {}).get("demand") or {}).get(k) for k in ("days", "house_ok", "turnover")}}}
     nt = data.neutral
     if not nt:
         return out

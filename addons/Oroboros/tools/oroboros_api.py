@@ -755,6 +755,20 @@ def move_rates(con, house, now=None, days=7, items=None):
     return rates, cov
 
 
+def move_mix(con, house, now=None, hours=24):
+    """De lo que desapareció en la casa en las últimas `hours` horas medidas, cuánto fue venta (vendidas y compras
+    parciales), retirada o recolocación, reventa y caducado, en unidades. Para ver si un mercado rota por ventas o
+    porque lo mueven los revendedores."""
+    now = now or time.time()
+    r = con.execute("""SELECT SUM(COALESCE(h.sold, 0) + COALESCE(h.partial, 0)), SUM(COALESCE(h.cancelled, 0)),
+                              SUM(COALESCE(h.expired, 0)), SUM(COALESCE(x.resold, 0))
+                       FROM api_item_hour h JOIN api_snaps s ON s.house = h.house AND s.t = h.t
+                       LEFT JOIN api_item_resold x ON x.house = h.house AND x.t = h.t AND x.item_id = h.item_id
+                       WHERE h.house=? AND h.t > ? AND h.t <= ? AND s.prev_t IS NOT NULL AND h.t - s.prev_t <= ?
+                       AND h.sold IS NOT NULL""", (house, now - hours * 3600, now, MAX_GAP)).fetchone()
+    return {"sold": r[0] or 0, "cancelled": r[1] or 0, "expired": r[2] or 0, "resold": r[3] or 0}
+
+
 def sold_rates(con, house, now=None, days=7, items=None):
     """Vendidas por día (incluidas las compras parciales): ({objeto: vendidas/día}, días con mediciones)."""
     rates, cov = move_rates(con, house, now, days, items)
@@ -794,8 +808,12 @@ def demand(con, house, now=None, days=KEEP_DAYS):
     now = now or time.time()
     out = {"house_ok": True, "turnover": None, "days": 0, "items": {}}
     rule = rule_since(con)
-    if rule is None:
-        return out
+    try:
+        rv = con.execute("SELECT value FROM meta WHERE key='api_rule_v'").fetchone()
+    except sqlite3.OperationalError:
+        rv = None
+    if rule is None or not rv or rv[0] != RULE_VERSION:
+        return out                     # aún sin fotos con la regla actual: lo de antes cuenta reventas como ventas
     since = max(now - days * 86400, rule)
     hours = defaultdict(float)
     for t, p in con.execute("""SELECT t, prev_t FROM api_snaps WHERE house=? AND t >= ? AND prev_t IS NOT NULL

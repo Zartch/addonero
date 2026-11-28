@@ -26,6 +26,7 @@ El usuario quiere ganar oro con la subasta de WoW Forever sabiendo **cuándo** c
 | 6 | Catálogo de Forever al día (antes de las bandas del 9/12) | ✅ Hecho (25/11); falta comprobar en el juego el día de reinicio y el vendedor del mercado negro |
 | 7 | Maneras nuevas: Aguasnegras, enfriamientos como renta, gangas en el panel | ✅ Hecho fuera del juego (25/11) |
 | 8 | Pasada de corrección: las «vendidas» de la API no se dan por buenas sin más | ✅ Hecho (25/11); falta medir la precisión con tus subastas caducadas |
+| 9 | Ventas fiables (reventa aparte, demanda con confianza propia) y Aguasnegras en los dos sentidos con curva de inversión | ✅ Hecho fuera del juego (28/11); faltan 3 días de fotos con la regla nueva y comprobar la comisión de Aguasnegras |
 
 ## Fase 1: modelo de datos
 
@@ -271,6 +272,23 @@ Plan: `docs/planes/2026-11-27-libranzas-y-precio-de-venta.md`. **Hecho fuera del
 1. Que `QUEST_DETAIL` da el objeto que empieza la misión.
 2. Que la cantidad que pide sale del texto de objetivos.
 3. Si aceptar la misión gasta la libranza.
+
+## Fase 9: ventas fiables y Aguasnegras en los dos sentidos (28/11)
+
+Diseño en `docs/planes/2026-11-28-ventas-y-aguasnegras.md` y plan en `docs/planes/2026-11-28-ventas-y-aguasnegras-plan.md`. **Hecho fuera del juego.**
+
+- **Ventas:**
+  - La reventa (la misma cantidad reaparece más cara) va aparte de las ventas, también con lotes partidos y con la foto siguiente.
+  - La demanda final tiene confianza propia, sin ventas tuyas (el usuario vende poco: con el libro no se calibra nada).
+  - El panel enseña, por casa, lo que desaparece por categorías.
+- **Aguasnegras:**
+  - En los dos sentidos.
+  - El oro se reparte unidad a unidad por lo que deja cada oro, con la curva «invirtiendo X ganas Y» y una tabla por sentido con la diferencia de precio y las ventas allí.
+
+**Por comprobar:**
+1. Reinicia el panel para que meta las fotos con el código nuevo. La demanda de la API empieza a contar a los 3 días (7 para confianza media); mientras, valen tus escaneos y Aguasnegras solo propone el sentido Aguasnegras → tu casa.
+2. Con unos días de fotos, mirar en el Inicio del panel cuánto de lo que desaparece es reventa, y si la rotación de la casa baja de 1 al día. Si no baja, la reventa se queda corta (recolocaciones con otra cantidad) y habrá que afinarla.
+3. En el juego: la comisión (15 %) y el depósito (×5) de Aguasnegras, y que lo vendido allí llega por correo.
 
 ## Ideas para después (fuera de estas fases)
 
