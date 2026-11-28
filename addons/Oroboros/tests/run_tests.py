@@ -2245,6 +2245,38 @@ check("resold" not in {r[1] for r in _cm.execute("PRAGMA table_info(api_item_hou
 _cm.execute("INSERT INTO api_item_hour VALUES (111, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)")    # como el código de antes
 check(_cm.execute("SELECT COUNT(*) FROM api_item_hour").fetchone()[0] == 1, "archivo de antes: el código anterior sigue pudiendo escribir")
 _cm.close()
+# demanda final por objeto con su confianza (sin ventas tuyas): días medidos, estabilidad y rotación creíble
+def _dem(ndays, per_day, short_day=None, stock=1000):
+    """Una foto cada hora durante `ndays` días: cada venta se lleva un lote de 5 (el más barato) y entra otro de 5
+    a un precio que no empareja (ni recolocación ni reventa). `per_day(día)`: ventas de 5 ese día."""
+    _dd = _tf.mkdtemp(); _cd = API.open_api(os.path.join(_dd, "d.sqlite")); API.set_house(_cd, 111, "Casa de subastas de la Alianza", realm="R5")
+    bg = [_au(9000, 100, stock, 50000, "LONG", True)] if stock else []
+    lot, nid, price, t = [_au(1, 100, 5, 1000, "LONG", True)], 2, 1000, None
+    for day in range(ndays):
+        n = per_day(day)
+        sale_h = {2 + k * (24 // n) for k in range(n)} if n else set()
+        for h in (range(6) if day == short_day else range(24)):
+            t = _ts(1, 0, 30) + day * 86400 + h * 3600
+            if h in sale_h:
+                price = 4000 if price == 1000 else 1000
+                lot, nid = [_au(nid, 100, 5, price, "LONG", True)], nid + 1
+            API.ingest(_cd, 111, t, bg + lot)
+    return _cd, t + 60
+_cd, _td = _dem(8, lambda d: 2)
+_dm8 = API.demand(_cd, 111, _td)
+_i8 = _dm8["items"].get(100, {})
+check(_dm8["house_ok"] and _dm8["days"] == 8 and abs(_i8.get("per_day", 0) - 10) < 0.5 and _i8.get("conf") == "media",
+      f"demanda: 8 días estables a 10 al día, confianza media sin ventas tuyas ({_dm8['days']}, {_i8})")
+_cd, _td = _dem(2, lambda d: 2)
+check(100 not in API.demand(_cd, 111, _td)["items"], "demanda: con 2 días medidos el objeto no cuenta")
+_cd, _td = _dem(8, lambda d: 1 if d % 2 else 6)
+check(API.demand(_cd, 111, _td)["items"].get(100, {}).get("conf") == "baja",
+      "demanda: días muy dispares (5 y 30), confianza baja")
+_cd, _td = _dem(9, lambda d: 2, short_day=4)
+check(API.demand(_cd, 111, _td)["days"] == 8, "demanda: un día con solo 6 h de fotos no cuenta")
+_cd, _td = _dem(8, lambda d: 2, stock=0)
+_dm0 = API.demand(_cd, 111, _td)
+check(not _dm0["house_ok"] and _dm0["turnover"] > 1, f"demanda: si la casa rota entera más de una vez al día, no vale ({_dm0['turnover']})")
 # la regla empieza en una foto: las horas de antes no entran en las ventas por día
 check(API.rule_since(_c8) == 0, "regla: un archivo nuevo la lleva desde la primera foto")
 _c8.execute("UPDATE meta SET value=? WHERE key='api_rule_t'", (str(_ts(21, 20, 23)),)); _c8.commit()

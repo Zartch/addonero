@@ -777,6 +777,56 @@ def turnover(con, house, now=None, days=7):
     return sum(r["sold"] for r in rates.values()) / live
 
 
+DEMAND_MIN_DAYS = 3              # días medidos para que cuente
+DEMAND_MED_DAYS, DEMAND_MED_CV = 7, 0.5     # confianza media: una semana y días no muy dispares
+DEMAND_HIGH_DAYS, DEMAND_HIGH_CV = 10, 0.3  # confianza alta
+DEMAND_DAY_HOURS = 12            # un día cuenta si la casa tiene al menos 12 h medidas ese día
+
+
+def demand(con, house, now=None, days=KEEP_DAYS):
+    """Demanda final por objeto: lo que de verdad sale de la casa al día (vendidas + compras parciales; la
+    reventa y las recolocaciones van aparte), con su confianza sacada de los propios datos, sin ventas tuyas:
+    días medidos, lo estable que es de un día a otro y que la casa entera no rote más de una vez al día.
+    Mira los últimos KEEP_DAYS días (lo que guarda api_item_hour); solo cuentan las fotos clasificadas con la regla actual (rule_since). Devuelve
+    {"house_ok", "turnover", "days", "items": {objeto: {per_day, days, cv, conf}}}; lo que tiene menos de
+    DEMAND_MIN_DAYS días no sale."""
+    import statistics
+    now = now or time.time()
+    out = {"house_ok": True, "turnover": None, "days": 0, "items": {}}
+    rule = rule_since(con)
+    if rule is None:
+        return out
+    since = max(now - days * 86400, rule)
+    hours = defaultdict(float)
+    for t, p in con.execute("""SELECT t, prev_t FROM api_snaps WHERE house=? AND t >= ? AND prev_t IS NOT NULL
+                               AND t - prev_t <= ?""", (house, since, MAX_GAP)):
+        hours[_day(t)] += (t - p) / 3600
+    good = sorted(d for d, h in hours.items() if h >= DEMAND_DAY_HOURS)
+    out["days"] = len(good)
+    out["turnover"] = turnover(con, house, now, days)
+    out["house_ok"] = out["turnover"] is None or out["turnover"] <= CALIB_MAX_TURNOVER
+    if len(good) < DEMAND_MIN_DAYS:
+        return out
+    units = defaultdict(lambda: defaultdict(float))
+    for item, t, u in con.execute(
+            """SELECT h.item_id, h.t, COALESCE(h.sold, 0) + COALESCE(h.partial, 0)
+               FROM api_item_hour h JOIN api_snaps s ON s.house = h.house AND s.t = h.t
+               WHERE h.house=? AND h.t >= ? AND s.prev_t IS NOT NULL AND h.t - s.prev_t <= ? AND h.sold IS NOT NULL
+               AND COALESCE(h.sold, 0) + COALESCE(h.partial, 0) > 0""", (house, since, MAX_GAP)):
+        units[item][_day(t)] += u
+    for item, by_day in units.items():
+        vals = [by_day.get(d, 0) * 24 / hours[d] for d in good]
+        mean = statistics.mean(vals)
+        if mean <= 0:
+            continue
+        cv = statistics.pstdev(vals) / mean
+        n = len(vals)
+        conf = ("alta" if n >= DEMAND_HIGH_DAYS and cv < DEMAND_HIGH_CV else
+                "media" if n >= DEMAND_MED_DAYS and cv < DEMAND_MED_CV else "baja")
+        out["items"][item] = {"per_day": mean, "days": n, "cv": cv, "conf": conf}
+    return out
+
+
 def is_calibrated(con, house):
     """¿Nos fiamos de las vendidas estimadas de esta casa? Hacen falta las dos cosas de la última
     calibración (calibrate): que tus ventas reales aparezcan entre las vendidas (cobertura: no se le
