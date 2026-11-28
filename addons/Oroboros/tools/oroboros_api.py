@@ -57,6 +57,7 @@ KEEP_DAYS = 14                   # api_item_hour en detalle; las semanas más vi
 MAX_GAP = 90 * 60                # más de 90 min entre fotos: no se clasifica (hueco)
 RELIST_DROP = 0.20               # recolocación: la misma cantidad reaparece hasta un 20 % más barata
 RESOLD_MAX = 3.0                 # reventa: la misma cantidad reaparece más cara, hasta 3 veces el precio
+RULE_VERSION = "2"               # regla de clasificación: 2 = con reventa (28/11); lo anterior no cuenta
 TIME_LEFT = {"SHORT": 0, "MEDIUM": 1, "LONG": 2, "VERY_LONG": 3}
 
 SCHEMA = """
@@ -81,6 +82,11 @@ CREATE TABLE IF NOT EXISTS api_item_hour (
     d110 INTEGER, d125 INTEGER, d150 INTEGER, d200 INTEGER,
     new INTEGER, sold INTEGER, expired INTEGER, cancelled INTEGER, partial INTEGER, gap INTEGER,
     PRIMARY KEY (house, t, item_id)) WITHOUT ROWID;
+-- reventa de cada hora (desde el 28/11): la misma cantidad reaparece más cara. Tabla aparte, como api_var, para
+-- no cambiar api_item_hour: un panel en marcha con el código anterior sigue escribiendo en ella.
+CREATE TABLE IF NOT EXISTS api_item_resold (
+    house INTEGER, t INTEGER, item_id INTEGER, resold INTEGER,
+    PRIMARY KEY (house, t, item_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS api_item_hour_item ON api_item_hour (item_id, house);
 CREATE TABLE IF NOT EXISTS api_band_week (       -- resumen permanente por semana ISO y franja de 4 h
     house INTEGER, item_id INTEGER, week TEXT, band INTEGER,
@@ -88,7 +94,10 @@ CREATE TABLE IF NOT EXISTS api_band_week (       -- resumen permanente por seman
     hours REAL, n INTEGER, days INTEGER,
     price_med REAL, price_sum REAL, price_n INTEGER,
     last_day TEXT,                                   -- último día con medición (para contar días al acumular)
+    resold REAL,
     PRIMARY KEY (house, item_id, week, band)) WITHOUT ROWID;
+-- las dadas por vendidas en la última foto: si reaparecen en la siguiente, eran reventa o recolocación
+CREATE TABLE IF NOT EXISTS api_gone (house INTEGER, t INTEGER, item_id INTEGER, var TEXT, qty INTEGER, price REAL);
 CREATE TABLE IF NOT EXISTS api_missing (item_id INTEGER PRIMARY KEY, t INTEGER);   -- la ruta de objetos dio 404
 CREATE TABLE IF NOT EXISTS api_icons (item_id INTEGER PRIMARY KEY, fid INTEGER);    -- icono del objeto (0: no tiene)
 """
@@ -247,6 +256,8 @@ def _migrate(con):
     cols = {r[1] for r in con.execute("PRAGMA table_info(api_band_week)")}
     if "last_day" not in cols:
         con.execute("ALTER TABLE api_band_week ADD COLUMN last_day TEXT")
+    if "resold" not in cols:                       # archivos de antes del 28/11
+        con.execute("ALTER TABLE api_band_week ADD COLUMN resold REAL")
     r = con.execute("SELECT value FROM meta WHERE key='api_bands'").fetchone()
     if not r or r[0] != "por-foto":
         rebuild_bands(con)
@@ -484,13 +495,21 @@ def ingest(con, house, t, auctions):
     first_seen = {r[0]: r[1] for r in con.execute("SELECT auction_id, first_t FROM api_live WHERE house=?", (house,))}
     first = last is None
     gap = (not first) and t - last > MAX_GAP
-    moves = {} if first else classify(prev, cur, gap=gap)
-    # desde qué foto se clasifica con la regla de recolocaciones: las horas de antes cuentan de más
+    moves, gone, fresh_left = ({}, [], {}) if first else _classify(prev, cur, gap=gap)
+    # lo dado por vendido en la foto anterior que reaparece ahora (misma cantidad, más cara o recolocada)
+    late = {}
+    if not first and not gap:
+        # solo las de la foto anterior: si la metió un panel con el código de antes, api_gone es de otra hora
+        pend = con.execute("SELECT item_id, var, qty, price FROM api_gone WHERE house=? AND t=?", (house, last)).fetchall()
+        late = match_late([(i, v or "", q, p) for i, v, q, p in pend], fresh_left)
+    # desde qué foto se clasifica con la regla actual (2: reventa aparte): las horas de antes cuentan de más
     # y no entran en las ventas por día (rule_since). Un archivo nuevo la lleva desde el principio.
-    if con.execute("SELECT 1 FROM meta WHERE key='api_rule_t'").fetchone() is None:
+    rv = con.execute("SELECT value FROM meta WHERE key='api_rule_v'").fetchone()
+    if rv is None or rv[0] != RULE_VERSION or con.execute("SELECT 1 FROM meta WHERE key='api_rule_t'").fetchone() is None:
         any_snap = con.execute("SELECT 1 FROM api_snaps LIMIT 1").fetchone()
         with con:
-            con.execute("INSERT INTO meta VALUES ('api_rule_t', ?)", (str(t if any_snap else 0),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('api_rule_t', ?)", (str(t if any_snap else 0),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('api_rule_v', ?)", (RULE_VERSION,))
     by_item = defaultdict(list)
     for item, q, p, tl, _var in cur.values():
         by_item[item].append((p, q))
@@ -504,11 +523,27 @@ def ingest(con, house, t, auctions):
         else:
             mn = mvv = qty = n = None
             d = [None] * 4
-        ev = (None,) * 6 if first else (mv["new"], mv["sold"], mv["expired"], mv["cancelled"], mv["partial"], mv.get("gap", 0)) \
-            if mv else (0, 0, 0, 0, 0, 0)
+        ev = (None,) * 7 if first else tuple(mv.get(k, 0) for k in MOVES) if mv else (0,) * 7
         rows.append((house, t, item, mn, mvv, qty, n, *d, *ev))
     with con:
-        con.executemany("INSERT OR REPLACE INTO api_item_hour VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        con.executemany(f"INSERT OR REPLACE INTO api_item_hour (house, t, item_id, min, mv, qty, n, d110, d125, d150, d200, "
+                        f"{', '.join(MOVES[:-1])}) VALUES ({','.join('?' * 17)})", [r[:17] for r in rows])
+        con.executemany("INSERT OR REPLACE INTO api_item_resold VALUES (?,?,?,?)",
+                        [(house, t, r[2], r[17]) for r in rows if r[17]])
+        if late:
+            lp = con.execute("SELECT prev_t FROM api_snaps WHERE house=? AND t=?", (house, last)).fetchone()
+            for item, ch in late.items():
+                u = ch["resold"] + ch["cancelled"]
+                con.execute("""UPDATE api_item_hour SET sold = sold - ?, cancelled = COALESCE(cancelled, 0) + ?
+                               WHERE house=? AND t=? AND item_id=?""", (u, ch["cancelled"], house, last, item))
+                if ch["resold"]:
+                    con.execute("""INSERT INTO api_item_resold VALUES (?,?,?,?) ON CONFLICT (house, t, item_id)
+                                   DO UPDATE SET resold = resold + excluded.resold""", (house, last, item, ch["resold"]))
+                if lp and lp[0] is not None:
+                    band_delta(con, house, item, last, lp[0], {"sold": -u, "resold": ch["resold"], "cancelled": ch["cancelled"]})
+        con.execute("DELETE FROM api_gone WHERE house=?", (house,))
+        if not first and not gap:
+            con.executemany("INSERT INTO api_gone VALUES (?,?,?,?,?,?)", [(house, t, i, v, q, p) for i, v, q, p in gone])
         con.execute("DELETE FROM api_live WHERE house=?", (house,))
         con.executemany("INSERT INTO api_live VALUES (?,?,?,?,?,?,?)",
                         [(house, aid, it, q, p, tl, first_seen.get(aid, t)) for aid, (it, q, p, tl, _v) in cur.items()])
@@ -517,7 +552,7 @@ def ingest(con, house, t, auctions):
         con.execute("INSERT INTO api_snaps VALUES (?,?,?,?,?,?)",
                     (house, t, last, len(cur), sum(v[1] for v in cur.values()), len(by_item)))
         _upsert_daily(con, mid, t, stats)
-        add_bands(con, house, [(r[2], t, last, r[3], *r[11:17]) for r in rows])
+        add_bands(con, house, [(r[2], t, last, r[3], *r[11:18]) for r in rows])
         for item in by_item:
             con.execute("""INSERT INTO items (item_id, first_seen, last_seen) VALUES (?,?,?)
                            ON CONFLICT(item_id) DO UPDATE SET last_seen = MAX(COALESCE(last_seen, 0), excluded.last_seen),
@@ -528,7 +563,7 @@ def ingest(con, house, t, auctions):
 # ----------------------------------------------------------------------
 # Franjas desde la API, resumen semanal y retención
 # ----------------------------------------------------------------------
-MOVES = ("new", "sold", "expired", "cancelled", "partial", "gap")
+MOVES = ("new", "sold", "expired", "cancelled", "partial", "gap", "resold")
 
 
 def contributions(rows):
@@ -550,8 +585,10 @@ def contributions(rows):
             yield ("move", item, wk, b, {k: (v or 0) * f for k, v in zip(MOVES, mv)}, secs, day)
 
 
-HOUR_SQL = """SELECT h.item_id, h.t, s.prev_t, h.min, h.new, h.sold, h.expired, h.cancelled, h.partial, h.gap
+HOUR_SQL = """SELECT h.item_id, h.t, s.prev_t, h.min, h.new, h.sold, h.expired, h.cancelled, h.partial, h.gap,
+                     COALESCE(r.resold, 0)
               FROM api_item_hour h JOIN api_snaps s ON s.house = h.house AND s.t = h.t
+              LEFT JOIN api_item_resold r ON r.house = h.house AND r.t = h.t AND r.item_id = h.item_id
               WHERE h.house=? {extra} ORDER BY h.item_id, h.t"""
 
 
@@ -560,11 +597,12 @@ def _in(items):
 
 
 BAND_UPSERT = """INSERT INTO api_band_week
-    (house, item_id, week, band, new, sold, expired, cancelled, partial, gap, hours, n, days, price_med, price_sum, price_n, last_day)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    (house, item_id, week, band, new, sold, expired, cancelled, partial, gap, resold, hours, n, days, price_med, price_sum, price_n, last_day)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (house, item_id, week, band) DO UPDATE SET
       new = new + excluded.new, sold = sold + excluded.sold, expired = expired + excluded.expired,
       cancelled = cancelled + excluded.cancelled, partial = partial + excluded.partial, gap = gap + excluded.gap,
+      resold = COALESCE(resold, 0) + excluded.resold,
       hours = hours + excluded.hours, n = n + excluded.n,
       days = days + (CASE WHEN excluded.last_day IS NOT NULL AND (last_day IS NULL OR last_day != excluded.last_day)
                           THEN 1 ELSE 0 END),
@@ -589,6 +627,28 @@ def add_bands(con, house, rows):
                 a[k] += v
             a["secs"] += c[5]; a["n"] += 1; a["day"] = c[6]
     con.executemany(BAND_UPSERT, [_band_row(house, key, a) for key, a in agg.items()])
+
+
+BAND_DELTA = """INSERT INTO api_band_week
+    (house, item_id, week, band, new, sold, expired, cancelled, partial, gap, resold, hours, n, days, price_med, price_sum, price_n, last_day)
+    VALUES (?,?,?,?,0,?,0,?,0,0,?,0,0,0,NULL,0,0,NULL)
+    ON CONFLICT (house, item_id, week, band) DO UPDATE SET
+      sold = sold + excluded.sold, cancelled = cancelled + excluded.cancelled,
+      resold = COALESCE(resold, 0) + excluded.resold"""
+
+
+def band_delta(con, house, item, t, prev_t, deltas):
+    """Corrige en api_band_week los movimientos de UN intervalo ya sumado (prev_t, t): reparte `deltas`
+    ({"sold", "cancelled", "resold"}: unidades, con signo) entre sus franjas como contributions. Solo los
+    movimientos: las horas, mediciones y días ya se contaron al meter la foto."""
+    from oroboros_hours import _split, week_of
+    span, wk = t - prev_t, week_of(prev_t)
+    if span <= 0:
+        return
+    for b, secs, _day in _split(prev_t, t):
+        f = secs / span
+        con.execute(BAND_DELTA, (house, item, wk, b, deltas.get("sold", 0) * f, deltas.get("cancelled", 0) * f,
+                                 deltas.get("resold", 0) * f))
 
 
 def _band_row(house, key, a):
@@ -619,15 +679,15 @@ def band_stats(con, house, items=None):
     import statistics
     items = list(items) if items else None
     acc = defaultdict(lambda: [{**{k: 0.0 for k in MOVES}, "hours": 0.0, "n": 0, "days": 0, "meds": []} for _ in range(6)])
-    q = ("SELECT item_id, band, new, sold, expired, cancelled, partial, gap, hours, n, days, price_med "
+    q = ("SELECT item_id, band, new, sold, expired, cancelled, partial, gap, resold, hours, n, days, price_med "
          "FROM api_band_week WHERE house=?" + _in(items).format(col="item_id"))
     for r in con.execute(q, [house] + (items or [])):
         a = acc[r[0]][r[1]]
-        for k, v in zip(MOVES, r[2:8]):
+        for k, v in zip(MOVES, r[2:9]):
             a[k] += v or 0
-        a["hours"] += r[8] or 0; a["n"] += r[9] or 0; a["days"] += r[10] or 0
-        if r[11] is not None:
-            a["meds"].append(r[11])
+        a["hours"] += r[9] or 0; a["n"] += r[10] or 0; a["days"] += r[11] or 0
+        if r[12] is not None:
+            a["meds"].append(r[12])
     out = {}
     for item, bands in acc.items():
         out[item] = [{**{k: round(x[k], 6) for k in MOVES}, "hours": round(x["hours"], 6), "n": x["n"], "days": x["days"],
@@ -639,6 +699,7 @@ def rollup_api(con, now, keep_days=KEEP_DAYS):
     """Borra el detalle por hora (api_item_hour) de más de `keep_days` días. Las franjas no cambian: ya están
     en api_band_week, que se acumula al meter cada foto. Devuelve las filas borradas."""
     with con:
+        con.execute("DELETE FROM api_item_resold WHERE t < ?", (now - keep_days * 86400,))
         return con.execute("DELETE FROM api_item_hour WHERE t < ?", (now - keep_days * 86400,)).rowcount
 
 

@@ -2209,6 +2209,42 @@ check(_rl(_o, [_o[1], _au(3, 100, 5, 500, "LONG")])["sold"] == 5, "recolocación
 _o2 = [_au(1, 100, 5, 1000, "LONG"), _au(2, 100, 5, 1000, "LONG"), _au(9, 100, 5, 1500, "LONG")]
 _x = _rl(_o2, [_o2[2], _au(3, 100, 5, 990, "LONG")])
 check(_x["sold"] == 5 and _x["cancelled"] == 5, f"recolocación: cada subasta nueva empareja con una sola desaparecida ({_x})")
+# la foto siguiente corrige: lo dado por vendido que reaparece una hora después más caro era reventa
+def _late(gap_h=1):
+    _dl = _tf.mkdtemp(); _cl = API.open_api(os.path.join(_dl, "l.sqlite")); API.set_house(_cl, 111, "Casa de subastas de la Alianza", realm="R5")
+    _A = [_au(1, 100, 5, 1000, "LONG"), _au(2, 100, 5, 1500, "LONG")]
+    API.ingest(_cl, 111, _T0, _A)
+    API.ingest(_cl, 111, _T0 + 3600, [_A[1]])                                    # desaparece la barata: vendida
+    _gone = _cl.execute("SELECT COUNT(*) FROM api_gone WHERE house=111").fetchone()[0]
+    API.ingest(_cl, 111, _T0 + 3600 + gap_h * 3600, [_A[1], _au(3, 100, 5, 1300, "LONG")])  # reaparece más cara
+    return _cl, _gone
+_cl, _gl = _late()
+_hb = _cl.execute("""SELECT h.sold, r.resold FROM api_item_hour h LEFT JOIN api_item_resold r USING (house, t, item_id)
+                        WHERE h.house=111 AND h.t=? AND h.item_id=100""", (_T0 + 3600,)).fetchone()
+_bw = _cl.execute("SELECT SUM(sold), SUM(resold), SUM(hours) FROM api_band_week WHERE house=111 AND item_id=100").fetchone()
+check(_gl == 1 and _hb == (0, 5) and abs(_bw[0]) < 1e-9 and abs(_bw[1] - 5) < 1e-9 and abs(_bw[2] - 2) < 1e-9,
+      f"reventa una foto después: la hora anterior pasa de vendida a reventa, también en las franjas, sin sumar horas ({_hb}, {_bw})")
+_cl, _ = _late(gap_h=2)
+check(_cl.execute("SELECT sold FROM api_item_hour WHERE house=111 AND t=? AND item_id=100", (_T0 + 3600,)).fetchone() == (5,)
+      and _cl.execute("SELECT COUNT(*) FROM api_item_resold").fetchone()[0] == 0
+      and _cl.execute("SELECT COUNT(*) FROM api_gone").fetchone()[0] == 0,
+      "reventa una foto después: con un hueco de más de 90 min no se corrige nada")
+# un archivo de antes, sin las columnas nuevas: se añaden al abrirlo
+_dm = _tf.mkdtemp(); _cm = sqlite3.connect(os.path.join(_dm, "m.sqlite"))
+_cm.executescript("""CREATE TABLE api_item_hour (house INTEGER, t INTEGER, item_id INTEGER, min REAL, mv REAL, qty INTEGER, n INTEGER,
+    d110 INTEGER, d125 INTEGER, d150 INTEGER, d200 INTEGER, new INTEGER, sold INTEGER, expired INTEGER, cancelled INTEGER,
+    partial INTEGER, gap INTEGER, PRIMARY KEY (house, t, item_id)) WITHOUT ROWID;
+    CREATE TABLE api_band_week (house INTEGER, item_id INTEGER, week TEXT, band INTEGER, new REAL, sold REAL, expired REAL,
+    cancelled REAL, partial REAL, gap REAL, hours REAL, n INTEGER, days INTEGER, price_med REAL, price_sum REAL, price_n INTEGER,
+    last_day TEXT, PRIMARY KEY (house, item_id, week, band)) WITHOUT ROWID;""")
+_cm.commit(); _cm.close()
+_cm = API.open_api(os.path.join(_dm, "m.sqlite"))
+check("resold" not in {r[1] for r in _cm.execute("PRAGMA table_info(api_item_hour)")}
+      and "resold" in {r[1] for r in _cm.execute("PRAGMA table_info(api_band_week)")},
+      "archivo de antes: la reventa por hora va aparte (api_item_hour no cambia, el panel en marcha sigue escribiendo) y las franjas ganan su columna")
+_cm.execute("INSERT INTO api_item_hour VALUES (111, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)")    # como el código de antes
+check(_cm.execute("SELECT COUNT(*) FROM api_item_hour").fetchone()[0] == 1, "archivo de antes: el código anterior sigue pudiendo escribir")
+_cm.close()
 # la regla empieza en una foto: las horas de antes no entran en las ventas por día
 check(API.rule_since(_c8) == 0, "regla: un archivo nuevo la lleva desde la primera foto")
 _c8.execute("UPDATE meta SET value=? WHERE key='api_rule_t'", (str(_ts(21, 20, 23)),)); _c8.commit()
@@ -2219,6 +2255,10 @@ _c8.execute("DELETE FROM meta WHERE key='api_rule_t'"); _c8.commit()
 check(API.move_rates(_c8, 111, _ts(22, 2, 0)) == ({}, 0), "regla: un archivo de antes, sin fotos nuevas, no da ventas por día")
 API.ingest(_c8, 111, _ts(22, 2, 23), _lv8)
 check(API.rule_since(_c8) == _ts(22, 2, 23), "regla: en un archivo de antes, empieza con la primera foto que se mete ahora")
+_c8.execute("DELETE FROM meta WHERE key='api_rule_v'"); _c8.commit()
+API.ingest(_c8, 111, _ts(22, 3, 23), _lv8)
+check(API.rule_since(_c8) == _ts(22, 3, 23),
+      "regla 2 (reventa): un archivo clasificado con la regla anterior empieza a contar desde la primera foto con la nueva")
 # el plan: con medida de tus escaneos, la API sin comprobar solo puede bajarla
 def _st8(api, cal):
     dd = _f5(); dd.api_rates = {777777: api}; dd.api_days = 3; dd.api_calibrated = cal; dd._stats = {}
