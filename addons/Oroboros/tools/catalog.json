@@ -322,5 +322,10 @@
     "active": 0.6,
     "prior_secs": 3600,
     "town_min_per_h": 10
+  },
+  "neutral_ah": {
+    "_nota": "Subasta neutral (Aguasnegras) al vender allí: comisión y depósito (veces el de tu casa). Cifras de las guías de Forever (28/11), sin comprobar en el juego. Al comprar no hay comisión.",
+    "cut": 0.15,
+    "deposit_mult": 5
   }
 }

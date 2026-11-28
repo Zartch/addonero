@@ -2052,11 +2052,22 @@ check(_ga.get("margin", 0) > _gb.get("margin", 1) and _gb.get("profit_total", 0)
 _room = _gb.get("investment", 0) + _ga.get("investment", 0) * 0.8     # cabe la de más ganancia y 4 de las 5 de la otra
 _sel8 = _OP.find_neutral(_n8([(400, 5)], [(700, 200)]), 48, _ch7, _room)
 _sa, _sb = ({f["out_item"]: f for f in _sel8["items"]}.get(i, {}) for i in (777777, 777778))
-check(_sb.get("included") and _sel8["items"][0]["out_item"] == 777778,
-      f"Aguasnegras: entra primero lo que más gana en total, aunque tenga menos % ({_sb.get('included')}, {_sa.get('included')})")
-check(_sa.get("included") and _sa.get("units", 0) < _ga.get("units", 0)
-      and any(w.startswith("Reducido") for w in _sa.get("why", [])),
-      f"Aguasnegras: lo que no cabe entero se reduce a lo que cabe ({_sa.get('units')} de {_ga.get('units')})")
+check(_sa.get("included") and _sa.get("units") == _ga.get("units") and _sb.get("included")
+      and _sb.get("units", 0) < _gb.get("units", 0) and any(w.startswith("Reducido") for w in _sb.get("why", []))
+      and _sel8["gross"] > _gb["profit_total"] + 4 * _ga["profit"],
+      f"Aguasnegras: con el oro justo, unidad a unidad por lo que deja cada oro gana más que llenar con el que más gana "
+      f"entero ({_sel8['gross']} frente a {_gb.get('profit_total', 0) + 4 * _ga.get('profit', 0)})")
+check(_sel8["items"][0]["out_item"] == 777778, "Aguasnegras: en la lista, primero lo que entra y más gana en total")
+_cv = _big["curve"]
+check(len(_cv) >= 2 and all(a["gross"] <= b["gross"] + 1e-6 for a, b in zip(_cv, _cv[1:])) and _cv[-1]["budget"] is None
+      and abs(_cv[-1]["gross"] - _big["gross"]) < 1e-6 and any(c.get("free") for c in _cv),
+      f"Aguasnegras: la curva crece con el oro, marca tu oro libre y acaba en «sin límite» ({[(c['budget'], round(c['gross'])) for c in _cv]})")
+_al = _OP.allocate([{"item": 1, "dir": "an_casa", "price": 100, "qty": 2, "gain_u": 60},
+                    {"item": 2, "dir": "an_casa", "price": 100, "qty": 10, "gain_u": 30}], 1000, 200)
+check(set(_al["by_item"]) == {(2, "an_casa")} and _al["by_item"][(2, "an_casa")]["units"] == 10 and abs(_al["gross"] - 300) < 1e-9,
+      f"Aguasnegras: lo que gana menos que farmear sale y su oro pasa a otro ({_al['by_item']})")
+check(_OP.allocate([{"item": 1, "dir": "an_casa", "price": 100, "qty": 5, "gain_u": 60}], None, 0)["by_item"][(1, "an_casa")]["units"] == 5,
+      "Aguasnegras: sin límite de oro entra todo lo que deja margen")
 _rich = _OP.find_neutral(_n8([(400, 5)], [(700, 200)]), 48, _ch7, 10 ** 7, farm_gph=_ga["profit_total"] * 60 * 1.5)
 _ra = {f["out_item"]: f for f in _rich["items"]}.get(777777, {})
 check(not _ra.get("included") and "farmeando" in _ra.get("skip", "")
@@ -2072,6 +2083,33 @@ _t8 = _OP.find_neutral(_dt8, 48, _ch7, 10 ** 7, farm_gph=60000)
 check(abs(_t8["profit"] - (_t8["gross"] - 12345)) < 1e-6 and not _t8["trip_cost_est"] and _t8["trip_minutes"] == 30
       and abs(_t8["trip_min"] - 30000) < 1e-6,
       f"Aguasnegras: el viaje (minutos y vuelos) sale de catalog.json ({_t8['trip_min']}, {_t8['trip_cost']})")
+# Ventormenta → Aguasnegras: allí cobra el 15 % y el depósito es 5 veces el tuyo; el tope es lo que se vende allí en un día
+def _n9(an_lows=(3000, 3000, 3000)):
+    dd = _n8([(400, 5)], [(3000, 2)])
+    dd.neutral["demand"] = {"house_ok": True, "items": {777778: {"per_day": 6.0, "days": 8, "cv": 0.1, "conf": "media"}}}
+    dd.neutral["lows"] = {777778: list(an_lows)} if an_lows else {}
+    return dd
+_dd9 = _n9()
+_r9 = _OP.find_neutral(_dd9, 48, _ch7, 10 ** 7)
+_by9 = {(f["out_item"], f["dir"]): f for f in _r9["items"]}
+_b9 = _by9.get((777778, "casa_an"), {})
+_g9 = 3000 * 0.99 * (1 - 0.15) - _dd9.deposit(777778) * 5 * min(1, _OP.lost_posts(3, 6.0)) - 1000
+check(_b9.get("units") == 3 and abs(_b9.get("profit", 0) - _g9) < 1e-6 and _b9.get("included") and _b9.get("vol_conf") == "media"
+      and abs(_b9.get("gap", 0) - (2970 / 1000 - 1)) < 1e-6,
+      f"Aguasnegras: comprar en tu casa y vender allí, con su comisión y depósito; como mucho la mitad de lo que se vende allí en un día ({_b9.get('units')}, {_b9.get('profit')})")
+check((777777, "an_casa") in _by9 and _by9[(777777, "an_casa")]["included"]
+      and abs(_r9["profit"] - (_r9["gross"] - _OP.NEUTRAL_TRIP_COST)) < 1e-6,
+      "Aguasnegras: los dos sentidos en el mismo viaje, y los vuelos se pagan una vez")
+_rt9 = _r9["route"]
+check(_rt9.index("BUY 777778") < _rt9.index("SELL 777778") < _rt9.index("BUY 777777") and "NOTE" in _rt9,
+      f"Aguasnegras: ruta: compras en tu casa, viaje, vendes allí y compras allí ({_rt9!r})")
+_np9, _ne9 = ns.Queue.Parse(_rt9)
+check(_ne9 is not None and len(list(_ne9.values())) == 0, f"Aguasnegras: el addon entiende la ruta de los dos sentidos ({_ne9 and list(_ne9.values())})")
+_r9b = _OP.find_neutral(_n9(an_lows=None), 48, _ch7, 10 ** 7)
+check({f["dir"] for f in _r9b["items"]} == {"an_casa"}, "Aguasnegras: sin precios de allí no se propone vender allí, y el otro sentido sigue")
+_r9c = _OP.find_neutral(_n9(), 48, _ch7, 0)
+check(not any(f["included"] for f in _r9c["items"]) and _r9c["curve"] and _r9c["curve"][-1]["gross"] > 0 and _r9c["profit"] == 0,
+      "Aguasnegras: sin oro libre no entra nada, pero la curva dice cuánto ganarías llevando oro")
 import oroboros_farm as _OFR
 _mz = {"mobs": [{"copper": 3000, "secs": 300, "kills": 10, "items": {1: 2}}],
        "gather": [{"secs": 200, "nodes": 8, "items": {2: 10}}]}

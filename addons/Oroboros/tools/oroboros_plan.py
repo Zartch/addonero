@@ -60,6 +60,9 @@ NEUTRAL_TRIP_H = 14 / 60  # Ventormenta → Bahía del Botín y vuelta: unos 14 
 NEUTRAL_ITEM_H = 1 / 60   # comprar un objeto allí y publicarlo en tu casa: un minuto
 FARM_GPH_DEFAULT = 50000  # oro por hora farmeando si no hay bastante medido (5 oro)
 NEUTRAL_TRIP_COST = 6000  # vuelos de ida y vuelta (30 platas cada uno) si catalog.json no dice otra cosa
+NEUTRAL_CUT = 0.15        # comisión de la subasta neutral al vender (catalog.json, neutral_ah; sin comprobar en Forever)
+NEUTRAL_DEPOSIT_MULT = 5  # y su depósito, tantas veces el de tu casa
+NEUTRAL_CURVE = (100000, 250000, 500000, 1000000)   # «invirtiendo X»: 10, 25, 50 y 100 oro
 COOLDOWN_USES_DAY = 2     # un enfriamiento corto no se usa cada hora: cuento con entrar dos veces al día
 
 
@@ -976,94 +979,185 @@ def farm_summary(data):
             "town_min_per_h": info.get("town_min_per_h")}
 
 
+def _tranches(item_id, direction, ladder, cap, net_u, extra):
+    """Escalones de la lista de origen que dejan margen: [{item, dir, price, qty, gain_u, …}], como mucho `cap`
+    unidades. La lista va de barato a caro: el primero que no deja FLIP_MIN_MARGIN corta."""
+    out, left = [], cap
+    for p, q in ladder:
+        if left <= 0 or net_u - p < p * FLIP_MIN_MARGIN:
+            break
+        take = min(q, left)
+        out.append(dict(extra, item=item_id, dir=direction, price=p, qty=take, gain_u=net_u - p))
+        left -= take
+    return out
+
+
+def neutral_tranches(data, horizon_h):
+    """Lo que se puede llevar de una casa a otra, por escalones, en los dos sentidos:
+      an_casa: comprar en Aguasnegras (sin comisión) y vender en tu casa (5 % y depósito), con tope en lo que se
+               vende en tu casa durante el horizonte (ventas comprobadas: proven_sales);
+      casa_an: comprar en tu casa y vender en Aguasnegras (comisión y depósito de allí, catalog.json neutral_ah),
+               con tope en lo que se vende allí en un día: no vuelves a republicar.
+    Solo materiales que se apilan, sin variantes, y nada que venga bajando de precio en destino."""
+    nt = data.neutral or {}
+    ah = data.catalog.get("neutral_ah") or {}
+    cut, mult = ah.get("cut", NEUTRAL_CUT), ah.get("deposit_mult", NEUTRAL_DEPOSIT_MULT)
+    nlad = nt.get("ladders") or {}
+    out = []
+    for item_id in sorted(set(nlad) | set(data.ladders)):
+        if item_id in data.variants or item_id in (nt.get("variants") or ()) or data.stack(item_id) <= 1:
+            continue
+        lad, own = nlad.get(item_id), data.ladders.get(item_id)
+        if lad and own:
+            vol = proven_sales(data, item_id)
+            st = data.stats(item_id)
+            past = [x for x in data.history.get(item_id, []) if x["day"] < data.today and x["mv"]]
+            if (vol and vol >= NEUTRAL_MIN_SOLD and st["med7"]
+                    and not oroboros_ideas.falling([x.get("min") or x["mv"] for x in past[-7:]], own[0][0])):
+                sell = resale_price(st, own[0][0] * 0.99)
+                cap = max(1, int(vol * SELL_SHARE * horizon_h / 24))
+                dep = data.deposit(item_id) * lost_posts(cap, vol)
+                conf = st.get("vol_conf") or ("media" if vol >= 5 and (st["cv"] or 0) < 0.15 else "baja")
+                out += _tranches(item_id, "an_casa", lad, cap, sell * (1 - AH_CUT) - dep,
+                                 {"sell": sell, "dep_u": dep, "vol": vol, "vol_conf": conf, "vol_src": st.get("vol_src"),
+                                  "src_price": lad[0][0], "dst_low": own[0][0], "med7": st["med7"]})
+        if own:
+            ns = neutral_stats(data, item_id)
+            lows = (nt.get("lows") or {}).get(item_id) or []
+            if (ns and ns["vol"] >= NEUTRAL_MIN_SOLD
+                    and not oroboros_ideas.falling(lows[-7:], lad[0][0] if lad else ns["low7"])):
+                cap = max(1, int(ns["vol"] * SELL_SHARE))
+                dep = data.deposit(item_id) * mult * min(1.0, lost_posts(cap, ns["vol"]))
+                out += _tranches(item_id, "casa_an", own, cap, ns["sell"] * (1 - cut) - dep,
+                                 {"sell": ns["sell"], "dep_u": dep, "vol": ns["vol"], "vol_conf": ns["vol_conf"],
+                                  "vol_src": "api", "src_price": own[0][0], "dst_low": lad[0][0] if lad else None,
+                                  "low7": ns["low7"], "cut": cut, "mult": mult})
+    return out
+
+
+def allocate(tranches, budget, item_min):
+    """Reparte `budget` (None: sin límite) entre los escalones por lo que deja cada oro (ganancia ÷ precio), de
+    mayor a menor, en unidades enteras: con el oro limitado es lo que da más ganancia total. Después, lo que gana
+    menos que farmear (item_min) sale y se repite sin ello, para que su oro pase a otro.
+    Devuelve {"by_item": {(objeto, sentido): {units, invest, profit, max_buy}}, "invest", "gross"}."""
+    drop = set()
+    while True:
+        left, by = budget, {}
+        for tr in sorted((t for t in tranches if (t["item"], t["dir"]) not in drop),
+                         key=lambda t: (-t["gain_u"] / t["price"], t["price"])):
+            n = tr["qty"] if left is None else min(tr["qty"], int(left // tr["price"]))
+            if n <= 0:
+                continue
+            b = by.setdefault((tr["item"], tr["dir"]), {"units": 0, "invest": 0.0, "profit": 0.0, "max_buy": 0})
+            b["units"] += n
+            b["invest"] += n * tr["price"]
+            b["profit"] += n * tr["gain_u"]
+            b["max_buy"] = max(b["max_buy"], tr["price"])
+            if left is not None:
+                left -= n * tr["price"]
+        low = {k for k, b in by.items() if b["profit"] < item_min}
+        if not low:
+            break
+        drop |= low
+    return {"by_item": by, "invest": sum(b["invest"] for b in by.values()),
+            "gross": sum(b["profit"] for b in by.values())}
+
+
 def find_neutral(data, horizon_h, char, budget, farm_gph=None):
-    """Aguasnegras → tu casa: comprar en la subasta neutral lo que allí está más barato y venderlo en la
-    tuya. Al comprar no hay comisión; al vender en tu casa, el 5 % de siempre. Solo materiales apilables
-    (el equipo con sufijo mezcla productos distintos) y solo lo que tiene ventas comprobadas en tu casa.
-    No entra en la ruta: hay que ir a una subasta neutral, así que va en su propia lista."""
+    """Aguasnegras y tu casa, en los dos sentidos (neutral_tranches): lo que está más barato en una que en la
+    otra y se vende en destino. El oro se reparte unidad a unidad por lo que deja cada oro (allocate), con la
+    norma de farmeo por objeto y por viaje, y una curva de «invirtiendo X ganas Y» para ver cuánto llevar.
+    No entra en la ruta normal: hay que ir a una subasta neutral, así que va en su propia lista."""
     if farm_gph:
         set_farm(data, farm_gph)
     farm = data.farm_gph
     trip = data.catalog.get("neutral_trip") or {}
     trip_h = (trip.get("minutes") or NEUTRAL_TRIP_H * 60) / 60
     trip_cost = trip.get("cost", NEUTRAL_TRIP_COST)
+    ah = data.catalog.get("neutral_ah") or {}
     # el viaje tiene que pagar los vuelos y dar más que farmear ese rato; cada objeto, más que farmear lo que cuesta
     trip_min = max(NEUTRAL_MIN_TRIP, farm * trip_h)
     item_min = max(NEUTRAL_MIN_PROFIT, farm * NEUTRAL_ITEM_H)
     out = {"house": None, "name": None, "t": None, "stale": False, "items": [], "invest": 0, "profit": 0,
            "gross": 0, "worth": False, "route": "", "budget": budget, "farm_gph": farm, "farm_est": data.farm_est,
            "trip_min": trip_min, "item_min": item_min, "trip_minutes": round(trip_h * 60), "trip_cost": trip_cost,
-           "trip_cost_est": "cost" not in trip}
+           "trip_cost_est": "cost" not in trip, "curve": [], "neutral_cut": ah.get("cut", NEUTRAL_CUT),
+           "neutral_deposit_mult": ah.get("deposit_mult", NEUTRAL_DEPOSIT_MULT), "neutral_ah_est": not ah}
     nt = data.neutral
     if not nt:
         return out
     out.update({"house": nt["house"], "name": nt["name"], "t": nt["t"],
                 "stale": data.now - nt["t"] > NEUTRAL_MAX_AGE})
-    cands = []
-    for item_id, lad in nt["ladders"].items():
-        own = data.ladders.get(item_id)
-        if not own or item_id in data.variants or item_id in nt["variants"] or data.stack(item_id) <= 1:
-            continue
-        vol = proven_sales(data, item_id)
-        st = data.stats(item_id)
-        if not vol or vol < NEUTRAL_MIN_SOLD or not st["med7"]:
-            continue
-        past = [x for x in data.history.get(item_id, []) if x["day"] < data.today and x["mv"]]
-        if oroboros_ideas.falling([x.get("min") or x["mv"] for x in past[-7:]], own[0][0]):
-            continue          # en tu casa viene bajando: cuando llegues a venderlo valdrá menos
-        sell = resale_price(st, own[0][0] * 0.99)
-        top = sell * (1 - AH_CUT) / (1 + FLIP_MIN_MARGIN)       # lo más caro que aún deja el margen mínimo
-        cap = max(1, int(vol * SELL_SHARE * horizon_h / 24))
-        units, cost, max_buy = 0, 0.0, None
-        for p, q in lad:
-            if p > top or units >= cap:
-                break
-            take = min(q, cap - units)
-            units, cost, max_buy = units + take, cost + p * take, p
-        if not units:
-            continue
-        conf = "media" if vol >= 5 and (st["cv"] or 0) < 0.15 else "baja"
-        f = _flip(data, char, item_id, units, cost / units, max_buy, sell, conf, [
-            f"En Aguasnegras hay {units} a {money(max_buy)} o menos (media {money(cost / units)}); en tu casa lo más "
-            f"barato está a {money(own[0][0])} y su mediana de 7 días es {money(st['med7'])}.",
-            f"Las pones en tu casa a ~{money(sell)}: se venden unas {vol:.0f} al día (medido con tus escaneos) y cuento con que "
-            "te llevas la mitad.",
-        ], min_profit=NEUTRAL_MIN_PROFIT)
-        if f:
-            f.update({"kind": "neutral", "name": data.name(item_id), "investment": cost})
-            cands.append(f)
-    # primero lo que más gana en total (el %, no: 30 platas al 40 % no pagan el viaje y 10 oro al 400 % sí);
-    # lo que no cabe entero se reduce a lo que cabe, y lo que gana menos que farmear ese rato no se plantea
-    cands.sort(key=lambda f: -f["profit_total"])
-    left = budget
-    for f in cands:
-        f["included"] = False
-        if f["profit_total"] < item_min:
-            f["skip"] = (f"Gana {money(f['profit_total'])}: farmeando sacas {money(item_min)} en lo que tardas en "
-                         "comprarlo y publicarlo.")
-            continue
-        if f["investment"] > left:
-            new = int(left // f["cost"]) if f["cost"] > 0 else 0
-            if new < 1 or f["profit"] * new < item_min:
-                f["skip"] = f"No cabe en el oro libre ({money(left)})."
-                continue
-            f["why"].append(f"Reducido de {f['units']} a {new} para que quepa en el oro libre.")
-            f["crafts"] = f["units"] = new
-            f["investment"] = f["cost"] * new
-            f["profit_total"] = f["profit"] * new
-        f["included"] = True
-        left -= f["investment"]
-    inc = [f for f in cands if f["included"]]
-    out["items"] = sorted(cands, key=lambda f: (not f["included"], -f["profit_total"]))
-    out["invest"] = sum(f["investment"] for f in inc)
-    out["gross"] = sum(f["profit_total"] for f in inc)
+    trs = neutral_tranches(data, horizon_h)
+    plan = allocate(trs, budget, item_min)
+    full = allocate(trs, None, 0)                       # lo que daría cada objeto con oro de sobra
+    # curva: el mismo reparto con más o menos oro; la fila de tu oro libre, marcada
+    budgets = sorted({b for b in NEUTRAL_CURVE if b < full["invest"]} | {budget}) + [None]
+    for b in budgets:
+        a = plan if b == budget else allocate(trs, b, item_min)
+        out["curve"].append({"budget": b, "invest": a["invest"], "gross": a["gross"], "n": len(a["by_item"]),
+                             "profit": a["gross"] - trip_cost if a["by_item"] else 0, "free": b == budget})
+    first = {}
+    for tr in trs:
+        first.setdefault((tr["item"], tr["dir"]), tr)
+    for key, pot in full["by_item"].items():
+        item_id, direction = key
+        tr = first[key]
+        got = plan["by_item"].get(key)
+        units = got["units"] if got else pot["units"]
+        invest = got["invest"] if got else pot["invest"]
+        prof = got["profit"] if got else pot["profit"]
+        here, there = ("Aguasnegras", "tu casa") if direction == "an_casa" else ("tu casa", "Aguasnegras")
+        if direction == "an_casa":
+            why = [f"En Aguasnegras hay {pot['units']} a {money(pot['max_buy'])} o menos; en tu casa lo más barato está "
+                   f"a {money(tr['dst_low'])} y su mediana de 7 días es {money(tr['med7'])}.",
+                   f"Las pones en tu casa a ~{money(tr['sell'])}, menos el 5 %: se venden unas {tr['vol']:.0f} al día "
+                   f"({'medido con la API' if tr.get('vol_src') == 'api' else 'medido con tus escaneos'}) y cuento con que "
+                   "te llevas la mitad."]
+        else:
+            why = [f"En tu casa hay {pot['units']} a {money(pot['max_buy'])} o menos; en Aguasnegras lo más barato de cada "
+                   f"día ha rondado {money(tr['low7'])}"
+                   + (f" y ahora está a {money(tr['dst_low'])}." if tr.get("dst_low") else " y ahora no hay nadie vendiendo."),
+                   f"Las pones allí a ~{money(tr['sell'])}: se venden unas {tr['vol']:.0f} al día (medido con la API) y cuento "
+                   "con la mitad de un día, porque no vuelves a republicar. Lo que no se venda vuelve por correo.",
+                   f"Allí la comisión es del {round(tr['cut'] * 100)} % y el depósito {tr['mult']:g} veces el de tu casa"
+                   + (" (sin comprobar en Forever)." if not ah else ".")]
+        f = {"kind": "neutral", "dir": direction, "char": char, "out_item": item_id, "name": data.name(item_id),
+             "units": units, "crafts": units, "cost": invest / units if units else 0, "max_buy": int(math.ceil(
+                 got["max_buy"] if got else pot["max_buy"])),
+             "sell": tr["sell"], "src_price": tr["src_price"], "dst_price": tr["sell"],
+             "gap": tr["sell"] / tr["src_price"] - 1 if tr["src_price"] else None,
+             "vol_dest": tr["vol"], "vol_conf": tr["vol_conf"], "conf": tr["vol_conf"] or "baja",
+             "investment": invest, "profit_total": prof, "profit": prof / units if units else 0,
+             "margin": prof / invest if invest else 0, "from": here, "to": there,
+             "min_sell": int(math.ceil((invest / units + tr["dep_u"]) * 1.1 / (1 - (tr.get("cut") or AH_CUT)))) if units else 0,
+             "included": bool(got), "why": why}
+        if got and got["units"] < pot["units"]:
+            f["why"].append(f"Reducido de {pot['units']} a {got['units']} para que quepa en el oro libre.")
+        if not got:
+            f["skip"] = (f"Gana {money(pot['profit'])}: farmeando sacas {money(item_min)} en lo que tardas en comprarlo "
+                         "y publicarlo." if pot["profit"] < item_min else f"No cabe en el oro libre ({money(budget)}).")
+        out["items"].append(f)
+    out["items"].sort(key=lambda f: (not f["included"], -f["profit_total"] if f["included"] else -(f["gap"] or 0)))
+    inc = [f for f in out["items"] if f["included"]]
+    out["invest"] = plan["invest"]
+    out["gross"] = plan["gross"]
     out["profit"] = out["gross"] - trip_cost if inc else 0        # lo que queda tras pagar los vuelos
     out["worth"] = out["profit"] >= trip_min and not out["stale"]
     if inc:
         gen = time.strftime("%d/%m %H:%M", time.localtime(nt["t"]))
-        lines = [f"# Compras en Aguasnegras (subasta neutral) con {short_char(char)} — foto del {gen}"]
-        lines += [f"BUY {f['out_item']} {f['units']} {f['max_buy']}   # {f['name']}" for f in inc]
-        lines.append("NOTE Vende esto en la subasta de tu facción: saldrá en la ruta del próximo plan.")
+        home = [f for f in inc if f["dir"] == "casa_an"]
+        there = [f for f in inc if f["dir"] == "an_casa"]
+        lines = [f"# Viaje a Aguasnegras (subasta neutral) con {short_char(char)} — foto del {gen}"]
+        if home:
+            lines.append("# Antes de salir, en tu casa: lo que vas a vender allí")
+            lines += [f"BUY {f['out_item']} {f['units']} {f['max_buy']}   # {f['name']} (para Aguasnegras)" for f in home]
+        lines.append("NOTE Vuela a Bahía del Botín y abre la subasta.")
+        if home:
+            lines += [f"SELL {f['out_item']} {f['units']} {f['min_sell']}   # {f['name']}" for f in home]
+        if there:
+            lines += [f"BUY {f['out_item']} {f['units']} {f['max_buy']}   # {f['name']}" for f in there]
+            lines.append("NOTE Vende esto en la subasta de tu facción: saldrá en la ruta del próximo plan.")
         out["route"] = "\n".join(lines) + "\n"
     return out
 
