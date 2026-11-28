@@ -154,6 +154,8 @@ class Data:
                       if archive and os.path.exists(archive) else {})
         # ventas por día estimadas con la API de Blizzard (docs/planes/2026-11-23-api-blizzard.md)
         self.api_rates, self.api_days, self.api_calibrated = {}, 0, False
+        # demanda final de la API con su confianza (sin ventas tuyas): manda sobre los escaneos
+        self.api_demand = {"house_ok": False, "turnover": None, "days": 0, "items": {}}
         self.icons = {}           # {objeto: número de icono} pedidos a la API (para la página)
         if archive and os.path.exists(archive):
             import oroboros_api
@@ -167,6 +169,7 @@ class Data:
             if house is not None:
                 self.api_rates, self.api_days = oroboros_api.sold_rates(acon, house, self.now)
                 self.api_calibrated = oroboros_api.is_calibrated(acon, house)
+                self.api_demand = oroboros_api.demand(acon, house, self.now)
             acon.close()
         # variantes de equipo y lista completa de precios de la última foto de la API (fase 5)
         self.variants, self.ladders, self.neutral = set(), {}, None
@@ -184,7 +187,9 @@ class Data:
                     if nh and nh[2]:
                         self.neutral = {"house": nh[0], "name": nh[1], "t": nh[2],
                                         "ladders": oroboros_api.ladders(acon, nh[0]),
-                                        "variants": oroboros_api.variant_items(acon, nh[0])}
+                                        "variants": oroboros_api.variant_items(acon, nh[0]),
+                                        "demand": oroboros_api.demand(acon, nh[0], self.now),
+                                        "lows": neutral_lows(acon, nh[0], self.now)}
             except sqlite3.OperationalError:
                 pass                                    # archivo sin tablas de la API o sin la columna de variante
             acon.close()
@@ -316,7 +321,13 @@ class Data:
         vol = statistics.mean(drops) if len(drops) >= 3 else None
         vol_est = vol is None          # sin días suficientes: ventas/día supuestas, no medidas
         vol_src = "escaneos" if vol is not None else None
-        if self.api_days >= API_MIN_DAYS and item_id in self.api_rates:
+        vol_conf = None
+        dm = getattr(self, "api_demand", None) or {}
+        di = (dm.get("items") or {}).get(item_id)
+        if dm.get("house_ok") and di and di["conf"] in ("media", "alta"):
+            # la API mira la casa entera cada hora: con confianza propia, manda (docs/planes/2026-11-28-ventas-y-aguasnegras.md)
+            vol, vol_src, vol_est, vol_conf = di["per_day"], "api", False, di["conf"]
+        elif self.api_days >= API_MIN_DAYS and item_id in self.api_rates:
             api = self.api_rates[item_id]
             if self.api_calibrated:
                 vol, vol_src, vol_est = api, "api", False        # comprobada con tus ventas: manda
@@ -364,7 +375,8 @@ class Data:
         age_h = (self.now - p["t"]) / 3600 if p and p["t"] else None
         st = {"min": p["min"] if p else None, "mv": cur, "qty": qty, "med7": med7, "low7": low7, "cv": cv, "vol": vol,
               "sell": sell, "sell_note": note, "trend": trend, "days": days, "conf": conf, "age_h": age_h,
-              "depth": depth, "depth_est": depth_est, "src": (p or {}).get("src"), "vol_est": vol_est, "vol_src": vol_src}
+              "depth": depth, "depth_est": depth_est, "src": (p or {}).get("src"), "vol_est": vol_est, "vol_src": vol_src,
+              "vol_conf": vol_conf}
         self._stats[item_id] = st
         return st
 
@@ -886,6 +898,37 @@ def proven_sales(data, item_id):
     supuestas (un 10 % de lo publicado) y las de la API sin calibrar no cuentan."""
     st = data.stats(item_id)
     return st["vol"] if st["vol"] and not st["vol_est"] else None
+
+
+def neutral_lows(con, house, now, days=7):
+    """Lo más barato de cada día en una casa (la de Aguasnegras) en los `days` días anteriores a hoy, de `daily`
+    (lo escribe la API): {objeto: [mínimos]}. A ese precio se vende de verdad."""
+    import oroboros_api
+    mk = con.execute("SELECT market_id FROM api_houses WHERE house=?", (house,)).fetchone()
+    out = defaultdict(list)
+    if not mk:
+        return {}
+    for item, v in con.execute("""SELECT item_id, COALESCE(min_low, mv) FROM daily WHERE market_id=? AND day>=? AND day<?
+                                  AND COALESCE(min_low, mv) IS NOT NULL ORDER BY day""",
+                               (mk[0], oroboros_api._day(now - days * 86400), oroboros_api._day(now))):
+        out[item].append(v)
+    return dict(out)
+
+
+def neutral_stats(data, item_id):
+    """Ventas al día y precio de venta de un objeto en Aguasnegras, o None si no se sabe lo bastante: la casa
+    tiene que rotar de forma creíble, el objeto tener confianza media o alta (demand) y 3 días de precios. El
+    precio, como en tu casa: bajo lo más barato de ahora y sin pasar de un 15 % sobre lo más barato de cada día."""
+    nt = getattr(data, "neutral", None) or {}
+    dm = nt.get("demand") or {}
+    di = (dm.get("items") or {}).get(item_id)
+    lows = (nt.get("lows") or {}).get(item_id) or []
+    if not dm.get("house_ok") or not di or di["conf"] not in ("media", "alta") or len(lows) < 3:
+        return None
+    low7 = statistics.median(lows)
+    lad = (nt.get("ladders") or {}).get(item_id)
+    sell = min(lad[0][0] * 0.99, low7 * LOW_CEIL) if lad else low7
+    return {"vol": di["per_day"], "vol_conf": di["conf"], "low7": low7, "sell": sell}
 
 
 def farm_value(data, seconds):

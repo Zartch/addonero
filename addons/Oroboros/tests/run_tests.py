@@ -2302,6 +2302,27 @@ check(_s8["vol"] and _s8a["vol"] == _s8["vol"] and _s8a["vol_est"] is False and 
 check(abs(_s8b["vol"] - _s8["vol"] / 4) < 1e-9 and _s8b["vol_est"] is False, "plan: pero sí las baja si ve menos")
 check(_s8c["vol"] == _s8["vol"] * 50 and _s8c["vol_src"] == "api" and _s8c["vol_est"] is False,
       "plan: comprobada con tus ventas, la API manda")
+# demanda de la API con confianza propia: cuenta sin ventas tuyas; manda sobre los escaneos
+def _st9(conf, ok=True, per_day=10.0):
+    dd = _f5(); dd.api_demand = {"house_ok": ok, "items": {777777: {"per_day": per_day, "days": 8, "cv": 0.1, "conf": conf}}}
+    dd._stats = {}
+    return dd
+_s9 = _st9("media")
+check(_s9.stats(777777)["vol"] == 10.0 and _s9.stats(777777)["vol_src"] == "api" and _s9.stats(777777)["vol_conf"] == "media"
+      and _OP.proven_sales(_s9, 777777) == 10.0 and not _s9.api_calibrated,
+      f"plan: la demanda de la API con confianza media cuenta sin ventas tuyas y manda sobre los escaneos ({_s9.stats(777777)['vol']})")
+check(_st9("baja").stats(777777)["vol_src"] == "escaneos" and _st9("media", ok=False).stats(777777)["vol_src"] == "escaneos",
+      "plan: con confianza baja, o si la casa rota de forma increíble, valen los escaneos")
+check(_f5().stats(777777).get("vol_conf") is None, "plan: sin demanda de la API, vol_conf vacío")
+_dn9 = _st9("media")
+_dn9.neutral = {"house": 117, "name": "Aguasnegras", "t": _dn9.now, "ladders": {777777: [(2000, 5)]}, "variants": set(),
+                "demand": {"house_ok": True, "items": {777777: {"per_day": 6.0, "days": 8, "cv": 0.2, "conf": "media"}}},
+                "lows": {777777: [1800, 1900, 2000]}}
+_ns9 = _OP.neutral_stats(_dn9, 777777)
+check(_ns9 and _ns9["vol"] == 6.0 and abs(_ns9["sell"] - min(2000 * 0.99, 1900 * _OP.LOW_CEIL)) < 1e-9 and _ns9["vol_conf"] == "media",
+      f"Aguasnegras: sus ventas al día y su precio de venta allí (mínimos de cada día, sin pasar de un 15 %) ({_ns9})")
+_dn9.neutral["lows"] = {777777: [1800, 1900]}
+check(_OP.neutral_stats(_dn9, 777777) is None, "Aguasnegras: con menos de 3 días de precios, no se sabe a cuánto venderlo allí")
 _d8v = _f5(ladder=[(300, 12), (320, 8), (900, 40), (1000, 100)]); _d8v.variants_known = False
 check([f for f in find_flips(_d8v, 48, next(iter(_d8v.chars))) if f["out_item"] == 777777] == [],
       "reventa: sin variantes guardadas, lo que no se apila no se revende (puede ser equipo con sufijo)")
