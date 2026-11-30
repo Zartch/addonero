@@ -106,7 +106,8 @@ function UI.UpdateFooter()
     if not f then return end
     local S = ns.Style
     local ok, left = ns.Scanner.CanFullScan()
-    local m = ns.DB.Market()
+    local mk = ns.Scanner and ns.Scanner.ahOpen and ns.Scanner.market or nil
+    local m = ns.DB.Market(mk)
     local nextTxt, nextTone
     if ns.Scanner.state ~= "idle" then
         nextTxt, nextTone = "escaneando", "accent"
@@ -119,7 +120,7 @@ function UI.UpdateFooter()
     end
     f.foot[1].value:SetText(nextTxt); S.Color(f.foot[1].value, nextTone)
     f.foot[2].value:SetText(m.lastFull > 0 and date("%d/%m %H:%M", m.lastFull) or "nunca")
-    local pend, cap = ns.DB.PendingScans()
+    local pend, cap = ns.DB.PendingScans(mk)
     f.foot[3].value:SetText(string.format("%d/%d%s", pend, cap, pend >= cap - 2 and "  exporta" or ""))
     S.Color(f.foot[3].value, pend >= cap and "bad" or (pend >= cap - 2 and "accent" or "value"))
     f.gold:SetText(ns.Coin(GetMoney()))

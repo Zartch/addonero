@@ -85,6 +85,24 @@ ns.Scanner.FullScan(True)
 check(calls() == [("ReplicateItems",)], "/oro scan forzar lanza nuestro escaneo")
 fire("REPLICATE_ITEM_LIST_UPDATE"); G.RunTimers()
 check(ns.DB.GetPrice(2589) is not None, "escaneo forzado leído")
+# 29/11: en Bahía del Botín, con un personaje de facción, el escaneo iba al mercado de su facción
+_fk = ns.MarketKey(); _nk = _fk.rsplit("-", 1)[0] + "-Neutral"
+check(ns.AHMarketKey() == _fk, "casa neutral: en una ciudad de tu facción, el mercado es el de tu facción")
+lua.execute("MAPID = 1434"); fire("AUCTION_HOUSE_CLOSED"); fire("AUCTION_HOUSE_SHOW")
+check(ns.AHMarketKey() == _nk and ns.Scanner.market == _nk and ns.MarketKey() == _fk,
+      f"casa neutral: en Bahía del Botín (mapa 1434) el escaneo es del mercado neutral ({ns.Scanner.market})")
+_fp = G.OroborosDB.markets[_fk].prices[2589]
+G.OroborosDB.markets[_fk].prices[2589] = None
+ns.Scanner.lastRead = 0
+fire("REPLICATE_ITEM_LIST_UPDATE"); G.RunTimers()
+_nm = G.OroborosDB.markets[_nk]
+check(_nm is not None and _nm.prices[2589] is not None and G.OroborosDB.markets[_fk].prices[2589] is None,
+      "casa neutral: el escaneo se guarda en el mercado neutral y no toca el de tu facción")
+lua.execute('MAPID = 9999; SUBZONE = "Bahía del Botín"')
+check(ns.AHMarketKey() == _nk, "casa neutral: si el mapa no cuadra, vale el nombre de la subzona")
+lua.execute('MAPID = 1429; SUBZONE = "Bosque X"'); fire("AUCTION_HOUSE_CLOSED"); fire("AUCTION_HOUSE_SHOW")
+G.OroborosDB.markets[_nk] = None; G.OroborosDB.markets[_fk].prices[2589] = _fp
+check(ns.Scanner.market == _fk, "casa neutral: al volver a tu ciudad, el escaneo vuelve a tu mercado")
 ns.Scanner.lastReplicate = 0          # como tras un /reload
 lua.execute("AUCTIONATOR_SAVEDVARS = {}")
 check(ns.Scanner.CanFullScan() is False or ns.Scanner.CanFullScan()[0] is False,
@@ -2604,6 +2622,39 @@ check(all("." not in e["why"].split("Se venden ~")[1].split(" ")[0] for e in _su
 _ui10 = open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read()
 check('cumplir: ["cumplir la misión"' in _ui10 and 'mirar: ["abre la misión"' in _ui10,
       "qué tienes: la página sabe pintar «cumplir la misión» y «abre la misión»")
+# 29/11: un escaneo guardado en el mercado de otra casa se detecta con la API y se pasa al suyo
+import oroboros_archive as _AR
+_md = _tf.mkdtemp(); _mc = API.open_api(os.path.join(_md, "a.sqlite"))
+API.set_house(_mc, 111, "Casa de subastas de la Alianza", realm="R5")
+API.set_house(_mc, 117, "Casa de subastas de Aguasnegras", realm="R5")
+_tm = _ts(29, 21, 22)
+API.ingest(_mc, 111, _tm, [_au(i, 1000 + i, 5, 300 + i, "LONG", True) for i in range(80)])
+API.ingest(_mc, 117, _tm, [_au(i, 1000 + i, 5, 100 + i, "LONG", True) for i in range(80)])
+_scan = lambda base, t: {"t": t, "data": ";".join(f"{1000 + i},{base + i},{base + i},5,1,1" for i in range(80))}
+_ta, _tn = _tm - 86400 * 2, _tm + 1080
+_mdb = {"markets": {"R5-Alliance": {
+    "scans": [_scan(300, _ta), _scan(100, _tn)],
+    "prices": {1000: {"min": 100, "mv": 100, "qty": 5, "t": _tn}, 1001: {"min": 301, "mv": 301, "qty": 5, "t": _ta}},
+    "history": {1000: {_AR._day(_tn): {"min": 100, "t": _tn}, _AR._day(_ta): {"min": 300, "t": _ta}}}}}}
+_mv = _AR.fix_misfiled(_mc, _mdb, log=lambda *a: None)
+_ma, _mn = _mdb["markets"]["R5-Alliance"], _mdb["markets"].get("R5-Neutral", {})
+check([(a, b, t) for a, b, t, _ in _mv] == [("R5-Alliance", "R5-Neutral", _tn)] and _mv[0][3] == 1.0,
+      f"escaneo mal guardado: el que coincide con la foto de Aguasnegras se detecta ({_mv})")
+check([s["t"] for s in _ma["scans"]] == [_ta] and [s["t"] for s in _mn["scans"]] == [_tn],
+      "escaneo mal guardado: pasa al mercado neutral; el de tu casa (otra hora, sin foto de la API cerca) se queda")
+check(list(_ma["prices"]) == [1001] and _mn["prices"][1000]["min"] == 100,
+      "escaneo mal guardado: los precios con su hora se van con él")
+check(_AR._day(_tn) not in _ma["history"][1000] and _AR._day(_ta) in _ma["history"][1000]
+      and _mn["history"][1000][_AR._day(_tn)]["min"] == 100, "escaneo mal guardado: y su día del histórico")
+_mdb2 = {"markets": {"R5-Alliance": {"scans": [], "prices": {1000: {"min": 100, "t": _tn}}, "history": {}}}}
+_mc.execute("UPDATE api_snaps SET t = t + 86400")       # la API ya no está cerca: vale lo apuntado
+check(_AR.fix_misfiled(_mc, _mdb2, log=lambda *a: None) == [] and _mdb2["markets"]["R5-Alliance"]["prices"] == {}
+      and _mdb2["markets"]["R5-Neutral"]["prices"][1000]["min"] == 100,
+      "escaneo mal guardado: lo detectado se sigue corrigiendo cuando ya salió del buffer del juego")
+_mc.execute("UPDATE api_snaps SET t = t - 86400")
+_mdb3 = {"markets": {"R5-Alliance": {"scans": [_scan(300, _tn + 60)], "prices": {}, "history": {}}}}
+check(_AR.fix_misfiled(_mc, _mdb3, log=lambda *a: None) == [] and len(_mdb3["markets"]["R5-Alliance"]["scans"]) == 1,
+      "escaneo mal guardado: el que coincide con su propia casa no se mueve")
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

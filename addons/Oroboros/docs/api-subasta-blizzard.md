@@ -95,7 +95,7 @@ Solo la 111 destaca, y su coincidencia baja a medida que el escaneo es más viej
 
 **Histórico:** la API no lo da: solo la foto actual. El histórico se construye guardando las fotos desde que empecemos.
 
-**Sin comprobar:** que la Horda y Aguasnegras de nuestro reino sean la 114 y la 117. Se supone por el orden de los grupos, que encaja con los tamaños: en cada grupo, Aguasnegras es una décima parte de las facciones. Se confirma con un escaneo de un personaje de la Horda.
+**Aguasnegras es la 117: comprobado el 29/11** con un escaneo del juego en Bahía del Botín, 18 minutos después de la foto de la API: el mismo precio mínimo en el 97 % de los 5263 objetos en común (2 % con la 111 y la 114) y casi las mismas unidades (820 542 frente a 823 655). **Sin comprobar:** que la Horda de nuestro reino sea la 114. Se supone por el orden de los grupos, que encaja con los tamaños: en cada grupo, Aguasnegras es una décima parte de las facciones. Se confirma con un escaneo de un personaje de la Horda.
 
 ## 1. De dónde saca cada uno los datos
 
