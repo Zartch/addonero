@@ -6,8 +6,10 @@ Calcula desde el archivo (`daily` y las franjas) unas pocas cifras por objeto y 
 `Oroboros/Resumen.lua`, que el addon carga al entrar o con /reload (solo lectura: no engorda Oroboros.lua).
 
 Cadena por objeto, campos separados por «;» (vacío = sin dato), cobre entero, días AAAAMMDD:
-  hoy;med7;med30;med90;min;diaMin;max;diaMax;franjaVenta;franjaBarata;semanas;dias;ultimoDia;vendidasDia
-  vendidasDia = vendidas por día con la API de Blizzard (demanda final, sin reventas; vacío con menos de 3 días medidos).
+  hoy;med7;med30;med90;min;diaMin;max;diaMax;franjaVenta;franjaBarata;semanas;dias;ultimoDia;vendidasDia;fuente
+  vendidasDia = vendidas por día; fuente = de dónde sale (ver sold_estimate): «alta» o «media» (demanda de la
+  API con esa confianza), «bajadas» (lo que baja cada día lo publicado, como el plan) o «baja» (demanda de la
+  API con pocos días o poco estable). El addon marca «sin confianza» lo que no es «alta» ni «media».
   semanas = 13 medias semanales (ISO) y dias = 14 valores diarios, del más antiguo al más reciente,
   separados por comas. El precio seguido es el valor de mercado diario (daily.mv).
 
@@ -46,7 +48,24 @@ def _sold_txt(x):
     return f"{x:.1f}".rstrip("0").rstrip(".") if x < 10 else str(int(x + 0.5))
 
 
-def item_summary(rows, bands, today, sold=None):
+def sold_estimate(dm_item, qty_hist):
+    """Vendidas al día y su fuente, o (None, None).
+    dm_item: lo de demand() para el objeto (o None); qty_hist: [{"day", "qty", "t"}] de daily.
+    Manda la demanda de la API con confianza media o alta; si no, lo que baja cada día lo publicado (la
+    misma cifra que usa el plan, oroboros_plan.daily_drops, con al menos 3 datos y alguna bajada); si tampoco, la demanda
+    con confianza baja."""
+    from oroboros_plan import daily_drops
+    if dm_item and dm_item["conf"] in ("media", "alta"):
+        return dm_item["per_day"], dm_item["conf"]
+    drops = daily_drops(qty_hist)
+    if len(drops) >= 3 and sum(drops) > 0:      # sin ninguna bajada no dice nada (se repone tanto como se vende)
+        return sum(drops) / len(drops), "bajadas"
+    if dm_item:
+        return dm_item["per_day"], "baja"
+    return None, None
+
+
+def item_summary(rows, bands, today, sold=None, src=None):
     """rows: [(día 'AAAA-MM-DD', mv, min_low, min_high)] ordenadas por día. Devuelve la cadena o None
     si no hay datos en los últimos 90 días."""
     rows = [r for r in rows if r[1] is not None]
@@ -79,6 +98,8 @@ def item_summary(rows, bands, today, sold=None):
               ",".join(weeks), ",".join(daily), last.strftime("%Y%m%d")]
     if sold is not None:            # sin API, la cadena queda como antes (13 campos)
         fields.append(_sold_txt(sold))
+        if src:
+            fields.append(src)
     return ";".join(fields)
 
 
@@ -127,17 +148,19 @@ def write_resumen(archive_path, out_path, today=None, uses=None):
             continue
         hours = oroboros_hours.analyze(archive_path, key)
         house = oroboros_api.house_for_market(con, key)
-        # demanda final de la API (sin reventas), con al menos 3 días medidos y la casa rotando de forma creíble;
-        # antes se extrapolaba lo medido aunque fuera una hora (4/12: 26 585 paños al día con una sola foto)
+        # vendidas al día: ver sold_estimate. No se extrapola lo medido por la API en pocas horas
+        # (4/12: 26 585 paños al día con una sola foto)
         dm = oroboros_api.demand(con, house) if house is not None else {}
-        rates = {i: d["per_day"] for i, d in (dm.get("items") or {}).items()} if dm.get("house_ok") else {}
+        dm_items = (dm.get("items") or {}) if dm.get("house_ok") else {}
         active = [r[0] for r in con.execute(
             "SELECT DISTINCT item_id FROM daily WHERE market_id=? AND day >= ? ORDER BY item_id", (mid, since))]
         lines.append(f"[{lua_str(key)}] = {{")
         for item in active:
-            rows = con.execute("SELECT day, mv, min_low, min_high FROM daily WHERE market_id=? AND item_id=? ORDER BY day",
+            full = con.execute("SELECT day, mv, min_low, min_high, qty_max, t FROM daily WHERE market_id=? AND item_id=? ORDER BY day",
                                (mid, item)).fetchall()
-            s = item_summary(rows, hours.get(item), today, rates.get(item))
+            rows = [r[:4] for r in full]
+            sold, src = sold_estimate(dm_items.get(item), [{"day": r[0], "qty": r[4], "t": r[5]} for r in full[-15:]])
+            s = item_summary(rows, hours.get(item), today, sold, src)
             if s:
                 lines.append(f"[{int(item)}] = {lua_str(s)},")
                 n += 1

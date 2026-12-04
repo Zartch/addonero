@@ -584,6 +584,7 @@ def evaluate(data, r, horizon_h, crafts_override=None):
         "crafts": crafts, "units": units, "yield": y, "cost": cost, "sell": st["sell"], "net": net,
         "profit": profit, "profit_total": profit * crafts, "margin": margin, "breakeven": breakeven,
         "min_sell": int(math.ceil(breakeven * 1.05)), "conf": st["conf"], "vol": st["vol"], "qty": st["qty"],
+        "deposit": deposit, "vol_src": st.get("vol_src"), "vol_conf": st.get("vol_conf"),
         "cv": st["cv"], "trend": st["trend"], "tree": nodes, "cooldown_h": r["cooldown_h"],
         "investment": None, "trial": trial,
     })
@@ -1046,9 +1047,15 @@ def neutral_recipe(data, o):
     net = sell * (1 - cut) if sell else None
     deposit = data.deposit(o["out_item"]) * mult * lost_posts(crafts * y, vol or 0) * y
     profit = net * y - cost - deposit if net is not None and cost is not None else None
+    # sin demanda fiable, lo que baja cada día lo publicado allí, solo para enseñarlo (marcado «sin confianza»)
+    drops = daily_drops([{"day": h[0], "qty": h[2]} for h in (nt.get("hist") or {}).get(o["out_item"], [])[-15:]])
+    rough = sum(drops) / len(drops) if vol is None and len(drops) >= 3 and sum(drops) > 0 else None
+    parts = [{"item": n["item"], "name": n["name"], "per_craft": n["per_craft"], "unit": r[0], "method": n["method"]}
+             for r, n in zip(res, o["tree"])]
     return {"cost": cost, "sell": sell, "net": net, "deposit": deposit, "profit": profit,
-            "profit_total": profit * crafts if profit is not None else None,
-            "vol": vol, "vol_conf": di["conf"] if ok else None, "missing": sorted(set(missing))}
+            "profit_total": profit * crafts if profit is not None else None, "units": num(crafts * y),
+            "vol": vol, "vol_conf": di["conf"] if ok else None, "vol_rough": rough,
+            "parts": parts, "missing": sorted(set(missing))}
 
 
 def neutral_stats(data, item_id):
