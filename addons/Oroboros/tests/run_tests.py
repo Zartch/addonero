@@ -240,7 +240,7 @@ for _id, _live in ((2589, 120), (2996, 450), (2318, 50), (2318, None)):
 check(True, "panel: se dibuja con resumen, sin resumen y con todos los valores iguales")
 # Aguasnegras en el panel (4/12): segunda línea en la gráfica de 14 días y una línea con sus ventas y franja
 _SN = ("110;112;115;118;90;20261112;150;20261105;5;;100,,110,120,130,125,140,150,160,155,150,140,130;"
-       + "105,,,,,,,,,,,,108,110;20261119;37")
+       + "105,,,,,,,,,,,,108,110;20261119;37;media")
 lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]] }, "
             + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _SN + "]] } } }")
 _LN = list(PH.Lines(2589, 120).values())
@@ -254,6 +254,16 @@ _dc = PH.frame.dayChart
 _p2 = lua.eval("function(c) local p = rawget(c, '_pools') or {}; return p.dots2 and p.dots2.used, p.lines2 and p.lines2.used end")(_dc)
 check(_p2 == (3, 1) and "Aguasnegras" in (PH.frame.legend.text or ""),
       f"panel: la gráfica dibuja la línea de Aguasnegras (3 puntos, se corta en los huecos) y la leyenda la nombra ({_p2})")
+# 4/12: con las vendidas, las franjas ocupan dos líneas y la línea de Aguasnegras se les montaba encima
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + ";406;bajadas]] }, "
+            + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _SN + "]] } } }")
+PH.Show(2589, 120)
+_fb, _fa = PH.frame.bands, PH.frame.anBands
+_yb, _ya = _fb.point[5], _fa.point[5]
+check(_fb.GetStringHeight(_fb) > 12 and _ya <= _yb - _fb.GetStringHeight(_fb),
+      f"panel: la línea de Aguasnegras va debajo de las franjas aunque ocupen varias líneas ({_yb}, {_ya}, {_fb.GetStringHeight(_fb)})")
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]] }, "
+            + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _SN + "]] } } }")
 check(PH.Model(2318, 50).anDays is None and list(PH.Lines(2318, 50).values())[-1] != "" and
       not any(x.startswith("Aguasnegras") for x in PH.Lines(2318, 50).values()),
       "panel: sin datos de Aguasnegras para ese objeto, nada de allí")
@@ -1829,13 +1839,31 @@ insert_scan(_cx, mk_, _now - 3600, [(2589, 30, 30, 2, 2, 2)]); _cx.commit(); _cx
 _wr(_va, _rv)
 _lr = LuaRuntime(unpack_returned_tuples=True); _lr.execute(open(_rv, encoding="utf-8").read())
 _sr = _lr.globals().OroborosResumen.markets[mk_][2589]
-check(_sr.split(";")[13] == "24", f"Resumen.lua: lleva las vendidas por día de la API ({_sr})")
+check(_sr.split(";")[13:] == ["24", "baja"], f"Resumen.lua: lleva las vendidas por día de la API y su fuente ({_sr})")
+from oroboros_summary import sold_estimate as _se
+_qh = [{"day": f"2026-12-0{k}", "qty": q, "t": None} for k, q in ((1, 100), (2, 80), (3, 90), (4, 50))]
+check(_se({"per_day": 7, "conf": "media"}, _qh) == (7, "media"), "vendidas: manda la demanda de la API con confianza media o alta")
+check(_se(None, _qh) == (20, "bajadas") and _se({"per_day": 7, "conf": "baja"}, _qh) == (20, "bajadas"),
+      "vendidas: sin demanda fiable, lo que baja cada día lo publicado, como el plan (20 + 0 + 40) / 3")
+check(_se({"per_day": 7, "conf": "baja"}, _qh[:3]) == (7, "baja") and _se(None, _qh[:2]) == (None, None),
+      "vendidas: con pocos datos de cantidad, la demanda con confianza baja; sin nada, no hay cifra")
+_flat = [{"day": f"2026-12-0{k}", "qty": 10, "t": None} for k in range(1, 5)]
+check(_se({"per_day": 7, "conf": "baja"}, _flat) == (7, "baja"), "vendidas: sin ninguna bajada no cuenta (se repone lo que se vende)")
 check(_lr.globals().OroborosResumen.markets["Solo-API-Horde"] is None,
       "Resumen.lua: solo lleva los mercados con datos del juego (la Horda y Aguasnegras de la API, en el panel de escritorio)")
 lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + ";24]] } } }")
 _L2 = list(PH.Lines(2589, 120).values())
 check(PH.Parse(_S + ";24").soldDay == 24 and _L2[-1] == "Unas 24 vendidas al día (estimado con la API)", f"panel: enseña las vendidas por día {_L2}")
 check(PH.Parse(_S).soldDay is None, "panel: un Resumen.lua sin ese campo sigue funcionando")
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + ";2918;bajadas]] }, "
+            + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _S + ";640;bajadas]] } } }")
+_L3 = list(PH.Lines(2589, 120).values())
+check("Unas 2918 vendidas al día (por lo que baja cada día lo publicado)" in _L3
+      and "unas 640 vendidas al día (sin confianza)" in _L3[-1], f"panel: tu casa con su fuente y Aguasnegras marcada sin confianza {_L3}")
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]] }, "
+            + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _S + ";640;media]] } } }")
+_L4 = list(PH.Lines(2589, 120).values())
+check(_L4[-1].endswith("unas 640 vendidas al día") or "unas 640 vendidas al día ·" in _L4[-1], f"panel: Aguasnegras con confianza media no lleva la marca {_L4[-1]}")
 lua.execute("OroborosResumen = nil")
 
 # --- calibración con el libro (ventas reales del correo) ---
@@ -2546,6 +2574,16 @@ _dep11 = _d11.deposit(777777) * _OP.NEUTRAL_DEPOSIT_MULT * _OP.lost_posts(4, 12.
 check(abs(_r11["cost"] - _c11) < 1e-9 and _r11["sell"] == 1000 * 0.99
       and abs(_r11["profit"] - (990 * (1 - _OP.NEUTRAL_CUT) - _c11 - _dep11)) < 1e-9 and _r11["missing"] == [],
       f"Aguasnegras: receta hecha allí: materiales de su lista y del vendedor, venta con su comisión y depósito ×5 ({_r11})")
+check([(p["name"], p["per_craft"], p["unit"], p["method"]) for p in _r11["parts"]]
+      == [("Material A", 2, (5 * 10 + 3 * 20) / 8, "subasta"), ("Agua", 1, 25, "vendedor")]
+      and _r11["units"] == 4 and _r11["vol_rough"] is None,
+      f"Aguasnegras: el desglose lleva cada material con su precio allí y las unidades ({_r11['parts']})")
+_d11.neutral["demand"]["items"][777777]["conf"] = "baja"
+_d11.neutral["hist"][777777] = [["2026-11-28", 1200, 60], ["2026-11-29", 1200, 50], ["2026-11-30", 1200, 40], ["2026-12-01", 1250, 34]]
+_r11v = _OP.neutral_recipe(_d11, _o11)
+check(_r11v["vol"] is None and abs(_r11v["vol_rough"] - 26 / 3) < 1e-9,
+      f"Aguasnegras: sin demanda fiable, las ventas al día salen de lo que baja lo publicado, aparte (sin confianza) ({_r11v['vol_rough']})")
+_d11.neutral["demand"]["items"][777777]["conf"] = "media"
 _o11b = dict(_o11, tree=_o11["tree"] + [{"item": 888888, "name": "Material raro", "per_craft": 1, "method": "subasta", "unit": 5}])
 _r11b = _OP.neutral_recipe(_d11, _o11b)
 check(_r11b["cost"] is None and _r11b["profit"] is None and _r11b["missing"] == ["Material raro"],
@@ -2560,10 +2598,13 @@ check(abs(_r11d["profit"] - (990 * (1 - _OP.NEUTRAL_CUT) * 200 - _c11 - _d11.dep
                               * _OP.lost_posts(800, 12.0) * 200)) < 1e-6,
       "Aguasnegras: con varias unidades por fabricación, la venta y el depósito cuentan todas")
 _pl11 = [o for o in plan["opportunities"] if o.get("kind") == "craft"]
+check(all(k in o for o in _pl11 for k in ("deposit", "vol_src", "tree", "out_item")),
+      "recetas: cada una lleva su depósito y de dónde salen las ventas al día, para el desglose")
 check(all("an" in it for it in plan["items"].values()) and all("an" in o for o in _pl11),
       "Aguasnegras: el plan lleva lo de allí en cada objeto y en cada receta (vacío si no hay casa neutral)")
 _ui11 = open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read()
-check(all(k in _ui11 for k in (">Coste AN<", ">Gana AN<", "function anSeries", "function anHoursTable", "Ventas/día en Aguasnegras")),
+check(all(k in _ui11 for k in (">Coste AN<", ">Gana AN<", "function anSeries", "function anHoursTable", "Ventas/día en Aguasnegras",
+                                 "function compareHTML", "Comprando en", "Producir: ", "Vender: ", "sin confianza")),
       "Aguasnegras: la página pinta su línea, sus ventas, sus franjas y las columnas de las recetas")
 # ideas: rebote con lo más barato de cada día, nunca en una cuesta abajo; sequía, no si ya ha saltado
 check(_OI.sliding([180, 108, 94, 87, 79, 76, 73, 56]) is True and _OI.sliding([100, 101, 99, 100, 102, 100]) is False

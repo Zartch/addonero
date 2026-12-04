@@ -26,8 +26,9 @@ local function list(s, n)
     return out
 end
 
--- hoy;med7;med30;med90;min;diaMin;max;diaMax;franjaVenta;franjaBarata;semanas;dias;ultimoDia;vendidasDia
--- (vendidasDia, estimada con la API de Blizzard fuera del juego, puede faltar en resúmenes antiguos)
+-- hoy;med7;med30;med90;min;diaMin;max;diaMax;franjaVenta;franjaBarata;semanas;dias;ultimoDia;vendidasDia;fuente
+-- (vendidasDia y su fuente, calculadas fuera del juego, pueden faltar en resúmenes antiguos; fuente: «alta» o
+-- «media» = API con esa confianza, «bajadas» = lo que baja cada día lo publicado, «baja» = API con pocos días)
 function PH.Parse(s)
     if type(s) ~= "string" then return nil end
     local f = split(s, ";")
@@ -36,7 +37,7 @@ function PH.Parse(s)
         low = tonumber(f[5] or ""), lowDay = tonumber(f[6] or ""), high = tonumber(f[7] or ""), highDay = tonumber(f[8] or ""),
         sellBand = tonumber(f[9] or ""), cheapBand = tonumber(f[10] or ""),
         weeks = list(f[11], WEEKS), days = list(f[12], DAYS), lastDay = tonumber(f[13] or ""),
-        soldDay = tonumber(f[14] or ""),
+        soldDay = tonumber(f[14] or ""), soldSrc = (f[15] ~= "" and f[15]) or nil,
     }
 end
 
@@ -66,9 +67,22 @@ local function ddmm(d)
     return string.format("%02d/%02d", d % 100, math.floor(d / 100) % 100)
 end
 
-local function soldTxt(n)
-    local v = n >= 10 and tostring(math.floor(n + 0.5)) or (string.format("%.1f", n):gsub("%.0$", ""))
-    return "Unas " .. v .. " vendidas al día (estimado con la API)"
+local function soldNum(n)
+    return n >= 10 and tostring(math.floor(n + 0.5)) or (string.format("%.1f", n):gsub("%.0$", ""))
+end
+
+-- ¿Nos fiamos de las vendidas? Solo de la demanda de la API con confianza media o alta
+local function soldTrusted(src)
+    return src == "alta" or src == "media"
+end
+
+local SOLD_SRC = {
+    alta = "API, confianza alta", media = "API, confianza media",
+    bajadas = "por lo que baja cada día lo publicado", baja = "sin confianza",
+}
+
+local function soldTxt(n, src)
+    return "Unas " .. soldNum(n) .. " vendidas al día (" .. (SOLD_SRC[src] or "estimado con la API") .. ")"
 end
 
 local function bandTxt(b)
@@ -80,8 +94,8 @@ local function neutralTxt(a)
     if not a then return nil end
     local parts = { "Aguasnegras: hoy " .. (a.today and ns.Money(a.today) or "sin precio") }
     if a.soldDay then
-        local v = a.soldDay >= 10 and tostring(math.floor(a.soldDay + 0.5)) or (string.format("%.1f", a.soldDay):gsub("%.0$", ""))
-        parts[#parts + 1] = "unas " .. v .. " vendidas al día"
+        parts[#parts + 1] = "unas " .. soldNum(a.soldDay) .. " vendidas al día"
+            .. (soldTrusted(a.soldSrc) and "" or " (sin confianza)")
     end
     if a.sellBand then parts[#parts + 1] = "se vende más " .. bandTxt(a.sellBand) end
     return table.concat(parts, " · ")
@@ -114,7 +128,7 @@ function PH.Lines(itemID, live)
     if s.sellBand then bands[#bands + 1] = "Se vende más " .. bandTxt(s.sellBand) end
     if s.cheapBand then bands[#bands + 1] = (#bands > 0 and "más barato " or "Más barato ") .. bandTxt(s.cheapBand) end
     if #bands > 0 then L[#L + 1] = table.concat(bands, " · ") end
-    if s.soldDay then L[#L + 1] = soldTxt(s.soldDay) end
+    if s.soldDay then L[#L + 1] = soldTxt(s.soldDay, s.soldSrc) end
     local an = neutralTxt(PH.GetNeutral(itemID))
     if an then L[#L + 1] = an end
     return L
@@ -158,7 +172,7 @@ function PH.Model(itemID, live)
     local bands = {}
     if s.sellBand then bands[#bands + 1] = "Se vende más " .. bandTxt(s.sellBand) end
     if s.cheapBand then bands[#bands + 1] = (#bands > 0 and "más barato " or "Más barato ") .. bandTxt(s.cheapBand) end
-    if s.soldDay then bands[#bands + 1] = soldTxt(s.soldDay) end
+    if s.soldDay then bands[#bands + 1] = soldTxt(s.soldDay, s.soldSrc) end
     m.bandsText = #bands > 0 and table.concat(bands, " · ") or nil
     m.avg30 = s.avg30
     local a = PH.GetNeutral(itemID)
@@ -228,6 +242,15 @@ local function place(f, region, y, x, h)
     if region.SetWidth and not region.SetData then region:SetWidth(W - 2 * PAD - (x and x - PAD or 0)) end
     region:Show()
     return y - (h or 16)
+end
+
+-- Texto que puede ocupar varias líneas: se coloca, se escribe y se mide; el siguiente va justo debajo
+local function placeText(f, fs, y, text)
+    place(f, fs, y)
+    fs:SetText(text)
+    local h = fs.GetStringHeight and fs:GetStringHeight() or 0
+    if not h or h <= 0 then h = 14 end
+    return y - math.ceil(h) - 4
 end
 
 local function render(f, m)
@@ -303,14 +326,12 @@ local function render(f, m)
     f.weekChart:SetData(m.weeks, m.avg30, money)
     y = y - 76 - 8
     if m.bandsText then
-        y = place(f, f.bands, y, nil, 18)
-        f.bands:SetText("Franjas: " .. m.bandsText)
+        y = placeText(f, f.bands, y, "Franjas: " .. m.bandsText)
     else
         f.bands:Hide()
     end
     if m.anText then
-        y = place(f, f.anBands, y, nil, 30)
-        f.anBands:SetText(m.anText)
+        y = placeText(f, f.anBands, y, m.anText)
         S.Color(f.anBands, "alt")
     else
         f.anBands:Hide()

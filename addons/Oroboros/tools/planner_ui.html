@@ -127,6 +127,11 @@ tr.off td { color: var(--ink-3); }
 ul.why { margin: 0; padding-left: 18px; display: grid; gap: 4px; max-width: 80ch; }
 .tree { font-size: 14px; display: grid; gap: 2px; }
 .tree .node { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 10px; }
+.cmp > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.cmp h4 { margin: 0 0 6px; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
+.cmp ul { margin: 0 0 6px; padding-left: 16px; }
+.cmp p { margin: 4px 0; }
 .tree .kids { margin-left: 18px; padding-left: 10px; border-left: 1px solid var(--line); display: grid; gap: 2px; }
 
 /* botones: planos y oscuros; el elegido o el principal, con borde dorado (como «Siguiente >») */
@@ -472,11 +477,52 @@ function treeHTML(nodes, depth = 0) {
 }
 
 const openRows = new Set();
-function anRecipeTxt(o) {
-  const a = o.an; if (!a) return "";
-  if (a.cost === null) return `<p class="sub"><b>En Aguasnegras:</b> no se puede hacer allí, falta ${esc((a.missing || []).join(", "))}.</p>`;
-  const vol = a.vol !== null && a.vol !== undefined ? `se venden unas ${fmtN(a.vol)} al día (${esc(a.vol_conf)})` : "sus ventas al día aún no se han medido";
-  return `<p class="sub"><b>En Aguasnegras:</b> materiales ${money(a.cost)} por fabricación; se vende a ${a.sell ? money(a.sell) : "—"} (te quedan ${a.net ? money(a.net) : "—"} tras el 15 %); depósito ${money(a.deposit)}; ${vol}. Ganancia ${a.profit !== null ? money(a.profit, { color: true }) : "—"} por fabricación. Solo para comparar: no cuenta el viaje (7:20 y 11s 34c) ni entra en la ruta.</p>`;
+// franja en la que más se vende (la que más baja de lo barato por hora), o ""
+function bestBand(hours) {
+  const ok = (hours || []).map((b, i) => [b && b.gone_cheap_h, i]).filter(x => x[0]);
+  if (!ok.length) return "";
+  const i = ok.reduce((a, b) => (b[0] > a[0] ? b : a))[1];
+  return `se vende más de ${i * 4} a ${i * 4 + 4} h`;
+}
+// un bloque del desglose: ganancia total, cada material, producir, vender
+function cmpBlock(name, c) {
+  if (!c) return "";
+  if (c.cost === null || c.cost === undefined)
+    return `<div><h4><span>${esc(name)}</span><span class="sub">no se puede</span></h4><p class="sub">Falta allí: ${esc((c.missing || []).join(", "))}.</p></div>`;
+  const parts = c.parts.map(p => `<li>${fmtN(p.per_craft)}× ${esc(p.name)}: <b>${money(p.unit * p.per_craft)}</b>${p.per_craft !== 1 ? ` <span class="sub">(${money(p.unit)}/u)</span>` : ""}${p.how ? ` <span class="sub">${esc(p.how)}</span>` : ""}</li>`).join("");
+  const sum = c.parts.map(p => money(p.unit * p.per_craft)).join(" + ");
+  const vol = c.vol !== null && c.vol !== undefined
+    ? `se venden ~${fmtN(c.vol)} al día${c.volNote ? ` <span class="sub">(${esc(c.volNote)})</span>` : ""}` : "ventas al día sin medir";
+  const hrs = c.vol ? ` · tus ${fmtN(c.units)} en ~${fmtN(Math.max(1, Math.round(c.units / c.vol * 24)))} h` : "";
+  const band = c.band ? ` · ${c.band}` : "";
+  return `<div><h4><span>${esc(name)}</span><span>${c.profit_total !== null ? money(c.profit_total, { color: true }) : "—"} <span class="sub">total</span></span></h4>
+    <ul>${parts}</ul>
+    <p>Producir: ${c.parts.length > 1 ? sum + " = " : ""}<b>${money(c.cost)}</b> <span class="sub">por fabricación${c.crafts > 1 ? `, ×${fmtN(c.crafts)}` : ""}</span></p>
+    <p>Vender: <b>${c.sell ? money(c.sell) : "—"}</b>/u <span class="sub">(${c.net ? money(c.net) : "—"} tras la comisión${c.deposit ? `, depósito ${money(c.deposit)}` : ""})</span></p>
+    <p class="sub">${vol}${hrs}${band}</p>
+    <p class="sub">${c.profit !== null ? money(c.profit, { color: true }) : "—"} por fabricación</p></div>`;
+}
+// Desglose de la receta comprando y vendiendo en tu casa y en Aguasnegras, uno al lado del otro
+function compareHTML(o) {
+  if (!o.tree) return "";
+  const it = PLAN.items[o.out_item] || {};
+  const home = facTxt((PLAN.market || "").split("-").pop());
+  const how = { vendedor: "del vendedor", subasta: "", fabricar: "lo fabricas" };
+  const h = {
+    cost: o.cost, sell: o.sell, net: o.net, deposit: o.deposit, profit: o.profit, profit_total: o.profit_total,
+    units: o.units, crafts: o.crafts, vol: o.vol, band: bestBand(it.hours),
+    volNote: o.vol_src === "api" ? `API${o.vol_conf ? ", confianza " + o.vol_conf : ""}` : o.vol_src === "escaneos" ? "por lo que baja cada día lo publicado" : "supuesto",
+    parts: o.tree.map(n => ({ name: n.name, per_craft: n.per_craft, unit: n.unit, how: how[n.method] || "" })),
+  };
+  const a = o.an;
+  const an = a && {
+    ...a, crafts: o.crafts, band: bestBand(it.an && it.an.hours),
+    parts: (a.parts || []).map(p => ({ ...p, how: p.method === "vendedor" ? "del vendedor" : "" })),
+    vol: a.vol !== null && a.vol !== undefined ? a.vol : a.vol_rough,
+    volNote: a.vol !== null && a.vol !== undefined ? `API, confianza ${a.vol_conf}` : "sin confianza",
+  };
+  return `<h3>Comprando en ${esc(home)} o en Aguasnegras</h3><div class="cmp">${cmpBlock(home, h)}${cmpBlock("Aguasnegras", an)}</div>
+    ${a ? '<p class="sub">Aguasnegras es solo para comparar: no cuenta el viaje (7:20 y 11s 34c) ni entra en la ruta. Comisión del 15 % y depósito ×5.</p>' : ""}`;
 }
 function renderRecetas() {
   const rows = PLAN.opportunities;
@@ -494,7 +540,7 @@ function renderRecetas() {
     const det = openRows.has(key) ? `<tr class="detail"><td colspan="12"><div class="grid2">
         <div><h3>Por qué</h3><ul class="why">${(o.why || []).map(w => `<li>${esc(w)}</li>`).join("")}${o.skip ? `<li><b>${esc(o.skip)}</b></li>` : ""}</ul></div>
         <div><h3>De dónde sale cada material</h3>${o.tree ? `<div class="tree">${treeHTML(o.tree)}</div>` : '<p class="sub">Compra directa en subasta.</p>'}
-        <p class="sub">Precio mínimo de venta en la ruta: ${money(o.min_sell)} (cubre costes + 5 %).</p>${anRecipeTxt(o)}</div></div></td></tr>` : "";
+        <p class="sub">Precio mínimo de venta en la ruta: ${money(o.min_sell)} (cubre costes + 5 %).</p></div></div>${compareHTML(o)}</td></tr>` : "";
     return main + det;
   }).join("");
   const bad = PLAN.not_profitable.map(o => `<tr><td><b>${esc(o.name)}</b><div class="sub">${esc(short(o.char))} · ${esc(o.prof || "")}</div></td>

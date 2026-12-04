@@ -28,6 +28,14 @@ local function newObj()
         if k == "Hide" then return function(self) self.shown = false end end
         if k == "GetText" then return function(self) return self.text end end
         if k == "SetText" then return function(self, s) self.text = s end end
+        if k == "SetWidth" then return function(self, w) self.width = w end end
+        if k == "SetPoint" then return function(self, ...) self.point = { ... } end end
+        -- alto aproximado de un texto: 6 px por letra y 12 px por línea dentro de su ancho
+        if k == "GetStringHeight" then return function(self)
+            local t = rawget(self, "text"); local n = t and #tostring(t) or 0
+            if n == 0 then return 0 end
+            return math.ceil(n * 6 / (rawget(self, "width") or 300)) * 12
+        end end
         if k:match("^Create") then return function() return newObj() end end
         return function() end
     end })
