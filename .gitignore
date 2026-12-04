@@ -14,3 +14,4 @@ addons/*/tests/*.lua
 addons/*/Oroboros/Resumen.lua
 # dónde farmear, generado fuera del juego (precios del mercado del usuario)
 addons/*/Oroboros/Farmeo.lua
+addons/*/Oroboros/Recetas.lua

@@ -13,7 +13,7 @@ CAT_TEST = os.path.join(ROOT, "tests", "catalogo_sintetico.json")
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(os.path.join(ROOT, "tests", "mock_wow.lua"), encoding="utf-8").read())
 ns = lua.eval("{}")
-for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Misiones.lua"]:
+for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Misiones.lua"]:
     chunk = lua.execute("return function(src, name) return assert(loadstring(src, name)) end")(
         open(os.path.join(ADDON, f), encoding="utf-8").read(), "@" + f)
     chunk("Oroboros", ns)
@@ -264,6 +264,39 @@ check(_fb.GetStringHeight(_fb) > 12 and _ya <= _yb - _fb.GetStringHeight(_fb),
       f"panel: la línea de Aguasnegras va debajo de las franjas aunque ocupen varias líneas ({_yb}, {_ya}, {_fb.GetStringHeight(_fb)})")
 lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]] }, "
             + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _SN + "]] } } }")
+# Ventana de profesiones: al elegir una receta, su desglose en tu casa y en Aguasnegras (Recetas.lua)
+lua.execute("""
+ProfessionsFrame = CreateFrame("Frame")
+ProfessionsFrame.CraftingPage = { SchematicForm = { Init = function() end } }
+OroborosRecetas = { v = 1, t = 0, market = "R-Horde", recipes = {
+  [4242] = { name = "Poción de prueba", char = "Zartch",
+    home = { parts = { { name = "Material A", n = 2, unit = 15, how = "" }, { name = "Agua", n = 1, unit = 25, how = "del vendedor" } },
+             cost = 55, sell = 1100, net = 1045, deposit = 3, profit = 987, total = 3948, crafts = 4, units = 4, vol = 30,
+             volTxt = "por lo que baja cada día lo publicado", band = 5 },
+    an = { parts = { { name = "Material A", n = 2, unit = 14, how = "" }, { name = "Agua", n = 1, unit = 25, how = "del vendedor" } },
+           cost = 53, sell = 990, net = 841, deposit = 0, profit = -20, total = -80, crafts = 4, units = 4, vol = 12,
+           volTxt = "sin confianza", band = 0 } },
+  [4243] = { name = "Sin Aguasnegras", char = "Zartch",
+    home = { parts = {}, cost = 10, sell = 20, net = 19, profit = 9, total = 9, crafts = 1, units = 1 },
+    an = { cost = nil, missing = "Material raro" } } } }
+""")
+fire("ADDON_LOADED", "Blizzard_Professions")
+_RP = ns.RecipePanel
+lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(4242)
+_rf = _RP.frame
+check(_rf is not None and _rf.shown and "Horda" in (_rf.homeTitle.text or "") and "total" in _rf.homeTitle.text
+      and "Producir:" in _rf.home.text and "Material A" in _rf.home.text and "del vendedor" in _rf.home.text
+      and "tus 4 en ~3 h" in _rf.home.text and "de 20 a 24 h" in _rf.home.text
+      and "Aguasnegras" in _rf.anTitle.text and "-" in _rf.anTitle.text and "sin confianza" in _rf.an.text,
+      f"recetas en el juego: al elegir una, sale su desglose en tu casa y en Aguasnegras ({_rf.home.text!r})")
+check(_rf.anTitle.point[5] <= _rf.home.point[5] - _rf.home.GetStringHeight(_rf.home),
+      "recetas en el juego: los bloques no se montan (cada texto se mide)")
+lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(4243)
+check("No se puede hacer allí: falta Material raro" in _rf.an.text, "recetas en el juego: si falta un material en Aguasnegras, lo dice")
+lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(1)
+check(_rf.shown and "Sin desglose" in _rf.home.text and not _rf.an.shown,
+      "recetas en el juego: una receta que el plan no ha calculado dice por qué")
+lua.execute("ProfessionsFrame = nil; OroborosRecetas = nil")
 check(PH.Model(2318, 50).anDays is None and list(PH.Lines(2318, 50).values())[-1] != "" and
       not any(x.startswith("Aguasnegras") for x in PH.Lines(2318, 50).values()),
       "panel: sin datos de Aguasnegras para ese objeto, nada de allí")
@@ -876,6 +909,12 @@ _exp = "100;90;127;133;80;20261118;200;20261112;;;" + ",".join(_weeks) + ";" + "
 _got = item_summary(_rows, None, _today)
 check(_got == _exp, f"resumen: medias 7/30/90, mínimo y máximo con fecha, 13 semanas y 14 días | {_got} | {_exp}")
 check(item_summary([("2026-07-01", 100, 90, 110)], None, _today) is None, "resumen: sin datos en 90 días no hay resumen")
+from oroboros_summary import drop_outliers as _do
+_jr = [("2026-11-14", 9990, 9990, 9990), ("2026-11-18", 1498, 1498, 1498), ("2026-11-19", 1594, 916, 1793),
+       ("2026-11-20", 595, 448, 1289), ("2026-11-21", 999, 560, 1170), ("2026-11-22", 820, 820, 2000)]
+check([r[0] for r in _do(_jr)] == ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"]
+      and _do(_jr[:4]) == _jr[:4] and _do(_jr[1:] + [("2026-11-23", 9000, 9000, 9000)])[-1][1] == 9000,
+      "resumen: un día suelto a más del triple de la mediana no cuenta (el jarabe a 99s 90c); con pocos días no se toca; el último día se queda siempre")
 arch_s = os.path.join(_tf.mkdtemp(), "s.sqlite")
 _cs = open_archive(arch_s)
 _RARO = 'Reino"raro' + chr(92) + '-Horde'          # comillas y una barra invertida en la clave
@@ -1134,10 +1173,18 @@ NOW = "2026-11-16T19:30"
 subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_synthetic.py"), "--out", os.path.join(tmp, "A.lua"), "--now", NOW], check=True, capture_output=True)
 subprocess.run([sys.executable, os.path.join(ROOT, "tools", "oroboros_export.py"), os.path.join(tmp, "A.lua"), "--sqlite", os.path.join(tmp, "a.sqlite")], check=True, capture_output=True)
 r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "oroboros_plan.py"), "--db", os.path.join(tmp, "a.sqlite"),
-                    "--json", os.path.join(tmp, "p.json"), "--html", os.path.join(tmp, "p.html"), "--synthetic", "--now", NOW, "--catalog", CAT_TEST], capture_output=True, text=True, encoding="utf-8", errors="replace")
+                    "--json", os.path.join(tmp, "p.json"), "--html", os.path.join(tmp, "p.html"), "--synthetic", "--now", NOW, "--catalog", CAT_TEST,
+                    "--recetas", os.path.join(tmp, "Recetas.lua")], capture_output=True, text=True, encoding="utf-8", errors="replace")
 check(r.returncode == 0, "planificador se ejecuta " + r.stderr[-300:])
 plan = json.load(open(os.path.join(tmp, "p.json"), encoding="utf-8"))
 s_ = plan["summary"]
+check("game_recipes" not in plan, "plan: el desglose del juego no engorda la página (va a Recetas.lua)")
+_rl = LuaRuntime(unpack_returned_tuples=True); _rl.execute(open(os.path.join(tmp, "Recetas.lua"), encoding="utf-8").read())
+_rr = _rl.globals().OroborosRecetas
+_rk = [k for k in _rr.recipes.keys()]
+_r0 = _rr.recipes[_rk[0]] if _rk else None
+check(_rr.v == 1 and len(_rk) > 0 and _r0.home.cost is not None and _r0.home.parts[1].name and _r0.an is None,
+      f"Recetas.lua: el plan escribe el desglose de cada receta que sabes, sin Aguasnegras si no hay casa neutral ({len(_rk)})")
 check(s_["profit"] > 0 and s_["investment"] <= plan["settings"]["budget"] + 1, "beneficio > 0 y la inversión cabe en el presupuesto")
 check(all(o["profit"] > 0 and o["margin"] >= 0.08 for o in plan["opportunities"] if o.get("included")), "solo entra lo rentable (margen ≥ 8 %)")
 check(all(o.get("reason") for o in plan["not_profitable"]), "cada receta descartada tiene motivo")
@@ -2597,6 +2644,16 @@ _r11d = _OP.neutral_recipe(_d11, dict(_o11, yield_=1, **{"yield": 200}))
 check(abs(_r11d["profit"] - (990 * (1 - _OP.NEUTRAL_CUT) * 200 - _c11 - _d11.deposit(777777) * _OP.NEUTRAL_DEPOSIT_MULT
                               * _OP.lost_posts(800, 12.0) * 200)) < 1e-6,
       "Aguasnegras: con varias unidades por fabricación, la venta y el depósito cuentan todas")
+_og = dict(_o11, recipe=4242, name="Poción de prueba", char="Zartch-R", cost=55, sell=1100, net=1045, deposit=3,
+           profit=987, profit_total=3948, units=4, vol=30.0, vol_src="escaneos", vol_conf=None)
+_g = _OP.game_recipes(_d11, [_og, dict(_og, char="Otro-R", profit=10, profit_total=40)])
+_gh, _ga = _g[4242]["home"], _g[4242]["an"]
+check(list(_g) == [4242] and _g[4242]["char"] == "Zartch" and _gh["total"] == 3948 and _gh["parts"][1]["how"] == "del vendedor"
+      and _gh["volTxt"] == "por lo que baja cada día lo publicado" and _ga["cost"] == _r11["cost"] and _ga["volTxt"] == "API, confianza media"
+      and _ga["band"] == 0 and _ga["parts"][0]["unit"] == (5 * 10 + 3 * 20) / 8,
+      f"Recetas.lua: cada receta lleva tu casa y Aguasnegras con los números de la página; si dos la saben, la que más gana ({_g})")
+check(_OP.to_lua({"a": [1, 2.345, "x\"y"], "b": None, 7: True}) == '{a={1,2.35,"x\\"y"},[7]=true}',
+      "Recetas.lua: de Python a Lua (listas, textos con comillas, claves numéricas, sin los vacíos)")
 _pl11 = [o for o in plan["opportunities"] if o.get("kind") == "craft"]
 check(all(k in o for o in _pl11 for k in ("deposit", "vol_src", "tree", "out_item")),
       "recetas: cada una lleva su depósito y de dónde salen las ventas al día, para el desglose")

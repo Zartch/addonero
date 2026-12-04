@@ -72,7 +72,8 @@ def pipeline(sv_path, work_dir, resumen=None, log=_log, ac_dir=None):
                       "--archive", archive, "--sqlite", sqlite_] + (["--resumen", resumen] if resumen else [])),
         ("plan", [py, os.path.join(HERE, "oroboros_plan.py"), "--db", sqlite_, "--archive", archive,
                   "--html", os.path.join(work_dir, "plan.html"), "--json", os.path.join(work_dir, "plan.json"),
-                  "--routes", os.path.join(work_dir, "rutas"), "--wow", sv_path]
+                  "--routes", os.path.join(work_dir, "rutas"), "--wow", sv_path,
+                  "--recetas", os.path.join(os.path.dirname(resumen or DEFAULT_RESUMEN), "Recetas.lua")]
                  + (["--azerothcore", ac_dir, "--farmeo", os.path.join(os.path.dirname(resumen or DEFAULT_RESUMEN), "Farmeo.lua")]
                     if ac_dir else [])),
     ]

@@ -65,10 +65,28 @@ def sold_estimate(dm_item, qty_hist):
     return None, None
 
 
+OUTLIER_X = 3          # un día a más del triple (o menos de un tercio) de la mediana del objeto es un dato suelto
+OUTLIER_MIN_DAYS = 5   # con menos días no hay mediana con la que comparar
+
+
+def drop_outliers(rows):
+    """Quita los días con un valor de mercado absurdo frente a la mediana del objeto (p. ej. 4/12: un dato de
+    Auctionator del 14/11 a 99s 90c en un jarabe que va de 6s a 16s salía como máximo y como barra de su semana).
+    El último día no se quita nunca: es el precio de ahora."""
+    if len(rows) < OUTLIER_MIN_DAYS:
+        return rows
+    import statistics
+    med = statistics.median(r[1] for r in rows)
+    if med <= 0:
+        return rows
+    # el último día se queda siempre: es el precio de ahora, aunque acabe de saltar
+    return [r for r in rows[:-1] if med / OUTLIER_X <= r[1] <= med * OUTLIER_X] + rows[-1:]
+
+
 def item_summary(rows, bands, today, sold=None, src=None):
     """rows: [(día 'AAAA-MM-DD', mv, min_low, min_high)] ordenadas por día. Devuelve la cadena o None
     si no hay datos en los últimos 90 días."""
-    rows = [r for r in rows if r[1] is not None]
+    rows = drop_outliers([r for r in rows if r[1] is not None])
     if not rows:
         return None
     days = {datetime.date.fromisoformat(r[0]): r[1] for r in rows}
