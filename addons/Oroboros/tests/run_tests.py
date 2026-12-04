@@ -2481,6 +2481,53 @@ check("precio mínimo" in (_am1.get("reason") or "") and "precio mínimo" not in
       f"munición: a 1c con 7 días de ventas delante no se propone; con poco delante, sí ({_am1.get('reason')})")
 check(any("por fabricación (200 unidades)" in w for w in _am1.get("why", [])) and not any("por unidad" in w for w in _am1.get("why", [])[:3]),
       "munición: materiales y ganancia se explican por fabricación cuando salen 200 de cada una")
+# Aguasnegras en Mercado y en Recetas (docs/planes/2026-12-04-aguasnegras-en-mercado-y-recetas.md)
+_d11 = _f5(vendor_sell=100)
+check(_OP.neutral_item(_d11, 777777) is None and _OP.neutral_recipe(_d11, {"tree": [{}]}) is None,
+      "Aguasnegras: sin casa neutral, la ficha y la receta no llevan nada de allí")
+_d11.neutral = {"house": 117, "t": _d11.now, "variants": set(), "lows": {},
+                "hist": {777777: [["2026-11-30", 1200, 40], ["2026-12-01", 1250, 35]]},
+                "hours": {777777: [{"band": 0, "gone_cheap_h": 2.0}]},
+                "demand": {"house_ok": True, "days": 8, "items": {777777: {"per_day": 12.0, "days": 8, "cv": 0.1, "conf": "media"}}},
+                "ladders": {777777: [(1000, 50)], 777778: [(10, 5), (20, 5)], 777779: [(300, 100)]}}
+_ni = _OP.neutral_item(_d11, 777777)
+check(_ni["hist"][1] == ["2026-12-01", 1250, 35] and _ni["hours"][0]["gone_cheap_h"] == 2.0 and _ni["vol"] == 12.0
+      and _ni["vol_conf"] == "media",
+      f"Aguasnegras: la ficha del objeto trae su historia, sus franjas y sus ventas al día ({_ni})")
+_d11.neutral["demand"]["items"][777777]["conf"] = "baja"
+check(_OP.neutral_item(_d11, 777777)["vol"] is None, "Aguasnegras: con confianza baja, las ventas al día salen sin medir (no 0)")
+_d11.neutral["demand"]["items"][777777]["conf"] = "media"
+check(_OP.ladder_buy([(10, 5), (20, 5)], 8) == (5 * 10 + 3 * 20) / 8 and _OP.ladder_buy([(10, 5)], 6) is None
+      and _OP.ladder_buy([], 1) is None,
+      "Aguasnegras: comprar N en la lista de precios cuesta la media de barato a caro; si no hay bastantes, no se puede")
+_o11 = {"out_item": 777777, "yield": 1, "crafts": 4, "tree": [
+    {"item": 777778, "name": "Material A", "per_craft": 2, "method": "subasta", "unit": 15},
+    {"item": 159, "name": "Agua", "per_craft": 1, "method": "vendedor", "unit": 25}]}
+_r11 = _OP.neutral_recipe(_d11, _o11)
+_c11 = 2 * ((5 * 10 + 3 * 20) / 8) + 25                    # 8 de A en la lista de allí + el agua del vendedor
+_dep11 = _d11.deposit(777777) * _OP.NEUTRAL_DEPOSIT_MULT * _OP.lost_posts(4, 12.0)
+check(abs(_r11["cost"] - _c11) < 1e-9 and _r11["sell"] == 1000 * 0.99
+      and abs(_r11["profit"] - (990 * (1 - _OP.NEUTRAL_CUT) - _c11 - _dep11)) < 1e-9 and _r11["missing"] == [],
+      f"Aguasnegras: receta hecha allí: materiales de su lista y del vendedor, venta con su comisión y depósito ×5 ({_r11})")
+_o11b = dict(_o11, tree=_o11["tree"] + [{"item": 888888, "name": "Material raro", "per_craft": 1, "method": "subasta", "unit": 5}])
+_r11b = _OP.neutral_recipe(_d11, _o11b)
+check(_r11b["cost"] is None and _r11b["profit"] is None and _r11b["missing"] == ["Material raro"],
+      "Aguasnegras: si falta un material allí, no hay coste y se dice cuál")
+_o11c = dict(_o11, tree=[{"item": 888888, "name": "Intermedio", "per_craft": 1, "method": "fabricar", "unit": 5, "yield": 2,
+                          "children": [{"item": 777779, "name": "Material C", "per_craft": 3, "method": "subasta", "unit": 4}]}])
+_r11c = _OP.neutral_recipe(_d11, _o11c)
+check(_r11c["cost"] == 3 * 300 / 2 and _r11c["missing"] == [],
+      f"Aguasnegras: lo intermedio que no está a la venta allí se fabrica con lo de allí ({_r11c['cost']})")
+_r11d = _OP.neutral_recipe(_d11, dict(_o11, yield_=1, **{"yield": 200}))
+check(abs(_r11d["profit"] - (990 * (1 - _OP.NEUTRAL_CUT) * 200 - _c11 - _d11.deposit(777777) * _OP.NEUTRAL_DEPOSIT_MULT
+                              * _OP.lost_posts(800, 12.0) * 200)) < 1e-6,
+      "Aguasnegras: con varias unidades por fabricación, la venta y el depósito cuentan todas")
+_pl11 = [o for o in plan["opportunities"] if o.get("kind") == "craft"]
+check(all("an" in it for it in plan["items"].values()) and all("an" in o for o in _pl11),
+      "Aguasnegras: el plan lleva lo de allí en cada objeto y en cada receta (vacío si no hay casa neutral)")
+_ui11 = open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read()
+check(all(k in _ui11 for k in (">Coste AN<", ">Gana AN<", "function anSeries", "function anHoursTable", "Ventas/día en Aguasnegras")),
+      "Aguasnegras: la página pinta su línea, sus ventas, sus franjas y las columnas de las recetas")
 # ideas: rebote con lo más barato de cada día, nunca en una cuesta abajo; sequía, no si ya ha saltado
 check(_OI.sliding([180, 108, 94, 87, 79, 76, 73, 56]) is True and _OI.sliding([100, 101, 99, 100, 102, 100]) is False
       and _OI.sliding([100, 90]) is False, "ideas: una cuesta abajo de días no es un bache del que se rebota")

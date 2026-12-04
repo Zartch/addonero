@@ -215,6 +215,13 @@ class Data:
                                         "variants": oroboros_api.variant_items(acon, nh[0]),
                                         "demand": oroboros_api.demand(acon, nh[0], self.now),
                                         "lows": neutral_lows(acon, nh[0], self.now)}
+                        # para la ficha de Mercado: su historia diaria y sus franjas (docs/planes/2026-12-04-…)
+                        mk = acon.execute("""SELECT m.market_id, m.key FROM api_houses h JOIN markets m USING (market_id)
+                                             WHERE h.house=?""", (nh[0],)).fetchone()
+                        if mk:
+                            self.neutral["market"] = mk[1]
+                            self.neutral["hist"] = neutral_hist(acon, mk[0])
+                            self.neutral["hours"] = oroboros_hours.analyze(archive, mk[1])
             except sqlite3.OperationalError:
                 pass                                    # archivo sin tablas de la API o sin la columna de variante
             acon.close()
@@ -955,6 +962,93 @@ def neutral_lows(con, house, now, days=7):
                                (mk[0], oroboros_api._day(now - days * 86400), oroboros_api._day(now))):
         out[item].append(v)
     return dict(out)
+
+
+def neutral_hist(con, market_id):
+    """Historia diaria de la casa neutral: {objeto: [[día, valor de mercado, publicadas], …]} (de `daily`)."""
+    out = defaultdict(list)
+    for item, day, mv, qty in con.execute("""SELECT item_id, day, COALESCE(mv, min_low), qty_max FROM daily
+                                             WHERE market_id=? ORDER BY day""", (market_id,)):
+        out[item].append([day, mv, qty])
+    return dict(out)
+
+
+def neutral_item(data, item_id):
+    """Lo de Aguasnegras para la ficha de Mercado: historia, franjas y ventas al día (solo con la demanda de la
+    API con confianza media o alta; si no, vol None). None sin casa neutral."""
+    nt = getattr(data, "neutral", None)
+    if not nt:
+        return None
+    di = ((nt.get("demand") or {}).get("items") or {}).get(item_id)
+    ok = (nt.get("demand") or {}).get("house_ok") and di and di["conf"] in ("media", "alta")
+    return {"hist": (nt.get("hist") or {}).get(item_id, []), "hours": (nt.get("hours") or {}).get(item_id),
+            "vol": di["per_day"] if ok else None, "vol_conf": di["conf"] if ok else None,
+            "days": (nt.get("demand") or {}).get("days", 0)}
+
+
+def ladder_buy(lad, n):
+    """Precio medio por unidad comprando `n` unidades de una lista [(precio, unidades), …] de barato a caro;
+    None si no hay bastantes."""
+    if not lad or n <= 0:
+        return None
+    left, paid = n, 0.0
+    for price, q in lad:
+        take = min(left, q)
+        paid += take * price
+        left -= take
+        if left <= 0:
+            return paid / n
+    return None
+
+
+def neutral_recipe(data, o):
+    """La receta `o` hecha toda en Aguasnegras, por fabricación: materiales comprados allí (lista de precios, sin
+    comisión al comprar; lo del vendedor cuesta igual; lo intermedio, fabricado o comprado allí, lo más barato) y
+    venta allí justo bajo donde empieza el volumen, con su comisión y su depósito. Solo para comparar: no cuenta
+    el viaje. None sin casa neutral o sin árbol de materiales."""
+    nt = getattr(data, "neutral", None)
+    if not nt or not o.get("tree"):
+        return None
+    lads = nt.get("ladders") or {}
+
+    def unit(node, n):
+        """(precio por unidad en Aguasnegras o None, materiales que faltan allí)"""
+        if node["method"] == "vendedor":
+            return node["unit"], []
+        buy = ladder_buy(lads.get(node["item"]), n)
+        if node["method"] == "fabricar" and node.get("children"):
+            y = node.get("yield") or 1
+            crafts = math.ceil(n / y)
+            kids = [unit(ch, ch["per_craft"] * crafts) for ch in node["children"]]
+            if all(k[0] is not None for k in kids):
+                made = sum(k[0] * ch["per_craft"] for k, ch in zip(kids, node["children"])) / y
+                return (made if buy is None else min(buy, made)), []
+            if buy is None:
+                return None, [m for k in kids for m in k[1]]
+        return buy, ([] if buy is not None else [node["name"]])
+
+    crafts = o.get("crafts") or 1
+    res = [unit(n, n["per_craft"] * crafts) for n in o["tree"]]
+    missing = [m for r in res for m in r[1]]
+    cost = None if missing else sum(r[0] * n["per_craft"] for r, n in zip(res, o["tree"]))
+    ah = data.catalog.get("neutral_ah") or {}
+    cut, mult = ah.get("cut", NEUTRAL_CUT), ah.get("deposit_mult", NEUTRAL_DEPOSIT_MULT)
+    di = ((nt.get("demand") or {}).get("items") or {}).get(o["out_item"])
+    ok = (nt.get("demand") or {}).get("house_ok") and di and di["conf"] in ("media", "alta")
+    vol = di["per_day"] if ok else None
+    lad = lads.get(o["out_item"])
+    if lad:
+        sell = depth_floor(lad, (vol or 0) / 24)[0] * 0.99
+    else:
+        lows = (nt.get("lows") or {}).get(o["out_item"]) or []
+        sell = statistics.median(lows) if lows else None
+    y = o.get("yield") or 1
+    net = sell * (1 - cut) if sell else None
+    deposit = data.deposit(o["out_item"]) * mult * lost_posts(crafts * y, vol or 0) * y
+    profit = net * y - cost - deposit if net is not None and cost is not None else None
+    return {"cost": cost, "sell": sell, "net": net, "deposit": deposit, "profit": profit,
+            "profit_total": profit * crafts if profit is not None else None,
+            "vol": vol, "vol_conf": di["conf"] if ok else None, "missing": sorted(set(missing))}
 
 
 def neutral_stats(data, item_id):
@@ -1959,7 +2053,10 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
                     "vol": st["vol"], "conf": st["conf"], "cv": st["cv"], "trend": st["trend"],
                     "vendor_buy": data.vendor_buy.get(i),
                     "hist": [[h["day"], h["mv"], h["qty"]] for h in data.history.get(i, [])],
-                    "hours": data.hours.get(i)}
+                    "hours": data.hours.get(i), "an": neutral_item(data, i)}
+    for o in good + flips:
+        if o.get("kind") != "flip":
+            o["an"] = neutral_recipe(data, o)
 
     profit = sum(o["profit_total"] for o in chosen)
     invest = sum(o["investment"] or 0 for o in chosen)
