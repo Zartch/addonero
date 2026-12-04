@@ -471,7 +471,10 @@ Cómo decide:
 - **Techo de reventa:** una reventa (también desde Aguasnegras) no cuenta con vender más de un 15 % por encima de lo más barato de cada uno de los últimos 7 días. Si cada día vuelve a haber género al precio de hoy, ese es su precio.
 - **Ideas:** el rebote se mide con lo más barato de cada día y no entra si el precio lleva días bajando; la sequía no entra si hoy ya ha saltado un 25 % sobre su mediana; si el depósito es grande para lo que ganas, la idea avisa.
 - **No se compra lo que viene bajando:** una reventa (también desde Aguasnegras) o un rebote no entran si lo más barato de cada día va cuesta abajo, lleva tres días seguidos bajando o ayer ya estaba al precio de hoy.
-- **Precio de venta de las recetas:** tiene el mismo techo que las reventas (un 15 % sobre lo más barato de cada día).
+- **Precio de venta de las recetas y de lo que tienes:** tiene el mismo techo que las reventas (un 15 % sobre lo más barato de cada día).
+  - **Desde el 1/12, con la lista de precios de la API:** el precio lo marca donde empieza el volumen, el primer escalón en el que lo acumulado llega a una hora de ventas o al 1 % de lo publicado. Las sueltas baratas de debajo no cuentan. Por ejemplo, el Paño de seda: 2 a 2s 00c y el grueso desde 2s 06c; se cuenta con 2s 06c, no con 1,15 × la suelta de 1s 50c de cada día. También en Aguasnegras.
+  - **Al precio mínimo (1c), como la munición:** no puedes ponerlo más barato y vendes después de todo lo que ya está a ese precio. Si eso no se vende en el horizonte, la receta no se propone.
+  - **Recetas que dan varias unidades:** materiales y ganancia se explican por fabricación.
 - **Ideas:** el beneficio de cada idea cuenta un depósito perdido.
 - **Qué tienes, a subasta:** cada objeto que conviene vender en subasta dice a qué precio publicarlo, por debajo de qué no bajar y cuántas se venden al día.
 - **Libranzas del artesano:** al abrir la ventana de la misión, el addon apunta la recompensa (`OroborosDB.questItems`, sin aceptar nada). El plan dice si cumplirla o vender la libranza: lo que da, menos lo que cuesta fabricar o comprar lo que pide, frente a lo que sacas vendiéndola. Sin recompensa apuntada, te pide que abras la misión, salvo que cumplirla ya cueste más que venderla.

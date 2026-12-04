@@ -66,6 +66,26 @@ NEUTRAL_CURVE = (100000, 250000, 500000, 1000000)   # «invirtiendo X»: 10, 25,
 COOLDOWN_USES_DAY = 2     # un enfriamiento corto no se usa cada hora: cuento con entrar dos veces al día
 
 
+FLOOR_SHARE = 0.01         # precio con volumen: lo de debajo que no llega al 1 % de lo publicado (ni a una hora de ventas) son sueltas
+MIN_PRICE = 1              # cobre: más barato no se puede publicar; a ese precio no te puedes adelantar a nadie
+
+
+def depth_floor(lad, per_hour=0.0):
+    """Precio donde empieza el volumen en una lista de precios [(precio, unidades), …] de barato a caro: el
+    primer escalón en el que lo acumulado llega a lo que se vende en una hora o al 1 % de lo publicado (y al
+    menos 1 unidad). Lo de debajo son sueltas que se van en seguida y no marcan el precio.
+    Devuelve (precio, unidades sueltas por debajo) o (None, 0) sin lista."""
+    if not lad:
+        return None, 0
+    need = max(1.0, per_hour or 0.0, FLOOR_SHARE * sum(q for _, q in lad))
+    acc = 0
+    for price, q in lad:
+        if acc + q >= need:
+            return price, acc
+        acc += q
+    return lad[-1][0], acc - lad[-1][1]
+
+
 def lost_posts(units, vol):
     """Publicaciones que caducan, de media por unidad, al vender `units` con `vol` ventas al día.
     Cada POST_HOURS vendes tu parte de las ventas (SELL_SHARE); lo que queda se vuelve a publicar y
@@ -357,9 +377,22 @@ class Data:
             note = f"Ahora no hay nadie vendiendo: uso la mediana de 7 días ({money(med7)})."
         else:
             sell = None
-        # el valor de mercado puede estar en el escalón de arriba: a ese precio no se vende si cada día
-        # ha habido género más barato. Mismo techo que en las reventas.
-        if sell and low7 and sell > low7 * LOW_CEIL:
+        # con la lista completa de la API, el precio lo marca donde hay volumen, no las sueltas de abajo
+        # (en lo que se vende mucho, lo más barato de cada día es un lote suelto que no dura nada)
+        lad = (getattr(self, "ladders", None) or {}).get(item_id)
+        floor, loose = depth_floor(lad, (vol or 0) / 24) if lad else (None, 0)
+        queue_h = None
+        if sell and floor:
+            if sell > floor:
+                sell = floor
+                note = (f"El grueso empieza en {money(floor)}" + (f" (por debajo solo hay {loose:g} sueltas)" if loose else "")
+                        + f": cuento con {money(floor)}.")
+            if sell <= MIN_PRICE and vol:
+                # al precio mínimo no te adelantas a nadie: vendes después de todo lo que ya está a ese precio
+                queue_h = sum(q for pr, q in lad if pr <= MIN_PRICE) / (vol / 24)
+        # sin la lista: el valor de mercado puede estar en el escalón de arriba; a ese precio no se vende si
+        # cada día ha habido género más barato. Mismo techo que en las reventas.
+        elif sell and low7 and sell > low7 * LOW_CEIL:
             sell = low7 * LOW_CEIL
             note = (f"Hoy está a {money(cur or med7)}, pero lo más barato de cada día ha rondado {money(low7)} en la última "
                     f"semana: cuento con {money(sell)}.")
@@ -381,7 +414,7 @@ class Data:
         st = {"min": p["min"] if p else None, "mv": cur, "qty": qty, "med7": med7, "low7": low7, "cv": cv, "vol": vol,
               "sell": sell, "sell_note": note, "trend": trend, "days": days, "conf": conf, "age_h": age_h,
               "depth": depth, "depth_est": depth_est, "src": (p or {}).get("src"), "vol_est": vol_est, "vol_src": vol_src,
-              "vol_conf": vol_conf}
+              "vol_conf": vol_conf, "floor": floor, "queue_h": queue_h}
         self._stats[item_id] = st
         return st
 
@@ -553,10 +586,11 @@ def evaluate(data, r, horizon_h, crafts_override=None):
     for n in nodes:
         how = {"vendedor": "vendedor", "subasta": "subasta", "fabricar": "lo fabricas"}[n["method"]]
         parts.append(f"{n['per_craft']:g}× {n['name']} ({money(n['unit'] * n['per_craft'])}, {how})")
+    per = "por unidad" if y == 1 else f"por fabricación ({y:g} unidades)"
     why = [
-        f"Materiales por unidad: {money(cost)} = " + " + ".join(parts) + ".",
-        f"Se vende a {money(st['sell'])}; quitando el 5 % de la subasta te quedan {money(net)}.",
-        f"{'Ganas' if profit > 0 else 'Pierdes'} {money(abs(profit))} por unidad ({margin * 100:.0f} % sobre el coste).",
+        f"Materiales {per}: {money(cost)} = " + " + ".join(parts) + ".",
+        f"Se vende a {money(st['sell'])}{' cada una' if y != 1 else ''}; quitando el 5 % de la subasta te quedan {money(net)}.",
+        f"{'Ganas' if profit > 0 else 'Pierdes'} {money(abs(profit))} {per} ({margin * 100:.0f} % sobre el coste).",
     ]
     if deposit >= 0.02 * net * y:
         why.append(f"Depósito: {money(data.deposit(r['out']))} por unidad y publicación de {POST_HOURS} h; no todo se "
@@ -593,8 +627,11 @@ def evaluate(data, r, horizon_h, crafts_override=None):
                    f"{abs(st['trend']) * 100:.0f} %.")
     out["why"] = why
     if profit <= 0:
-        out["reason"] = (f"Pierdes {money(-profit)} por unidad: los materiales ({money(cost)}) cuestan más "
+        out["reason"] = (f"Pierdes {money(-profit)} {per}: los materiales ({money(cost)}) cuestan más "
                          f"que lo que cobras al venderlo ({money(net * y)}).")
+    elif st.get("queue_h") and st["queue_h"] > horizon_h:
+        out["reason"] = (f"Está al precio mínimo ({money(MIN_PRICE)}): no puedes ponerlo más barato y delante tienes "
+                         f"unos {st['queue_h'] / 24:.0f} días de ventas a ese precio. No se vendería en {horizon_h} h.")
     elif margin < MIN_MARGIN:
         out["reason"] = f"Margen demasiado pequeño ({margin * 100:.1f} %): no compensa el riesgo ni el tiempo."
     elif profit < farm_value(data, CRAFT_SECONDS):
@@ -932,7 +969,8 @@ def neutral_stats(data, item_id):
         return None
     low7 = statistics.median(lows)
     lad = (nt.get("ladders") or {}).get(item_id)
-    sell = min(lad[0][0] * 0.99, low7 * LOW_CEIL) if lad else low7
+    # con lista: justo por debajo de donde empieza el volumen allí (las sueltas de abajo no marcan el precio)
+    sell = depth_floor(lad, di["per_day"] / 24)[0] * 0.99 if lad else low7
     return {"vol": di["per_day"], "vol_conf": di["conf"], "low7": low7, "sell": sell}
 
 

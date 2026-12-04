@@ -2383,7 +2383,7 @@ _dn9.neutral = {"house": 117, "name": "Aguasnegras", "t": _dn9.now, "ladders": {
                 "lows": {777777: [1800, 1900, 2000]}}
 _ns9 = _OP.neutral_stats(_dn9, 777777)
 check(_ns9 and _ns9["vol"] == 6.0 and abs(_ns9["sell"] - min(2000 * 0.99, 1900 * _OP.LOW_CEIL)) < 1e-9 and _ns9["vol_conf"] == "media",
-      f"Aguasnegras: sus ventas al día y su precio de venta allí (mínimos de cada día, sin pasar de un 15 %) ({_ns9})")
+      f"Aguasnegras: sus ventas al día y su precio de venta allí (justo bajo donde empieza el volumen) ({_ns9})")
 _dn9.neutral["lows"] = {777777: [1800, 1900]}
 check(_OP.neutral_stats(_dn9, 777777) is None, "Aguasnegras: con menos de 3 días de precios, no se sabe a cuánto venderlo allí")
 _d8v = _f5(ladder=[(300, 12), (320, 8), (900, 40), (1000, 100)]); _d8v.variants_known = False
@@ -2441,6 +2441,46 @@ if "profit" in _ea and "profit" in _eb:
     check(not any("Lote reducido" in w for w in _ea["why"]), "depósito mínimo: el lote no se toca")
 else:
     check(False, f"depósito alto: la receta de prueba no se pudo valorar ({_ea.get('reason')} / {_eb.get('reason')})")
+# precio con volumen (1/12): las sueltas baratas de abajo no marcan el precio de lo que se vende mucho
+check(_OP.depth_floor([(200, 2), (206, 351), (208, 1520)], 121) == (206, 2)
+      and _OP.depth_floor([(23500, 7), (34000, 10)], 0.3) == (23500, 0) and _OP.depth_floor(None) == (None, 0)
+      and _OP.depth_floor([(100, 1), (120, 1)], 50) == (120, 1),
+      "precio con volumen: salta las sueltas que no llegan a una hora de ventas ni al 1 % de lo publicado")
+def _fl10(ladder=None, mv=213, per_day=2900.0):
+    _sh.copy(os.path.join(tmp, "a.sqlite"), fdb)
+    _f = sqlite3.connect(fdb); mk = plan["market"]
+    _f.execute("INSERT INTO items (item_id, name, vendor_sell) VALUES (777777, 'Paño de prueba', 150)")
+    _f.execute("INSERT INTO prices VALUES (?,777777,150,?,14500,500,?,NULL,NULL,NULL,NULL,'oro')", (mk, mv, _now))
+    for k in range(1, 8):          # cada día hubo 1-2 sueltas a 1s 50c, pero el grueso estaba a ~2s
+        _f.execute("INSERT INTO history VALUES (?,777777,?,150,199,30000,'oro',NULL)", (mk, _day(k)))
+    _f.commit(); _f.close()
+    dd = _Data(fdb, CAT_TEST, now=_now)
+    dd.api_demand = {"house_ok": True, "items": {777777: {"per_day": per_day, "days": 8, "cv": 0.05, "conf": "alta"}}}
+    if ladder is not None:
+        dd.ladders = {777777: ladder}
+    dd._stats = {}
+    return dd
+_s10a = _fl10().stats(777777)
+_s10b = _fl10([(200, 2), (206, 351), (208, 1520), (220, 12000)]).stats(777777)
+check(abs(_s10a["sell"] - 150 * _OP.LOW_CEIL) < 1e-9 and _s10b["sell"] == 206 and _s10b["floor"] == 206
+      and "sueltas" in (_s10b["sell_note"] or ""),
+      f"precio con volumen: con la lista de la API, el paño se vende a 2s 06c y no a 1,15 × las sueltas de 1s 50c ({_s10a['sell']} → {_s10b['sell']})")
+check(_fl10([(200, 2), (206, 351)], mv=203).stats(777777)["sell"] == 203,
+      "precio con volumen: si el valor de hoy ya está por debajo del grueso, se queda")
+# munición: al precio mínimo (1c) no te adelantas a nadie; y los textos van por fabricación
+def _ammo10(ladder):
+    dd = _fl10(ladder, mv=1, per_day=28370.0)
+    dd.items[777778] = dict(dd.items[777777], item_id=777778, name="Material de prueba", vendor_sell=1)
+    dd.vendor_buy[777778] = 100
+    r = {"id": 990002, "char": next(iter(dd.chars)), "prof": "Ingeniería", "name": "Munición de prueba", "learned": True,
+         "out": 777777, "yield": 200, "reagents": [(777778, 1)], "source": None, "cd_until": None, "enchant": False,
+         "cooldown_h": None, "skill_req": None, "learn_cost": None, "learn_note": None, "difficulty": None}
+    return _OP.evaluate(dd, r, 48)
+_am1, _am2 = _ammo10([(1, 201487)]), _ammo10([(1, 500), (2, 5000)])
+check("precio mínimo" in (_am1.get("reason") or "") and "precio mínimo" not in (_am2.get("reason") or ""),
+      f"munición: a 1c con 7 días de ventas delante no se propone; con poco delante, sí ({_am1.get('reason')})")
+check(any("por fabricación (200 unidades)" in w for w in _am1.get("why", [])) and not any("por unidad" in w for w in _am1.get("why", [])[:3]),
+      "munición: materiales y ganancia se explican por fabricación cuando salen 200 de cada una")
 # ideas: rebote con lo más barato de cada día, nunca en una cuesta abajo; sequía, no si ya ha saltado
 check(_OI.sliding([180, 108, 94, 87, 79, 76, 73, 56]) is True and _OI.sliding([100, 101, 99, 100, 102, 100]) is False
       and _OI.sliding([100, 90]) is False, "ideas: una cuesta abajo de días no es un bache del que se rebota")
