@@ -2065,10 +2065,12 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         if o.get("kind") != "flip":
             o["an"] = neutral_recipe(data, o)
 
+    game = game_recipes(data, good + bad)
     profit = sum(o["profit_total"] for o in chosen)
     invest = sum(o["investment"] or 0 for o in chosen)
     return {
         "generated": data.now, "generated_txt": gen, "market": data.market, "synthetic": synthetic,
+        "game_recipes": game,
         "settings": {"horizon_h": horizon_h, "budget_pct": budget_pct, "budget": budget, "min_margin": MIN_MARGIN},
         "summary": {"profit": profit, "investment": invest, "roi": profit / invest if invest else None,
                     "gold": total_gold, "stock_sale": sum(r["stock_value"] for r in routes.values()),
@@ -2093,6 +2095,87 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         # número de icono de cada objeto que sale en el plan (la imagen: oroboros_api.ICON_URL)
         "icons": {i: data.icons[i] for i in items_used | {f["out_item"] for f in neutral["items"]} if i in data.icons},
     }
+
+
+# ----------------------------------------------------------------------
+# Recetas.lua: el desglose de cada receta para la ventana de profesiones del juego (RecipePanel.lua)
+# ----------------------------------------------------------------------
+def best_band(hours):
+    """Franja (0-5, de 4 h) en la que más se vende (más baja de lo barato por hora), o None."""
+    ok = [(b.get("gone_cheap_h"), i) for i, b in enumerate(hours or []) if b and b.get("gone_cheap_h")]
+    return max(ok)[1] if ok else None
+
+
+def _side(parts, cost, sell, net, deposit, profit, profit_total, crafts, units, vol, vol_txt, band, missing=None):
+    return {"parts": parts, "cost": cost, "sell": sell, "net": net, "deposit": deposit, "profit": profit,
+            "total": profit_total, "crafts": crafts, "units": units, "vol": vol, "volTxt": vol_txt,
+            "band": band, "missing": ", ".join(missing) if missing else None}
+
+
+def game_recipes(data, evaluated):
+    """{receta: {"name", "char", "home", "an"}} con el desglose de tu casa y de Aguasnegras, los mismos números
+    que la página (pestaña Recetas). Si varios personajes saben la receta, la que más gana."""
+    HOW = {"vendedor": "del vendedor", "subasta": "", "fabricar": "lo fabricas"}
+    nt = getattr(data, "neutral", None) or {}
+    out = {}
+    for o in evaluated:
+        if not o.get("tree") or o.get("kind") == "flip":
+            continue
+        src = o.get("vol_src")
+        if src == "api":
+            vol_txt = "API, confianza " + o["vol_conf"] if o.get("vol_conf") else "API"
+        else:
+            vol_txt = "por lo que baja cada día lo publicado" if src == "escaneos" else "supuesto"
+        home = _side([{"name": n["name"], "n": n["per_craft"], "unit": n["unit"], "how": HOW.get(n["method"], "")}
+                      for n in o["tree"]], o["cost"], o["sell"], o["net"], o.get("deposit"), o["profit"],
+                     o["profit_total"], o["crafts"], o["units"], o.get("vol"), vol_txt, best_band(data.hours.get(o["out_item"])))
+        a = o.get("an") if "an" in o else neutral_recipe(data, o)
+        an = None
+        if a:
+            trusted = a["vol"] is not None
+            an = _side([{"name": p["name"], "n": p["per_craft"], "unit": p["unit"],
+                         "how": "del vendedor" if p["method"] == "vendedor" else ""} for p in a["parts"]],
+                       a["cost"], a["sell"], a["net"], a["deposit"], a["profit"], a["profit_total"], o["crafts"],
+                       a["units"], a["vol"] if trusted else a["vol_rough"],
+                       f"API, confianza {a['vol_conf']}" if trusted else "sin confianza",
+                       best_band((nt.get("hours") or {}).get(o["out_item"])), a["missing"])
+        prev = out.get(o["recipe"])
+        if prev is None or (o["profit"] or 0) > (prev["_p"] or 0):
+            out[o["recipe"]] = {"name": o["name"], "char": short_char(o["char"]), "home": home, "an": an,
+                                "_p": o["profit"]}
+    for v in out.values():
+        v.pop("_p")
+    return out
+
+
+def to_lua(x):
+    """Valor de Python → literal de Lua (dict, list, str, número, bool, None)."""
+    from oroboros_summary import lua_str
+    if x is None:
+        return "nil"
+    if isinstance(x, bool):
+        return "true" if x else "false"
+    if isinstance(x, (int, float)):
+        return repr(round(x, 2)) if isinstance(x, float) else str(x)
+    if isinstance(x, str):
+        return lua_str(x)
+    if isinstance(x, (list, tuple)):
+        return "{" + ",".join(to_lua(v) for v in x) + "}"
+    return "{" + ",".join(f"[{k}]={to_lua(v)}" if isinstance(k, int) else f"{k}={to_lua(v)}"
+                          for k, v in x.items() if v is not None) + "}"
+
+
+def write_recetas(recipes, path, market, generated):
+    """Escribe Oroboros/Recetas.lua (ignorado en git), que lee RecipePanel.lua. Devuelve su tamaño en bytes."""
+    lines = [f"-- Generado por tools/oroboros_plan.py el {time.strftime('%d/%m/%Y %H:%M', time.localtime(generated))}. No editar.",
+             f"OroborosRecetas = {{ v = 1, t = {int(generated)}, market = {to_lua(market)}, recipes = {{"]
+    lines += [f"[{int(r)}] = {to_lua(v)}," for r, v in sorted(recipes.items())]
+    lines.append("} }")
+    text = "\n".join(lines) + "\n"
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    return len(text.encode("utf-8"))
 
 
 def write_html(plan, path):
@@ -2122,6 +2205,7 @@ def main():
     ap.add_argument("--archive", help="archivo de escaneos (work/archivo.sqlite) para las franjas horarias")
     ap.add_argument("--azerothcore", help="carpeta de AzerothCore (work/fuentes/azerothcore) para la estimación del farmeo")
     ap.add_argument("--farmeo", help="dónde escribir Farmeo.lua para el juego (necesita --azerothcore)")
+    ap.add_argument("--recetas", help="dónde escribir Recetas.lua para la ventana de profesiones del juego")
     ap.add_argument("--wow", help="cualquier ruta dentro de la carpeta de WoW (p. ej. Oroboros.lua), para GatherMate2")
     ap.add_argument("--now", help="hora de referencia (ISO o segundos); por defecto, ahora. Para pruebas")
     a = ap.parse_args()
@@ -2135,6 +2219,10 @@ def main():
     plan["farm"] = farm
     if plan["farm"].get("farmeo_bytes"):
         print(f"Farmeo.lua: {plan['farm']['farmeo_bytes'] / 1024:.0f} KB → {a.farmeo}")
+    game = plan.pop("game_recipes", {})      # va al juego, no a la página
+    if a.recetas:
+        n = write_recetas(game, a.recetas, data.market, data.now)
+        print(f"Recetas.lua: {len(game)} recetas, {n / 1024:.0f} KB → {a.recetas}")
     if a.brief:
         with open(a.brief, "w", encoding="utf-8") as fh:
             fh.write(oroboros_ideas.brief(data, plan))
