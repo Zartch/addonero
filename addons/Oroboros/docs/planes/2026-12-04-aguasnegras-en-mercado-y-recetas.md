@@ -50,6 +50,13 @@
 - Recetas: columnas «Coste AN» y «Gana AN», y una línea en el detalle con la venta allí, las ventas/día y el aviso de que el viaje no está descontado.
 - Prueba: la plantilla contiene las nuevas cabeceras y el plan generado con datos sintéticos lleva `an` en los objetos.
 
+### Tarea 4 (añadida el 4/12): el panel del juego
+
+El usuario miraba el panel del juego (Alt+clic), no la página.
+- `Resumen.lua` lleva siempre Aguasnegras de tu reino (`<reino>-Neutral`).
+- `PriceHistory.lua`: `PH.GetNeutral`; segunda serie en la gráfica de 14 días (`Chart.SetData(..., pts2)`, color `alt`); y una línea «Aguasnegras: hoy X · unas N vendidas al día · se vende más de A a B h».
+- `vendidasDia` sale de `demand()` (3 días medidos, casa creíble), no de `sold_rates`, que extrapolaba aunque solo hubiera una hora.
+
 ## Lo que hay que vigilar
 
 1. Sin casa neutral o sin fotos de la API, la página no se rompe: no sale la segunda línea ni las columnas tienen valor.

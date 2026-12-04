@@ -60,11 +60,20 @@ function Chart.New(parent, w, h, kind)
 end
 
 -- pts: { {label=, value=} } (value nil = hueco); ref: valor de la línea discontinua (o nil)
--- tip(pt) -> título, línea: textos del detalle al pasar el ratón
-function Chart.SetData(c, pts, ref, tip)
+-- tip(pt, pt2) -> título, línea[, línea2]: textos del detalle al pasar el ratón
+-- pts2 (opcional, solo "line"): segunda serie alineada con pts (otro color; la escala cubre las dos)
+function Chart.SetData(c, pts, ref, tip, pts2)
     local S = ns.Style
     local n, vals = #pts, {}
     for i = 1, n do if pts[i].value then vals[#vals + 1] = pts[i].value end end
+    local scale = {}
+    for i = 1, #vals do scale[i] = vals[i] end
+    if pts2 then for i = 1, n do if pts2[i] and pts2[i].value then scale[#scale + 1] = pts2[i].value end end end
+    local newLine2, endLines2 = pool(c, "lines2", function()
+        if c.CreateLine then local l = c:CreateLine(nil, "ARTWORK"); l:SetThickness(2); l:SetColorTexture(unpack(S.C.alt)); return l end
+        return tex(c, "ARTWORK", S.C.alt)
+    end)
+    local newDot2, endDots2 = pool(c, "dots2", function() local d = tex(c, "OVERLAY", S.C.alt); d:SetSize(4, 4); return d end)
     local newLine, endLines = pool(c, "lines", function()
         if c.CreateLine then local l = c:CreateLine(nil, "ARTWORK"); l:SetThickness(2); l:SetColorTexture(unpack(S.C.accent)); return l end
         return tex(c, "ARTWORK", S.C.accent)
@@ -83,6 +92,7 @@ function Chart.SetData(c, pts, ref, tip)
                 GameTooltip:SetOwner(self, "ANCHOR_TOP")
                 GameTooltip:SetText(self.title, 1, 1, 1)
                 GameTooltip:AddLine(self.line, S.C.accent[1], S.C.accent[2], S.C.accent[3])
+                if self.line2 then GameTooltip:AddLine(self.line2, S.C.alt[1], S.C.alt[2], S.C.alt[3]) end
                 GameTooltip:Show()
             end
         end)
@@ -90,13 +100,13 @@ function Chart.SetData(c, pts, ref, tip)
         return hb
     end)
     if #vals < 2 then
-        endLines(); endDots(); endBars(); endDashes(); endHits()
+        endLines(); endDots(); endBars(); endDashes(); endHits(); endLines2(); endDots2()
         for _, fs in ipairs({ c.yMax, c.yMin, c.xFirst, c.xLast }) do fs:SetText("") end
         c.empty:Show()
         return
     end
     c.empty:Hide()
-    local lo, hi = math.min(unpack(vals)), math.max(unpack(vals))
+    local lo, hi = math.min(unpack(scale)), math.max(unpack(scale))
     if ref then lo, hi = math.min(lo, ref), math.max(hi, ref) end
     if hi <= lo then lo, hi = lo * 0.9, hi * 1.1 + 1 end
     local pw, ph = c.w - L - R, c.h - T - B
@@ -138,7 +148,29 @@ function Chart.SetData(c, pts, ref, tip)
         hb:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", x(i) - slot / 2, B)
         hb:SetSize(math.max(4, slot), ph)
         hb.cx = x(i)
-        if tip then hb.title, hb.line = tip(pts[i]) end
+        if tip then hb.title, hb.line, hb.line2 = tip(pts[i], pts2 and pts2[i]) end
+    end
+    if pts2 and c.kind ~= "bar" then                       -- segunda serie: mismos días, la línea se corta en los huecos
+        local prev2
+        for i = 1, n do
+            local v = pts2[i] and pts2[i].value
+            if v then
+                local d = newDot2()
+                d:ClearAllPoints(); d:SetPoint("CENTER", c, "BOTTOMLEFT", x(i), y(v))
+                if prev2 then
+                    local l = newLine2()
+                    if l.SetStartPoint then
+                        l:SetStartPoint("BOTTOMLEFT", c, x(prev2), y(pts2[prev2].value))
+                        l:SetEndPoint("BOTTOMLEFT", c, x(i), y(v))
+                    else
+                        l:ClearAllPoints(); l:SetPoint("BOTTOM", c, "BOTTOMLEFT", x(i), B); l:SetSize(2, y(v) - B)
+                    end
+                end
+                prev2 = i
+            else
+                prev2 = nil
+            end
+        end
     end
     if ref then
         local k = 0
@@ -149,5 +181,5 @@ function Chart.SetData(c, pts, ref, tip)
             d:SetPoint("LEFT", c, "BOTTOMLEFT", px, y(ref))
         end
     end
-    endLines(); endDots(); endBars(); endDashes(); endHits()
+    endLines(); endDots(); endBars(); endDashes(); endHits(); endLines2(); endDots2()
 end

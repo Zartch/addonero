@@ -238,6 +238,26 @@ check(PH.Model(2996, 450).hasHistory is False, "panel: sin resumen, sin historia
 for _id, _live in ((2589, 120), (2996, 450), (2318, 50), (2318, None)):
     PH.Show(_id, _live)
 check(True, "panel: se dibuja con resumen, sin resumen y con todos los valores iguales")
+# Aguasnegras en el panel (4/12): segunda línea en la gráfica de 14 días y una línea con sus ventas y franja
+_SN = ("110;112;115;118;90;20261112;150;20261105;5;;100,,110,120,130,125,140,150,160,155,150,140,130;"
+       + "105,,,,,,,,,,,,108,110;20261119;37")
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]] }, "
+            + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _SN + "]] } } }")
+_LN = list(PH.Lines(2589, 120).values())
+check(_LN[-1] == "Aguasnegras: hoy 1s 10c · unas 37 vendidas al día · se vende más de 20 a 24 h",
+      f"panel: una línea con el precio, las ventas y la franja de Aguasnegras ({_LN[-1]})")
+_MN = PH.Model(2589, 120)
+check(_MN.anDays[1].value == 105 and _MN.anDays[2].value is None and _MN.anDays[14].value == 110 and "Aguasnegras" in _MN.anText,
+      "panel: la serie de Aguasnegras va día a día con sus huecos")
+PH.Show(2589, 120)
+_dc = PH.frame.dayChart
+_p2 = lua.eval("function(c) local p = rawget(c, '_pools') or {}; return p.dots2 and p.dots2.used, p.lines2 and p.lines2.used end")(_dc)
+check(_p2 == (3, 1) and "Aguasnegras" in (PH.frame.legend.text or ""),
+      f"panel: la gráfica dibuja la línea de Aguasnegras (3 puntos, se corta en los huecos) y la leyenda la nombra ({_p2})")
+check(PH.Model(2318, 50).anDays is None and list(PH.Lines(2318, 50).values())[-1] != "" and
+      not any(x.startswith("Aguasnegras") for x in PH.Lines(2318, 50).values()),
+      "panel: sin datos de Aguasnegras para ese objeto, nada de allí")
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]], [2318] = [[50;50;50;50;50;20261119;50;20261119;;;50,50,50,50,50,50,50,50,50,50,50,50,50;50,50,50,50,50,50,50,50,50,50,50,50,50,50;20261119]] } } }")
 # Tooltip y Alt+clic: el historial de cualquier objeto, sin estar en la subasta
 ti = PH.TooltipInfo(2589)
 check(ti is not None and ti.price == ns.Coin(ns.DB.GetPrice(2589).mv) and ti.tone in ("good", "bad", "neutral") and ti.diffPct is not None,
@@ -858,6 +878,22 @@ _lr = LuaRuntime(unpack_returned_tuples=True); _lr.execute(open(_out, encoding="
 _mk_tbl = _lr.globals().OroborosResumen.markets[_RARO]
 check(_res["items"] == 1 and _lr.eval("OroborosResumen.v") == 1 and _mk_tbl is not None and _mk_tbl[2589] == _exp,
       "Resumen.lua: Lua válido (con comillas y barras en la clave) y la misma cadena")
+
+# Resumen.lua lleva también Aguasnegras de tu reino (para comparar en el panel del juego), no la Horda de la API
+arch_n = os.path.join(_tf.mkdtemp(), "n.sqlite")
+_cn = open_archive(arch_n)
+_mk = __import__("oroboros_archive").market_id
+_ma, _mn, _mh, _mo = _mk(_cn, "R-Alliance"), _mk(_cn, "R-Neutral"), _mk(_cn, "R-Horde"), _mk(_cn, "Otro-Neutral")
+for _m, _src in ((_ma, "obs"), (_mn, "api"), (_mh, "api"), (_mo, "api")):
+    _cn.executemany("INSERT INTO daily VALUES (?,2589,?,?,?,?,1,?,NULL)", [(_m, d, lo, hi, mv, _src) for d, mv, lo, hi in _rows])
+_cn.commit(); _cn.close()
+_out_n = os.path.join(_tf.mkdtemp(), "Resumen.lua")
+write_resumen(arch_n, _out_n, _today)
+_ln = LuaRuntime(unpack_returned_tuples=True); _ln.execute(open(_out_n, encoding="utf-8").read())
+_mks = _ln.globals().OroborosResumen.markets
+check(_mks["R-Alliance"] is not None and _mks["R-Neutral"] is not None and _mks["R-Neutral"][2589] == _exp
+      and _mks["R-Horde"] is None and _mks["Otro-Neutral"] is None,
+      "Resumen.lua: lleva Aguasnegras de tu reino para comparar, pero no la Horda de la API ni la neutral de otro reino")
 
 # Farmeo medido → archivo (totales acumulados del juego: se sustituyen, no se suman)
 import json
@@ -1766,8 +1802,9 @@ _vd = _tf.mkdtemp(); _va = os.path.join(_vd, "v.sqlite"); _vp = os.path.join(_vd
 _cv = API.open_api(_va); API.set_house(_cv, 111, "Casa de subastas de la Alianza", market=mk_)
 _now = int(_time.time()); _t = _now - 72 * 3600 + 60     # la última foto, posterior al precio del juego de las pruebas
 _lv = [_au(1, 2589, 1, 30, "LONG"), _au(2, 2589, 1, 30, "LONG")]
+_fix = [_au(9000, 4306, 1000, 30, "LONG")]   # lote fijo que no se vende: la casa no rota entera varias veces al día
 for _k in range(73):       # 3 días, una foto por hora: cada hora se vende una barata y se publica otra
-    API.ingest(_cv, 111, _t + _k * 3600, _lv)
+    API.ingest(_cv, 111, _t + _k * 3600, _lv + _fix)
     _lv = [_lv[1], _au(100 + _k, 2589, 1, 30, "LONG")]
 _rates, _cov = API.sold_rates(_cv, 111, _now)
 check(_cov >= 3 and abs(_rates[2589] - 24) < 0.01, f"API: vendidas por día (media de 7 días) {_rates.get(2589)} con {_cov} días")
@@ -1895,7 +1932,7 @@ def _get(path, method="GET"):
         return _js.loads(body) if r.headers.get("Content-Type", "").startswith("application/json") else body
 check(_srv.server_address[0] == "127.0.0.1", "panel: solo escucha en este PC (127.0.0.1)")
 _e = _get("/api/estado")
-check(any(h["house"] == 111 and h["auctions"] == 2 for h in _e["houses"]), f"panel: estado de las casas ({_e['houses']})")
+check(any(h["house"] == 111 and h["auctions"] == 3 for h in _e["houses"]), f"panel: estado de las casas ({_e['houses']})")   # 2 que rotan + el lote fijo
 _b = _get("/api/buscar?q=2589")
 check(_b and _b[0]["id"] == 2589 and _b[0]["prices"].get("111") == 30, f"panel: buscar por número de objeto, con el precio de cada casa ({_b[:1]})")
 _o = _get("/api/objeto/2589")
