@@ -2091,8 +2091,8 @@ check(_OP.allocate([{"item": 1, "dir": "an_casa", "price": 100, "qty": 5, "gain_
 _rich = _OP.find_neutral(_n8([(400, 5)], [(700, 200)]), 48, _ch7, 10 ** 7, farm_gph=_ga["profit_total"] * 60 * 1.5)
 _ra = {f["out_item"]: f for f in _rich["items"]}.get(777777, {})
 check(not _ra.get("included") and "farmeando" in _ra.get("skip", "")
-      and abs(_rich["trip_min"] - _ga["profit_total"] * 60 * 1.5 * 14 / 60) < 1e-6 and not _rich["farm_est"],
-      f"Aguasnegras: lo que gana menos que farmear el minuto que cuesta no se plantea, y el viaje pide 14 min de farmeo ({_ra.get('skip')})")
+      and abs(_rich["trip_min"] - _ga["profit_total"] * 60 * 1.5 * 7.33 / 60) < 1e-6 and not _rich["farm_est"],
+      f"Aguasnegras: lo que gana menos que farmear el minuto que cuesta no se plantea, y el viaje pide 7:20 de farmeo (lo medido) ({_ra.get('skip')})")
 check(_big["farm_est"] and _big["farm_gph"] == _OP.FARM_GPH_DEFAULT,
       "Aguasnegras: sin farmeo medido, supone el ritmo por defecto y lo dice")
 check(abs(_big["profit"] - (_big["gross"] - _OP.NEUTRAL_TRIP_COST)) < 1e-6 and _big["trip_cost_est"],

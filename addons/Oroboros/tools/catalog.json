@@ -313,9 +313,9 @@
     }
   },
   "neutral_trip": {
-    "_nota": "Ir a la subasta de Aguasnegras (Bahía del Botín) y volver desde Ventormenta: minutos que no farmeas y lo que cuestan los vuelos (en cobres). Dato del usuario (28/11): unos 7 minutos y 30 platas por trayecto.",
-    "minutes": 14,
-    "cost": 6000
+    "_nota": "Ir a la subasta de Aguasnegras (Bahía del Botín) y volver desde Ventormenta: minutos que no farmeas y lo que cuestan los vuelos (en cobres). Medido por el usuario (1/12): Bahía del Botín → Ventormenta, 3:40 y 5s 67c; la ida se supone igual (7:20 y 11s 34c ida y vuelta).",
+    "minutes": 7.33,
+    "cost": 1134
   },
   "farm_overhead": {
     "_nota": "Farmear no es solo matar y recoger. active: parte de la sesión que matas y recoges (el resto, descansar y moverse); se mezcla con lo medido por el addon, con el peso de prior_secs segundos de sesión. town_min_per_h: minutos de viajes a vender, reparar y vaciar bolsas por cada hora de sesión. Supuestos del 28/11: cámbialos si no se parecen a cómo juegas.",
