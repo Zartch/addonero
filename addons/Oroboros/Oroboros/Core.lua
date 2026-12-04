@@ -79,6 +79,27 @@ function ns.MarketKey()
     return ns.Realm() .. "-" .. faction
 end
 
+-- Casas de subastas neutrales (Bahía del Botín, Gadgetzan, Vista Eterna; «Aguasnegras» en la API). Su mercado es
+-- <reino>-Neutral aunque el personaje sea de una facción: hasta el 29/11 un escaneo en Bahía del Botín se guardaba
+-- como Alianza. Mapas de Forever: Bahía del Botín dio 1434 (Vega de Tuercespina) el 29/11; 1446 (Tanaris) y 1452
+-- (Cuna del Invierno) son los mismos números del clásico, sin comprobar. Si el mapa no cuadra, vale la subzona.
+local NEUTRAL_AH_MAPS = { [1434] = true, [1446] = true, [1452] = true }
+local NEUTRAL_AH_ZONES = { ["Bahía del Botín"] = true, ["Booty Bay"] = true, ["Gadgetzan"] = true,
+                           ["Vista Eterna"] = true, ["Everlook"] = true }
+
+function ns.AtNeutralAH()
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if map and NEUTRAL_AH_MAPS[map] then return true end
+    local sub = GetSubZoneText and GetSubZoneText()
+    return sub ~= nil and NEUTRAL_AH_ZONES[sub] == true
+end
+
+-- Mercado de la casa de subastas donde estás (al abrirla): la neutral o la de tu facción
+function ns.AHMarketKey()
+    if ns.AtNeutralAH() then return ns.Realm() .. "-Neutral" end
+    return ns.MarketKey()
+end
+
 function ns.CharKey()
     local name = UnitName("player") or "?"
     return name .. "-" .. ns.Realm()

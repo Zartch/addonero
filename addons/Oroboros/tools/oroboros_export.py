@@ -410,6 +410,11 @@ def main():
     if not isinstance(db, dict):
         sys.exit("El fichero no contiene OroborosDB (¿has hecho /reload después de escanear?)")
 
+    if args.archive:                       # antes de todo: un escaneo en el mercado equivocado lo estropea todo
+        import oroboros_archive as A
+        con = A.open_archive(args.archive)
+        A.fix_misfiled(con, db)
+        con.close()
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(db, fh, ensure_ascii=False, indent=1, default=str)

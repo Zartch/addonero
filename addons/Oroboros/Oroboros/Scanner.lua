@@ -18,6 +18,7 @@ end
 
 ns.On("AUCTION_HOUSE_SHOW", function()
     Scanner.ahOpen = true
+    Scanner.market = ns.AHMarketKey()          -- la casa donde estás, no la de tu facción (Bahía del Botín)
     if ns.UI then ns.UI.OnAuctionHouse(true) end
     C_Timer.After(1, function() Scanner.TryAutoScan() end)
 end)
@@ -188,7 +189,7 @@ local function readReplicate(passive)
         if idx < total then
             C_Timer.After(0, step)
         else
-            local n = ns.DB.RecordPrices(acc.byItem, true, nil, acc)
+            local n = ns.DB.RecordPrices(acc.byItem, true, Scanner.market, acc)
             ns.DB.RecordVariants(acc.names)
             OroborosDB.replicateSample = { t = time(), rows = acc.sample, focus = acc.focus, focusRows = acc.focusRows }
             ns.DB.QueueMissingNames()
@@ -236,7 +237,7 @@ local function deliver(itemID, result)
     for _, r in ipairs(result.rows) do
         if not r.mine then listings[#listings + 1] = { r.unitPrice, r.qty } end
     end
-    if #listings > 0 then ns.DB.RecordPrices({ [itemID] = listings }, false) end
+    if #listings > 0 then ns.DB.RecordPrices({ [itemID] = listings }, false, Scanner.market) end
     ns.DB.SetItemInfo(itemID, nil, nil, result.commodity)
     if cbs then for _, cb in ipairs(cbs) do cb(result) end end
 end

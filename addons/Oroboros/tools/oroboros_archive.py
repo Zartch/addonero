@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS weekly_band (
     gone_total REAL, gone_cheap REAL, hours REAL, n INTEGER, days INTEGER,
     price_med REAL, price_sum REAL, price_n INTEGER,
     PRIMARY KEY (market_id, item_id, week, band)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS misfiled (          -- escaneos que el juego guardó en otro mercado (29/11)
+    market TEXT, t INTEGER, moved_to TEXT, score REAL, PRIMARY KEY (market, t)) WITHOUT ROWID;
 """
 
 
@@ -172,6 +174,108 @@ def upsert_items(con, db, seen):
               last_seen = MAX(COALESCE(last_seen, excluded.last_seen), COALESCE(excluded.last_seen, last_seen))""",
                     (i, it.get("n"), it.get("q"), it.get("st"), None if c is None else int(bool(c)),
                      it.get("il"), it.get("s"), vendor.get(i) or vendor.get(str(i)), first, last))
+
+
+# ----------------------------------------------------------------------
+# Escaneos guardados en otro mercado
+# ----------------------------------------------------------------------
+# Hasta el 29/11 el addon ponía el mercado según la facción del personaje: un escaneo en Aguasnegras con un
+# personaje de la Alianza se guardaba como Alianza (precios de la foto, histórico del día y buffer de escaneos).
+# Se detecta comparándolo con la foto de la API de cada casa cuando están cerca en el tiempo: el mismo precio mínimo
+# en la mayoría de objetos solo pasa con la misma casa (29/11: 97 % con Aguasnegras, 2 % con la Alianza). Lo
+# detectado queda en `misfiled`, porque el escaneo sigue en el juego horas después, cuando la API ya no sirve.
+MISFILE_MAX_GAP = 3 * 3600     # foto de la API y escaneo a menos de 3 h
+MISFILE_MATCH = 0.6            # parte de objetos con el mismo precio mínimo para decir «es esta casa»
+MISFILE_OWN_MAX = 0.2          # y como mucho esta con la casa de su mercado
+MISFILE_MIN_ITEMS = 50
+
+
+def _api_houses(con):
+    """{clave de mercado: (casa, t de su última foto)} de las casas de la API, si el archivo las tiene."""
+    try:
+        rows = con.execute("""SELECT m.key, h.house, (SELECT MAX(t) FROM api_snaps s WHERE s.house = h.house)
+                              FROM api_houses h JOIN markets m ON m.market_id = h.market_id""").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {k: (h, t) for k, h, t in rows if t}
+
+
+def scan_match(con, house, rows, cache=None):
+    """Parte de los objetos del escaneo (con precio) con el mismo precio mínimo que la foto actual de la API."""
+    cache = {} if cache is None else cache
+    if house not in cache:
+        cache[house] = dict(con.execute("SELECT item_id, MIN(price) FROM api_live WHERE house=? GROUP BY item_id",
+                                        (house,)))
+    api = cache[house]
+    common = [(i, mn) for i, mn, _mv, qty, *_ in rows if qty and mn is not None and i in api]
+    if len(common) < MISFILE_MIN_ITEMS:
+        return None
+    return sum(1 for i, mn in common if round(mn) == api[i]) / len(common)
+
+
+def _move(db, src, dst, t):
+    """Pasa lo del escaneo `t` del mercado src al dst en OroborosDB: el buffer, los precios con esa hora y el
+    histórico con esa hora. Sirve aunque el escaneo ya haya salido del buffer: el resto sigue en el juego."""
+    markets = db.get("markets")
+    if not isinstance(markets, dict) or src not in markets:
+        return
+    m = markets[src] or {}
+    d = markets.setdefault(dst, {})
+    scans = _as_list(m.get("scans"))
+    moved = [s for s in scans if isinstance(s, dict) and s.get("t") == t]
+    if moved:
+        m["scans"] = [s for s in scans if s not in moved]
+        d["scans"] = _as_list(d.get("scans")) + moved
+    prices = _as_dict(m.get("prices"))
+    dprices = _as_dict(d.get("prices"))
+    for i in list(prices):
+        p = prices[i]
+        if isinstance(p, dict) and p.get("t") == t:
+            if not (isinstance(dprices.get(i), dict) and (dprices[i].get("t") or 0) > t):
+                dprices[i] = p
+            del prices[i]
+    m["prices"], d["prices"] = prices, dprices
+    day = _day(t)
+    hist, dhist = _as_dict(m.get("history")), _as_dict(d.get("history"))
+    for i, days in hist.items():
+        h = days.get(day) if isinstance(days, dict) else None
+        if isinstance(h, dict) and h.get("t") == t:
+            dhist.setdefault(i, {})[day] = days.pop(day)
+    m["history"], d["history"] = hist, dhist
+
+
+def fix_misfiled(con, db, log=print):
+    """Busca en OroborosDB los escaneos guardados en el mercado de otra casa y los pasa al suyo (lo ya
+    detectado, de `misfiled`; lo nuevo, comparando con la API). Devuelve [(de, a, t, parecido)]."""
+    known = {(mk, t): to for mk, t, to in con.execute("SELECT market, t, moved_to FROM misfiled")}
+    houses = _api_houses(con)
+    out, cache = [], {}
+    for (mk, t), to in known.items():
+        _move(db, mk, to, t)
+    for mk, m in list(_as_dict(db.get("markets")).items()):
+        for s in [s for s in _as_list((m or {}).get("scans")) if isinstance(s, dict) and s.get("t")]:
+            t, to, score = s["t"], None, None
+            archived = con.execute("""SELECT 1 FROM scans s JOIN markets m USING (market_id)
+                                      WHERE m.key=? AND s.t=?""", (mk, t)).fetchone()
+            if mk in houses and not archived:       # lo ya archivado se dio por bueno
+                rows = list(_rows(s.get("data")))
+                near = {k: h for k, (h, ht) in houses.items() if abs(ht - t) <= MISFILE_MAX_GAP}
+                if mk in near and len(near) > 1:
+                    sc = {k: scan_match(con, h, rows, cache) for k, h in near.items()}
+                    best = max((k for k in sc if sc[k] is not None), key=lambda k: sc[k], default=None)
+                    if (best and best != mk and sc[best] >= MISFILE_MATCH
+                            and (sc.get(mk) or 0) <= MISFILE_OWN_MAX):
+                        to, score = best, sc[best]
+                        con.execute("INSERT OR REPLACE INTO misfiled VALUES (?,?,?,?)", (mk, t, to, score))
+                        con.commit()
+            if to:
+                _move(db, mk, to, t)
+                out.append((mk, to, t, score))
+    if out:
+        mk, to, t, score = out[-1]
+        log(f"{len(out)} escaneo(s) del {_day(t)} guardados en {mk} son de {to} (mismo precio mínimo que su foto "
+            f"de la API en el {score:.0%} de los objetos): pasados a su mercado.")
+    return out
 
 
 def append_scans(archive_path, db):

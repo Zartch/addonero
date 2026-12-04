@@ -92,7 +92,8 @@ def inicio(con, state, work_dir, sv_path=None, now=None, top=5):
         last = con.execute("SELECT t, auctions FROM api_snaps WHERE house=? ORDER BY t DESC LIMIT 1", (h,)).fetchone()
         houses.append({"house": h, "name": name, "faction": fac, "t": last[0] if last else None,
                        "auctions": last[1] if last else None, "snaps24": len(ts),
-                       "gaps": _gaps(([prev] if prev else []) + ts, start, now)})
+                       "gaps": _gaps(([prev] if prev else []) + ts, start, now),
+                       "mix": API.move_mix(con, h, now)})
     api = {k: st.get(k) for k in ("busy", "error", "credentials", "next_run", "last_run")}
     api["houses"] = houses
 
@@ -152,6 +153,8 @@ def inicio(con, state, work_dir, sv_path=None, now=None, top=5):
                 x["name"], x["quality"] = n or f"objeto {x['id']}", q
         topd["items"] = rows
         topd["calibrated"] = API.is_calibrated(con, h)
+        dm = API.demand(con, h, now)
+        topd["demand"] = {"days": dm["days"], "house_ok": dm["house_ok"], "turnover": dm["turnover"]}
         topd["calibration"] = _calib_saved(con, h)
     # gangas de la última foto de tu casa: lo que ha aparecido muy por debajo de su precio habitual
     try:

@@ -7,7 +7,7 @@ Calcula desde el archivo (`daily` y las franjas) unas pocas cifras por objeto y 
 
 Cadena por objeto, campos separados por «;» (vacío = sin dato), cobre entero, días AAAAMMDD:
   hoy;med7;med30;med90;min;diaMin;max;diaMax;franjaVenta;franjaBarata;semanas;dias;ultimoDia;vendidasDia
-  vendidasDia = vendidas por día estimadas con la API de Blizzard (media de 7 días; vacío sin API).
+  vendidasDia = vendidas por día con la API de Blizzard (demanda final, sin reventas; vacío con menos de 3 días medidos).
   semanas = 13 medias semanales (ISO) y dias = 14 valores diarios, del más antiguo al más reciente,
   separados por comas. El precio seguido es el valor de mercado diario (daily.mv).
 
@@ -116,15 +116,21 @@ def write_resumen(archive_path, out_path, today=None, uses=None):
         lines.append("},")
     lines.append("markets = {")
     n = 0
-    # solo los mercados con datos del juego (escaneos o histórico del addon/Auctionator): el addon solo lee
-    # el de tus personajes, y la Horda y Aguasnegras de la API agrandarían el archivo sin usarse en el juego
+    # solo los mercados con datos del juego (escaneos o histórico del addon/Auctionator): el addon lee el de tus
+    # personajes y, para comparar, Aguasnegras de tu reino (<reino>-Neutral); la Horda de la API no se usa en el juego
     game = {r[0] for r in con.execute("SELECT DISTINCT market_id FROM scans")} |            {r[0] for r in con.execute("SELECT DISTINCT market_id FROM daily WHERE src != 'api'")}
-    for mid, key in con.execute("SELECT market_id, key FROM markets ORDER BY key").fetchall():
+    all_markets = con.execute("SELECT market_id, key FROM markets ORDER BY key").fetchall()
+    realms = {k.rsplit("-", 1)[0] for m, k in all_markets if m in game and "-" in k}
+    game |= {m for m, k in all_markets if "-" in k and k.rsplit("-", 1)[1] == "Neutral" and k.rsplit("-", 1)[0] in realms}
+    for mid, key in all_markets:
         if mid not in game:
             continue
         hours = oroboros_hours.analyze(archive_path, key)
         house = oroboros_api.house_for_market(con, key)
-        rates = oroboros_api.sold_rates(con, house)[0] if house is not None else {}
+        # demanda final de la API (sin reventas), con al menos 3 días medidos y la casa rotando de forma creíble;
+        # antes se extrapolaba lo medido aunque fuera una hora (4/12: 26 585 paños al día con una sola foto)
+        dm = oroboros_api.demand(con, house) if house is not None else {}
+        rates = {i: d["per_day"] for i, d in (dm.get("items") or {}).items()} if dm.get("house_ok") else {}
         active = [r[0] for r in con.execute(
             "SELECT DISTINCT item_id FROM daily WHERE market_id=? AND day >= ? ORDER BY item_id", (mid, since))]
         lines.append(f"[{lua_str(key)}] = {{")

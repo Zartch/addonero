@@ -47,6 +47,20 @@ function PH.Get(itemID)
     return PH.Parse(m[itemID])
 end
 
+-- Aguasnegras (subasta neutral de tu reino), para comparar: nil si ya es tu mercado o no hay resumen
+function PH.NeutralKey()
+    return ns.Realm() .. "-Neutral"
+end
+
+function PH.GetNeutral(itemID)
+    local key = PH.NeutralKey()
+    if key == ns.MarketKey() then return nil end
+    local r = OroborosResumen
+    local m = type(r) == "table" and type(r.markets) == "table" and r.markets[key]
+    if not m or not itemID then return nil end
+    return PH.Parse(m[itemID])
+end
+
 local function ddmm(d)
     if not d then return "?" end
     return string.format("%02d/%02d", d % 100, math.floor(d / 100) % 100)
@@ -59,6 +73,18 @@ end
 
 local function bandTxt(b)
     return string.format("de %d a %d h", b * 4, b * 4 + 4)
+end
+
+-- Una línea con lo de Aguasnegras: precio de hoy, vendidas al día y franja en la que más se vende
+local function neutralTxt(a)
+    if not a then return nil end
+    local parts = { "Aguasnegras: hoy " .. (a.today and ns.Money(a.today) or "sin precio") }
+    if a.soldDay then
+        local v = a.soldDay >= 10 and tostring(math.floor(a.soldDay + 0.5)) or (string.format("%.1f", a.soldDay):gsub("%.0$", ""))
+        parts[#parts + 1] = "unas " .. v .. " vendidas al día"
+    end
+    if a.sellBand then parts[#parts + 1] = "se vende más " .. bandTxt(a.sellBand) end
+    return table.concat(parts, " · ")
 end
 
 -- Textos del panel (sin dibujar): nombre, hoy, mínimo/máximo, medias y franjas
@@ -89,6 +115,8 @@ function PH.Lines(itemID, live)
     if s.cheapBand then bands[#bands + 1] = (#bands > 0 and "más barato " or "Más barato ") .. bandTxt(s.cheapBand) end
     if #bands > 0 then L[#L + 1] = table.concat(bands, " · ") end
     if s.soldDay then L[#L + 1] = soldTxt(s.soldDay) end
+    local an = neutralTxt(PH.GetNeutral(itemID))
+    if an then L[#L + 1] = an end
     return L
 end
 
@@ -133,6 +161,12 @@ function PH.Model(itemID, live)
     if s.soldDay then bands[#bands + 1] = soldTxt(s.soldDay) end
     m.bandsText = #bands > 0 and table.concat(bands, " · ") or nil
     m.avg30 = s.avg30
+    local a = PH.GetNeutral(itemID)
+    if a then
+        m.anDays = {}
+        for k = 1, DAYS do m.anDays[k] = { value = a.days[k] } end
+        m.anText = neutralTxt(a)
+    end
     return m
 end
 
@@ -179,6 +213,7 @@ local function build()
     f.weekTitle = S.Text(f, "label"); f.weekTitle:SetText("PRECIO · 13 SEMANAS")
     f.weekChart = ns.Chart.New(f, W - 2 * PAD, 76, "bar")
     f.bands = S.Text(f, "small")
+    f.anBands = S.Text(f, "small")
     f.noHistory = S.Text(f, "small")
     f.noHistory:SetText("Sin historial todavía: genera el plan (o deja que lo haga el vigilante) y haz /reload.")
     S.Color(f.noHistory, "label")
@@ -224,7 +259,7 @@ local function render(f, m)
     end
     y = y - 32
 
-    local parts = { f.div1, f.dayTitle, f.legend, f.dayChart, f.weekTitle, f.weekChart, f.bands }
+    local parts = { f.div1, f.dayTitle, f.legend, f.dayChart, f.weekTitle, f.weekChart, f.bands, f.anBands }
     if not m.hasHistory then
         for _, s in ipairs(f.stat) do s.label:Hide(); s.value:Hide(); s.sub:Hide() end
         for _, p in ipairs(parts) do p:Hide() end
@@ -253,8 +288,14 @@ local function render(f, m)
     f.legend:ClearAllPoints(); f.legend:SetPoint("TOPRIGHT", -PAD, y); f.legend:Show()
     y = y - 16
     local money = function(p) return p.label, p.value and ns.Coin(p.value) or "sin datos" end
+    local money2 = function(p, q)
+        return p.label, (p.value and ns.Coin(p.value) or "sin datos") .. (m.anDays and " (tu casa)" or ""),
+            q and ("Aguasnegras " .. (q.value and ns.Coin(q.value) or "sin datos")) or nil
+    end
+    f.legend:SetText(S.Hex("accent", "— tu casa") .. (m.anDays and ("   " .. S.Hex("alt", "— Aguasnegras")) or "")
+        .. "   " .. S.Hex("label", "- - media 30 d"))
     f.dayChart:ClearAllPoints(); f.dayChart:SetPoint("TOPLEFT", PAD, y); f.dayChart:Show()
-    f.dayChart:SetData(m.days, m.avg30, money)
+    f.dayChart:SetData(m.days, m.avg30, money2, m.anDays)
     y = y - 96 - 10
     f.weekTitle:ClearAllPoints(); f.weekTitle:SetPoint("TOPLEFT", PAD, y); f.weekTitle:Show()
     y = y - 16
@@ -266,6 +307,13 @@ local function render(f, m)
         f.bands:SetText("Franjas: " .. m.bandsText)
     else
         f.bands:Hide()
+    end
+    if m.anText then
+        y = place(f, f.anBands, y, nil, 30)
+        f.anBands:SetText(m.anText)
+        S.Color(f.anBands, "alt")
+    else
+        f.anBands:Hide()
     end
     f:SetHeight(-y + PAD)
 end

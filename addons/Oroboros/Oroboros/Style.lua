@@ -16,6 +16,7 @@ local C = {
     bad     = { 0.95, 0.40, 0.38, 1 },
     grid    = { 1, 1, 1, 0.07 },
     ref     = { 0.58, 0.60, 0.65, 0.85 },
+    alt     = { 0.25, 0.72, 0.66, 1 },     -- segunda serie de las gráficas (Aguasnegras)
 }
 Style.C = C
 

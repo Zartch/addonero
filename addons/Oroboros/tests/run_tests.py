@@ -85,6 +85,24 @@ ns.Scanner.FullScan(True)
 check(calls() == [("ReplicateItems",)], "/oro scan forzar lanza nuestro escaneo")
 fire("REPLICATE_ITEM_LIST_UPDATE"); G.RunTimers()
 check(ns.DB.GetPrice(2589) is not None, "escaneo forzado leído")
+# 29/11: en Bahía del Botín, con un personaje de facción, el escaneo iba al mercado de su facción
+_fk = ns.MarketKey(); _nk = _fk.rsplit("-", 1)[0] + "-Neutral"
+check(ns.AHMarketKey() == _fk, "casa neutral: en una ciudad de tu facción, el mercado es el de tu facción")
+lua.execute("MAPID = 1434"); fire("AUCTION_HOUSE_CLOSED"); fire("AUCTION_HOUSE_SHOW")
+check(ns.AHMarketKey() == _nk and ns.Scanner.market == _nk and ns.MarketKey() == _fk,
+      f"casa neutral: en Bahía del Botín (mapa 1434) el escaneo es del mercado neutral ({ns.Scanner.market})")
+_fp = G.OroborosDB.markets[_fk].prices[2589]
+G.OroborosDB.markets[_fk].prices[2589] = None
+ns.Scanner.lastRead = 0
+fire("REPLICATE_ITEM_LIST_UPDATE"); G.RunTimers()
+_nm = G.OroborosDB.markets[_nk]
+check(_nm is not None and _nm.prices[2589] is not None and G.OroborosDB.markets[_fk].prices[2589] is None,
+      "casa neutral: el escaneo se guarda en el mercado neutral y no toca el de tu facción")
+lua.execute('MAPID = 9999; SUBZONE = "Bahía del Botín"')
+check(ns.AHMarketKey() == _nk, "casa neutral: si el mapa no cuadra, vale el nombre de la subzona")
+lua.execute('MAPID = 1429; SUBZONE = "Bosque X"'); fire("AUCTION_HOUSE_CLOSED"); fire("AUCTION_HOUSE_SHOW")
+G.OroborosDB.markets[_nk] = None; G.OroborosDB.markets[_fk].prices[2589] = _fp
+check(ns.Scanner.market == _fk, "casa neutral: al volver a tu ciudad, el escaneo vuelve a tu mercado")
 ns.Scanner.lastReplicate = 0          # como tras un /reload
 lua.execute("AUCTIONATOR_SAVEDVARS = {}")
 check(ns.Scanner.CanFullScan() is False or ns.Scanner.CanFullScan()[0] is False,
@@ -220,6 +238,26 @@ check(PH.Model(2996, 450).hasHistory is False, "panel: sin resumen, sin historia
 for _id, _live in ((2589, 120), (2996, 450), (2318, 50), (2318, None)):
     PH.Show(_id, _live)
 check(True, "panel: se dibuja con resumen, sin resumen y con todos los valores iguales")
+# Aguasnegras en el panel (4/12): segunda línea en la gráfica de 14 días y una línea con sus ventas y franja
+_SN = ("110;112;115;118;90;20261112;150;20261105;5;;100,,110,120,130,125,140,150,160,155,150,140,130;"
+       + "105,,,,,,,,,,,,108,110;20261119;37")
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]] }, "
+            + "[\"" + PH.NeutralKey() + "\"] = { [2589] = [[" + _SN + "]] } } }")
+_LN = list(PH.Lines(2589, 120).values())
+check(_LN[-1] == "Aguasnegras: hoy 1s 10c · unas 37 vendidas al día · se vende más de 20 a 24 h",
+      f"panel: una línea con el precio, las ventas y la franja de Aguasnegras ({_LN[-1]})")
+_MN = PH.Model(2589, 120)
+check(_MN.anDays[1].value == 105 and _MN.anDays[2].value is None and _MN.anDays[14].value == 110 and "Aguasnegras" in _MN.anText,
+      "panel: la serie de Aguasnegras va día a día con sus huecos")
+PH.Show(2589, 120)
+_dc = PH.frame.dayChart
+_p2 = lua.eval("function(c) local p = rawget(c, '_pools') or {}; return p.dots2 and p.dots2.used, p.lines2 and p.lines2.used end")(_dc)
+check(_p2 == (3, 1) and "Aguasnegras" in (PH.frame.legend.text or ""),
+      f"panel: la gráfica dibuja la línea de Aguasnegras (3 puntos, se corta en los huecos) y la leyenda la nombra ({_p2})")
+check(PH.Model(2318, 50).anDays is None and list(PH.Lines(2318, 50).values())[-1] != "" and
+      not any(x.startswith("Aguasnegras") for x in PH.Lines(2318, 50).values()),
+      "panel: sin datos de Aguasnegras para ese objeto, nada de allí")
+lua.execute("OroborosResumen = { v = 1, t = 0, markets = { [\"" + ns.MarketKey() + "\"] = { [2589] = [[" + _S + "]], [2318] = [[50;50;50;50;50;20261119;50;20261119;;;50,50,50,50,50,50,50,50,50,50,50,50,50;50,50,50,50,50,50,50,50,50,50,50,50,50,50;20261119]] } } }")
 # Tooltip y Alt+clic: el historial de cualquier objeto, sin estar en la subasta
 ti = PH.TooltipInfo(2589)
 check(ti is not None and ti.price == ns.Coin(ns.DB.GetPrice(2589).mv) and ti.tone in ("good", "bad", "neutral") and ti.diffPct is not None,
@@ -840,6 +878,22 @@ _lr = LuaRuntime(unpack_returned_tuples=True); _lr.execute(open(_out, encoding="
 _mk_tbl = _lr.globals().OroborosResumen.markets[_RARO]
 check(_res["items"] == 1 and _lr.eval("OroborosResumen.v") == 1 and _mk_tbl is not None and _mk_tbl[2589] == _exp,
       "Resumen.lua: Lua válido (con comillas y barras en la clave) y la misma cadena")
+
+# Resumen.lua lleva también Aguasnegras de tu reino (para comparar en el panel del juego), no la Horda de la API
+arch_n = os.path.join(_tf.mkdtemp(), "n.sqlite")
+_cn = open_archive(arch_n)
+_mk = __import__("oroboros_archive").market_id
+_ma, _mn, _mh, _mo = _mk(_cn, "R-Alliance"), _mk(_cn, "R-Neutral"), _mk(_cn, "R-Horde"), _mk(_cn, "Otro-Neutral")
+for _m, _src in ((_ma, "obs"), (_mn, "api"), (_mh, "api"), (_mo, "api")):
+    _cn.executemany("INSERT INTO daily VALUES (?,2589,?,?,?,?,1,?,NULL)", [(_m, d, lo, hi, mv, _src) for d, mv, lo, hi in _rows])
+_cn.commit(); _cn.close()
+_out_n = os.path.join(_tf.mkdtemp(), "Resumen.lua")
+write_resumen(arch_n, _out_n, _today)
+_ln = LuaRuntime(unpack_returned_tuples=True); _ln.execute(open(_out_n, encoding="utf-8").read())
+_mks = _ln.globals().OroborosResumen.markets
+check(_mks["R-Alliance"] is not None and _mks["R-Neutral"] is not None and _mks["R-Neutral"][2589] == _exp
+      and _mks["R-Horde"] is None and _mks["Otro-Neutral"] is None,
+      "Resumen.lua: lleva Aguasnegras de tu reino para comparar, pero no la Horda de la API ni la neutral de otro reino")
 
 # Farmeo medido → archivo (totales acumulados del juego: se sustituyen, no se suman)
 import json
@@ -1570,9 +1624,9 @@ _P2 = [_au(4, 200, 1, 10, "LONG"), _au(5, 100, 1, 55, "VERY_LONG"),
        _au(10, 300, 15, 5, "LONG", True), _au(12, 300, 7, 4, "VERY_LONG", True)]
 # clasificación pura
 _c = API.classify(API.as_live(_P1), API.as_live(_P2))
-check(_c[100] == {"new": 1, "sold": 1, "expired": 1, "cancelled": 1, "partial": 0},
+check(_c[100] == {"new": 1, "sold": 1, "expired": 1, "cancelled": 1, "partial": 0, "resold": 0},
       f"API: desaparecidas: SHORT → caducada, cara → cancelada, barata → vendida ({_c.get(100)})")
-check(_c[300] == {"new": 7, "sold": 0, "expired": 0, "cancelled": 10, "partial": 5},
+check(_c[300] == {"new": 7, "sold": 0, "expired": 0, "cancelled": 10, "partial": 5, "resold": 0},
       f"API: materiales: baja de cantidad = compra parcial; la cara que desaparece con la barata aún viva = cancelada ({_c.get(300)})")
 # fase 5: se compra primero lo más barato, y cada variante de equipo es un producto distinto
 _av = lambda i, price, bonus=None: {"id": i, "item": dict({"id": 500}, **({"bonus_lists": bonus} if bonus else {})),
@@ -1748,8 +1802,9 @@ _vd = _tf.mkdtemp(); _va = os.path.join(_vd, "v.sqlite"); _vp = os.path.join(_vd
 _cv = API.open_api(_va); API.set_house(_cv, 111, "Casa de subastas de la Alianza", market=mk_)
 _now = int(_time.time()); _t = _now - 72 * 3600 + 60     # la última foto, posterior al precio del juego de las pruebas
 _lv = [_au(1, 2589, 1, 30, "LONG"), _au(2, 2589, 1, 30, "LONG")]
+_fix = [_au(9000, 4306, 1000, 30, "LONG")]   # lote fijo que no se vende: la casa no rota entera varias veces al día
 for _k in range(73):       # 3 días, una foto por hora: cada hora se vende una barata y se publica otra
-    API.ingest(_cv, 111, _t + _k * 3600, _lv)
+    API.ingest(_cv, 111, _t + _k * 3600, _lv + _fix)
     _lv = [_lv[1], _au(100 + _k, 2589, 1, 30, "LONG")]
 _rates, _cov = API.sold_rates(_cv, 111, _now)
 check(_cov >= 3 and abs(_rates[2589] - 24) < 0.01, f"API: vendidas por día (media de 7 días) {_rates.get(2589)} con {_cov} días")
@@ -1877,7 +1932,7 @@ def _get(path, method="GET"):
         return _js.loads(body) if r.headers.get("Content-Type", "").startswith("application/json") else body
 check(_srv.server_address[0] == "127.0.0.1", "panel: solo escucha en este PC (127.0.0.1)")
 _e = _get("/api/estado")
-check(any(h["house"] == 111 and h["auctions"] == 2 for h in _e["houses"]), f"panel: estado de las casas ({_e['houses']})")
+check(any(h["house"] == 111 and h["auctions"] == 3 for h in _e["houses"]), f"panel: estado de las casas ({_e['houses']})")   # 2 que rotan + el lote fijo
 _b = _get("/api/buscar?q=2589")
 check(_b and _b[0]["id"] == 2589 and _b[0]["prices"].get("111") == 30, f"panel: buscar por número de objeto, con el precio de cada casa ({_b[:1]})")
 _o = _get("/api/objeto/2589")
@@ -1993,6 +2048,8 @@ check(API.bargains(_c7, 111)["items"] == [], "gangas: sin variantes guardadas, l
 _c7.execute("INSERT INTO api_var VALUES (111, 55, '7')")
 check(len(API.bargains(_c7, 111)["items"]) == 1, "gangas: con variantes guardadas, el equipo de una sola variante sí cuenta")
 check("bargains" in _ii and "items" in _ii["bargains"], "panel: Inicio trae las gangas de la última foto")
+check(all("mix" in h for h in _ii["api"]["houses"]) and "demand" in _ii["top"],
+      "panel: Inicio trae, por casa, lo que desapareció por categorías, y los días medidos de la demanda")
 
 # Aguasnegras → tu casa (planificador)
 def _n7(neutral_lad, own=((1000, 50),), age=0, variants=(), stack=20):
@@ -2052,16 +2109,27 @@ check(_ga.get("margin", 0) > _gb.get("margin", 1) and _gb.get("profit_total", 0)
 _room = _gb.get("investment", 0) + _ga.get("investment", 0) * 0.8     # cabe la de más ganancia y 4 de las 5 de la otra
 _sel8 = _OP.find_neutral(_n8([(400, 5)], [(700, 200)]), 48, _ch7, _room)
 _sa, _sb = ({f["out_item"]: f for f in _sel8["items"]}.get(i, {}) for i in (777777, 777778))
-check(_sb.get("included") and _sel8["items"][0]["out_item"] == 777778,
-      f"Aguasnegras: entra primero lo que más gana en total, aunque tenga menos % ({_sb.get('included')}, {_sa.get('included')})")
-check(_sa.get("included") and _sa.get("units", 0) < _ga.get("units", 0)
-      and any(w.startswith("Reducido") for w in _sa.get("why", [])),
-      f"Aguasnegras: lo que no cabe entero se reduce a lo que cabe ({_sa.get('units')} de {_ga.get('units')})")
+check(_sa.get("included") and _sa.get("units") == _ga.get("units") and _sb.get("included")
+      and _sb.get("units", 0) < _gb.get("units", 0) and any(w.startswith("Reducido") for w in _sb.get("why", []))
+      and _sel8["gross"] > _gb["profit_total"] + 4 * _ga["profit"],
+      f"Aguasnegras: con el oro justo, unidad a unidad por lo que deja cada oro gana más que llenar con el que más gana "
+      f"entero ({_sel8['gross']} frente a {_gb.get('profit_total', 0) + 4 * _ga.get('profit', 0)})")
+check(_sel8["items"][0]["out_item"] == 777778, "Aguasnegras: en la lista, primero lo que entra y más gana en total")
+_cv = _big["curve"]
+check(len(_cv) >= 2 and all(a["gross"] <= b["gross"] + 1e-6 for a, b in zip(_cv, _cv[1:])) and _cv[-1]["budget"] is None
+      and abs(_cv[-1]["gross"] - _big["gross"]) < 1e-6 and any(c.get("free") for c in _cv),
+      f"Aguasnegras: la curva crece con el oro, marca tu oro libre y acaba en «sin límite» ({[(c['budget'], round(c['gross'])) for c in _cv]})")
+_al = _OP.allocate([{"item": 1, "dir": "an_casa", "price": 100, "qty": 2, "gain_u": 60},
+                    {"item": 2, "dir": "an_casa", "price": 100, "qty": 10, "gain_u": 30}], 1000, 200)
+check(set(_al["by_item"]) == {(2, "an_casa")} and _al["by_item"][(2, "an_casa")]["units"] == 10 and abs(_al["gross"] - 300) < 1e-9,
+      f"Aguasnegras: lo que gana menos que farmear sale y su oro pasa a otro ({_al['by_item']})")
+check(_OP.allocate([{"item": 1, "dir": "an_casa", "price": 100, "qty": 5, "gain_u": 60}], None, 0)["by_item"][(1, "an_casa")]["units"] == 5,
+      "Aguasnegras: sin límite de oro entra todo lo que deja margen")
 _rich = _OP.find_neutral(_n8([(400, 5)], [(700, 200)]), 48, _ch7, 10 ** 7, farm_gph=_ga["profit_total"] * 60 * 1.5)
 _ra = {f["out_item"]: f for f in _rich["items"]}.get(777777, {})
 check(not _ra.get("included") and "farmeando" in _ra.get("skip", "")
-      and abs(_rich["trip_min"] - _ga["profit_total"] * 60 * 1.5 * 14 / 60) < 1e-6 and not _rich["farm_est"],
-      f"Aguasnegras: lo que gana menos que farmear el minuto que cuesta no se plantea, y el viaje pide 14 min de farmeo ({_ra.get('skip')})")
+      and abs(_rich["trip_min"] - _ga["profit_total"] * 60 * 1.5 * 7.33 / 60) < 1e-6 and not _rich["farm_est"],
+      f"Aguasnegras: lo que gana menos que farmear el minuto que cuesta no se plantea, y el viaje pide 7:20 de farmeo (lo medido) ({_ra.get('skip')})")
 check(_big["farm_est"] and _big["farm_gph"] == _OP.FARM_GPH_DEFAULT,
       "Aguasnegras: sin farmeo medido, supone el ritmo por defecto y lo dice")
 check(abs(_big["profit"] - (_big["gross"] - _OP.NEUTRAL_TRIP_COST)) < 1e-6 and _big["trip_cost_est"],
@@ -2072,6 +2140,33 @@ _t8 = _OP.find_neutral(_dt8, 48, _ch7, 10 ** 7, farm_gph=60000)
 check(abs(_t8["profit"] - (_t8["gross"] - 12345)) < 1e-6 and not _t8["trip_cost_est"] and _t8["trip_minutes"] == 30
       and abs(_t8["trip_min"] - 30000) < 1e-6,
       f"Aguasnegras: el viaje (minutos y vuelos) sale de catalog.json ({_t8['trip_min']}, {_t8['trip_cost']})")
+# Ventormenta → Aguasnegras: allí cobra el 15 % y el depósito es 5 veces el tuyo; el tope es lo que se vende allí en un día
+def _n9(an_lows=(3000, 3000, 3000)):
+    dd = _n8([(400, 5)], [(3000, 2)])
+    dd.neutral["demand"] = {"house_ok": True, "items": {777778: {"per_day": 6.0, "days": 8, "cv": 0.1, "conf": "media"}}}
+    dd.neutral["lows"] = {777778: list(an_lows)} if an_lows else {}
+    return dd
+_dd9 = _n9()
+_r9 = _OP.find_neutral(_dd9, 48, _ch7, 10 ** 7)
+_by9 = {(f["out_item"], f["dir"]): f for f in _r9["items"]}
+_b9 = _by9.get((777778, "casa_an"), {})
+_g9 = 3000 * 0.99 * (1 - 0.15) - _dd9.deposit(777778) * 5 * min(1, _OP.lost_posts(3, 6.0)) - 1000
+check(_b9.get("units") == 3 and abs(_b9.get("profit", 0) - _g9) < 1e-6 and _b9.get("included") and _b9.get("vol_conf") == "media"
+      and abs(_b9.get("gap", 0) - (2970 / 1000 - 1)) < 1e-6,
+      f"Aguasnegras: comprar en tu casa y vender allí, con su comisión y depósito; como mucho la mitad de lo que se vende allí en un día ({_b9.get('units')}, {_b9.get('profit')})")
+check((777777, "an_casa") in _by9 and _by9[(777777, "an_casa")]["included"]
+      and abs(_r9["profit"] - (_r9["gross"] - _OP.NEUTRAL_TRIP_COST)) < 1e-6,
+      "Aguasnegras: los dos sentidos en el mismo viaje, y los vuelos se pagan una vez")
+_rt9 = _r9["route"]
+check(_rt9.index("BUY 777778") < _rt9.index("SELL 777778") < _rt9.index("BUY 777777") and "NOTE" in _rt9,
+      f"Aguasnegras: ruta: compras en tu casa, viaje, vendes allí y compras allí ({_rt9!r})")
+_np9, _ne9 = ns.Queue.Parse(_rt9)
+check(_ne9 is not None and len(list(_ne9.values())) == 0, f"Aguasnegras: el addon entiende la ruta de los dos sentidos ({_ne9 and list(_ne9.values())})")
+_r9b = _OP.find_neutral(_n9(an_lows=None), 48, _ch7, 10 ** 7)
+check({f["dir"] for f in _r9b["items"]} == {"an_casa"}, "Aguasnegras: sin precios de allí no se propone vender allí, y el otro sentido sigue")
+_r9c = _OP.find_neutral(_n9(), 48, _ch7, 0)
+check(not any(f["included"] for f in _r9c["items"]) and _r9c["curve"] and _r9c["curve"][-1]["gross"] > 0 and _r9c["profit"] == 0,
+      "Aguasnegras: sin oro libre no entra nada, pero la curva dice cuánto ganarías llevando oro")
 import oroboros_farm as _OFR
 _mz = {"mobs": [{"copper": 3000, "secs": 300, "kills": 10, "items": {1: 2}}],
        "gather": [{"secs": 200, "nodes": 8, "items": {2: 10}}]}
@@ -2153,11 +2248,14 @@ _c8 = API.open_api(_a8); API.set_house(_c8, 111, "Casa de subastas de la Alianza
 _lv8 = [_au(1, 100, 5, 50, "LONG"), _au(2, 100, 5, 50, "LONG")]
 for _k in range(28):       # 28 fotos seguidas que caen en tres fechas: poco más de un día de medición
     API.ingest(_c8, 111, _ts(20, 22, 23) + _k * 3600, _lv8)
-    _lv8 = [_lv8[1], _au(100 + _k, 100, 5, 60 + _k, "LONG")]      # se vende la barata y entra otra más cara
+    # se vende la barata y entra otra más cara, con otra cantidad (la misma cantidad más cara sería reventa)
+    _lv8 = [_lv8[1], _au(100 + _k, 100, 6 + _k, 60 + _k, "LONG")]
 _r8, _cov8 = API.move_rates(_c8, 111, _ts(22, 2, 0))
 check(1.0 < _cov8 < 1.3, f"API: los días medidos son tiempo medido, no fechas distintas ({_cov8})")
 _t8 = API.turnover(_c8, 111, _ts(22, 2, 0))
-check(_t8 is not None and abs(_t8 - 12) < 0.01, f"API: rotación de la casa = vendidas al día entre lo que hay a la venta ({_t8})")
+# 27 intervalos de 1 h: se van la 1 y la 2 (5 cada una) y las nuevas de 6 a 30; a la venta, las dos últimas (31 y 32)
+_t8x = (10 + sum(range(6, 31))) / (27 / 24) / (31 + 32)
+check(_t8 is not None and abs(_t8 - _t8x) < 0.01, f"API: rotación de la casa = vendidas al día entre lo que hay a la venta ({_t8} / {_t8x})")
 def _cal8(**kw):
     _c8.execute("INSERT OR REPLACE INTO meta VALUES ('api_calibration_111', ?)", (json.dumps(kw),)); _c8.commit()
     return API.is_calibrated(_c8, 111)
@@ -2173,22 +2271,126 @@ _x = _rl(_o, [_o[1], _au(3, 100, 5, 950, "LONG")])
 check(_x["sold"] == 0 and _x["cancelled"] == 5 and _x["new"] == 5,
       f"recolocación: reaparece la misma cantidad un 5 % más barata: cancelada ({_x})")
 check(_rl(_o, [_o[1], _au(3, 100, 5, 1000, "LONG")])["sold"] == 0, "recolocación: al mismo precio, también")
-check(_rl(_o, [_o[1], _au(3, 100, 5, 1100, "LONG")])["sold"] == 5, "recolocación: si lo nuevo es más caro, fue una venta")
+_x = _rl(_o, [_o[1], _au(3, 100, 5, 1100, "LONG")])
+check(_x["sold"] == 0 and _x["resold"] == 5,
+      f"reventa: la barata desaparece y la misma cantidad reaparece más cara: sigue en el mercado, no es demanda ({_x})")
+check(_rl(_o, [_o[1], _au(3, 100, 5, 3500, "LONG")])["sold"] == 5,
+      "reventa: a más de 3 veces el precio es otra subasta: fue una venta")
+check(_rl([_au(1, 100, 1, 1000, "LONG")], [_au(3, 100, 1, 1100, "LONG")])["sold"] == 1,
+      "reventa: una sola unidad que reaparece más cara cuenta como venta (puede ser otro vendedor)")
+_o20 = [_au(1, 100, 20, 1000, "LONG"), _au(2, 100, 5, 1500, "LONG")]
+_x = _rl(_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1000, "LONG") for k in range(4)])
+check(_x["cancelled"] == 20 and _x["sold"] == 0, f"recolocación: un lote de 20 que reaparece en 4 de 5 al mismo precio ({_x})")
+_x = _rl(_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1200, "LONG") for k in range(4)])
+check(_x["resold"] == 20 and _x["sold"] == 0, f"reventa: el lote de 20 reaparece partido y más caro ({_x})")
+_x = _rl(_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1000, "LONG") for k in range(3)])
+check(_x["sold"] == 20, f"lotes partidos: si no suman lo mismo, no emparejan ({_x})")
+_x = _rl(_o, [_o[1], _au(3, 100, 5, 950, "LONG"), _au(4, 100, 5, 1200, "LONG")])
+check(_x["cancelled"] == 5 and _x["resold"] == 0, f"si encajan recolocación y reventa, gana la recolocación ({_x})")
+def _tot_ok(prev, cur):
+    """Control del total: lo que había + lo nuevo − lo que hay = lo que se ha ido, por categorías."""
+    P, C = API.as_live(prev), API.as_live(cur)
+    mv = API.classify(P, C)
+    for item, m in mv.items():
+        had = sum(v[1] for v in P.values() if v[0] == item); now = sum(v[1] for v in C.values() if v[0] == item)
+        if had + m["new"] - now != m["sold"] + m["resold"] + m["cancelled"] + m["expired"] + m["partial"]:
+            return False
+    return True
+check(all(_tot_ok(a, b) for a, b in [(_P1, _P2), (_o, [_o[1], _au(3, 100, 5, 1100, "LONG")]),
+                                      (_o20, [_o20[1]] + [_au(10 + k, 100, 5, 1200, "LONG") for k in range(4)])]),
+      "control del total: cada unidad que se va cuenta en una sola categoría")
 check(_rl(_o, [_o[1], _au(3, 100, 4, 950, "LONG")])["sold"] == 5, "recolocación: con otra cantidad, fue una venta")
 check(_rl(_o, [_o[1], _au(3, 100, 5, 500, "LONG")])["sold"] == 5, "recolocación: a mitad de precio no es la misma subasta")
 _o2 = [_au(1, 100, 5, 1000, "LONG"), _au(2, 100, 5, 1000, "LONG"), _au(9, 100, 5, 1500, "LONG")]
 _x = _rl(_o2, [_o2[2], _au(3, 100, 5, 990, "LONG")])
 check(_x["sold"] == 5 and _x["cancelled"] == 5, f"recolocación: cada subasta nueva empareja con una sola desaparecida ({_x})")
+# la foto siguiente corrige: lo dado por vendido que reaparece una hora después más caro era reventa
+def _late(gap_h=1):
+    _dl = _tf.mkdtemp(); _cl = API.open_api(os.path.join(_dl, "l.sqlite")); API.set_house(_cl, 111, "Casa de subastas de la Alianza", realm="R5")
+    _A = [_au(1, 100, 5, 1000, "LONG"), _au(2, 100, 5, 1500, "LONG")]
+    API.ingest(_cl, 111, _T0, _A)
+    API.ingest(_cl, 111, _T0 + 3600, [_A[1]])                                    # desaparece la barata: vendida
+    _gone = _cl.execute("SELECT COUNT(*) FROM api_gone WHERE house=111").fetchone()[0]
+    API.ingest(_cl, 111, _T0 + 3600 + gap_h * 3600, [_A[1], _au(3, 100, 5, 1300, "LONG")])  # reaparece más cara
+    return _cl, _gone
+_cl, _gl = _late()
+_hb = _cl.execute("""SELECT h.sold, r.resold FROM api_item_hour h LEFT JOIN api_item_resold r USING (house, t, item_id)
+                        WHERE h.house=111 AND h.t=? AND h.item_id=100""", (_T0 + 3600,)).fetchone()
+_bw = _cl.execute("SELECT SUM(sold), SUM(resold), SUM(hours) FROM api_band_week WHERE house=111 AND item_id=100").fetchone()
+check(_gl == 1 and _hb == (0, 5) and abs(_bw[0]) < 1e-9 and abs(_bw[1] - 5) < 1e-9 and abs(_bw[2] - 2) < 1e-9,
+      f"reventa una foto después: la hora anterior pasa de vendida a reventa, también en las franjas, sin sumar horas ({_hb}, {_bw})")
+_mx = API.move_mix(_cl, 111, _T0 + 3 * 3600)
+check(_mx["resold"] == 5 and _mx["sold"] == 0, f"panel: lo que desapareció, por categorías: la reventa aparte de las ventas ({_mx})")
+_cl, _ = _late(gap_h=2)
+check(_cl.execute("SELECT sold FROM api_item_hour WHERE house=111 AND t=? AND item_id=100", (_T0 + 3600,)).fetchone() == (5,)
+      and _cl.execute("SELECT COUNT(*) FROM api_item_resold").fetchone()[0] == 0
+      and _cl.execute("SELECT COUNT(*) FROM api_gone").fetchone()[0] == 0,
+      "reventa una foto después: con un hueco de más de 90 min no se corrige nada")
+# un archivo de antes, sin las columnas nuevas: se añaden al abrirlo
+_dm = _tf.mkdtemp(); _cm = sqlite3.connect(os.path.join(_dm, "m.sqlite"))
+_cm.executescript("""CREATE TABLE api_item_hour (house INTEGER, t INTEGER, item_id INTEGER, min REAL, mv REAL, qty INTEGER, n INTEGER,
+    d110 INTEGER, d125 INTEGER, d150 INTEGER, d200 INTEGER, new INTEGER, sold INTEGER, expired INTEGER, cancelled INTEGER,
+    partial INTEGER, gap INTEGER, PRIMARY KEY (house, t, item_id)) WITHOUT ROWID;
+    CREATE TABLE api_band_week (house INTEGER, item_id INTEGER, week TEXT, band INTEGER, new REAL, sold REAL, expired REAL,
+    cancelled REAL, partial REAL, gap REAL, hours REAL, n INTEGER, days INTEGER, price_med REAL, price_sum REAL, price_n INTEGER,
+    last_day TEXT, PRIMARY KEY (house, item_id, week, band)) WITHOUT ROWID;""")
+_cm.commit(); _cm.close()
+_cm = API.open_api(os.path.join(_dm, "m.sqlite"))
+check("resold" not in {r[1] for r in _cm.execute("PRAGMA table_info(api_item_hour)")}
+      and "resold" in {r[1] for r in _cm.execute("PRAGMA table_info(api_band_week)")},
+      "archivo de antes: la reventa por hora va aparte (api_item_hour no cambia, el panel en marcha sigue escribiendo) y las franjas ganan su columna")
+_cm.execute("INSERT INTO api_item_hour VALUES (111, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)")    # como el código de antes
+check(_cm.execute("SELECT COUNT(*) FROM api_item_hour").fetchone()[0] == 1, "archivo de antes: el código anterior sigue pudiendo escribir")
+_cm.close()
+# demanda final por objeto con su confianza (sin ventas tuyas): días medidos, estabilidad y rotación creíble
+def _dem(ndays, per_day, short_day=None, stock=1000):
+    """Una foto cada hora durante `ndays` días: cada venta se lleva un lote de 5 (el más barato) y entra otro de 5
+    a un precio que no empareja (ni recolocación ni reventa). `per_day(día)`: ventas de 5 ese día."""
+    _dd = _tf.mkdtemp(); _cd = API.open_api(os.path.join(_dd, "d.sqlite")); API.set_house(_cd, 111, "Casa de subastas de la Alianza", realm="R5")
+    bg = [_au(9000, 100, stock, 50000, "LONG", True)] if stock else []
+    lot, nid, price, t = [_au(1, 100, 5, 1000, "LONG", True)], 2, 1000, None
+    for day in range(ndays):
+        n = per_day(day)
+        sale_h = {2 + k * (24 // n) for k in range(n)} if n else set()
+        for h in (range(6) if day == short_day else range(24)):
+            t = _ts(1, 0, 30) + day * 86400 + h * 3600
+            if h in sale_h:
+                price = 4000 if price == 1000 else 1000
+                lot, nid = [_au(nid, 100, 5, price, "LONG", True)], nid + 1
+            API.ingest(_cd, 111, t, bg + lot)
+    return _cd, t + 60
+_cd, _td = _dem(8, lambda d: 2)
+_dm8 = API.demand(_cd, 111, _td)
+_i8 = _dm8["items"].get(100, {})
+check(_dm8["house_ok"] and _dm8["days"] == 8 and abs(_i8.get("per_day", 0) - 10) < 0.5 and _i8.get("conf") == "media",
+      f"demanda: 8 días estables a 10 al día, confianza media sin ventas tuyas ({_dm8['days']}, {_i8})")
+_cd.execute("DELETE FROM meta WHERE key='api_rule_v'")
+check(API.demand(_cd, 111, _td)["days"] == 0 and API.demand(_cd, 111, _td)["items"] == {},
+      "demanda: un archivo sin fotos de la regla actual (el panel aún va con el código de antes) no da demanda")
+_cd, _td = _dem(2, lambda d: 2)
+check(100 not in API.demand(_cd, 111, _td)["items"], "demanda: con 2 días medidos el objeto no cuenta")
+_cd, _td = _dem(8, lambda d: 1 if d % 2 else 6)
+check(API.demand(_cd, 111, _td)["items"].get(100, {}).get("conf") == "baja",
+      "demanda: días muy dispares (5 y 30), confianza baja")
+_cd, _td = _dem(9, lambda d: 2, short_day=4)
+check(API.demand(_cd, 111, _td)["days"] == 8, "demanda: un día con solo 6 h de fotos no cuenta")
+_cd, _td = _dem(8, lambda d: 2, stock=0)
+_dm0 = API.demand(_cd, 111, _td)
+check(not _dm0["house_ok"] and _dm0["turnover"] > 1, f"demanda: si la casa rota entera más de una vez al día, no vale ({_dm0['turnover']})")
 # la regla empieza en una foto: las horas de antes no entran en las ventas por día
 check(API.rule_since(_c8) == 0, "regla: un archivo nuevo la lleva desde la primera foto")
 _c8.execute("UPDATE meta SET value=? WHERE key='api_rule_t'", (str(_ts(21, 20, 23)),)); _c8.commit()
 _r8b, _cov8b = API.move_rates(_c8, 111, _ts(22, 2, 0))
-check(0.2 < _cov8b < 0.3 and abs(_r8b[100]["sold"] - _r8[100]["sold"]) < 0.01,
+check(0.2 < _cov8b < 0.3 and abs(_r8b[100]["sold"] - sum(range(25, 31)) / _cov8b) < 0.01,    # las 6 últimas: de 25 a 30
       f"regla: solo cuentan las fotos clasificadas con ella ({_cov8b} días)")
 _c8.execute("DELETE FROM meta WHERE key='api_rule_t'"); _c8.commit()
 check(API.move_rates(_c8, 111, _ts(22, 2, 0)) == ({}, 0), "regla: un archivo de antes, sin fotos nuevas, no da ventas por día")
 API.ingest(_c8, 111, _ts(22, 2, 23), _lv8)
 check(API.rule_since(_c8) == _ts(22, 2, 23), "regla: en un archivo de antes, empieza con la primera foto que se mete ahora")
+_c8.execute("DELETE FROM meta WHERE key='api_rule_v'"); _c8.commit()
+API.ingest(_c8, 111, _ts(22, 3, 23), _lv8)
+check(API.rule_since(_c8) == _ts(22, 3, 23),
+      "regla 2 (reventa): un archivo clasificado con la regla anterior empieza a contar desde la primera foto con la nueva")
 # el plan: con medida de tus escaneos, la API sin comprobar solo puede bajarla
 def _st8(api, cal):
     dd = _f5(); dd.api_rates = {777777: api}; dd.api_days = 3; dd.api_calibrated = cal; dd._stats = {}
@@ -2200,6 +2402,27 @@ check(_s8["vol"] and _s8a["vol"] == _s8["vol"] and _s8a["vol_est"] is False and 
 check(abs(_s8b["vol"] - _s8["vol"] / 4) < 1e-9 and _s8b["vol_est"] is False, "plan: pero sí las baja si ve menos")
 check(_s8c["vol"] == _s8["vol"] * 50 and _s8c["vol_src"] == "api" and _s8c["vol_est"] is False,
       "plan: comprobada con tus ventas, la API manda")
+# demanda de la API con confianza propia: cuenta sin ventas tuyas; manda sobre los escaneos
+def _st9(conf, ok=True, per_day=10.0):
+    dd = _f5(); dd.api_demand = {"house_ok": ok, "items": {777777: {"per_day": per_day, "days": 8, "cv": 0.1, "conf": conf}}}
+    dd._stats = {}
+    return dd
+_s9 = _st9("media")
+check(_s9.stats(777777)["vol"] == 10.0 and _s9.stats(777777)["vol_src"] == "api" and _s9.stats(777777)["vol_conf"] == "media"
+      and _OP.proven_sales(_s9, 777777) == 10.0 and not _s9.api_calibrated,
+      f"plan: la demanda de la API con confianza media cuenta sin ventas tuyas y manda sobre los escaneos ({_s9.stats(777777)['vol']})")
+check(_st9("baja").stats(777777)["vol_src"] == "escaneos" and _st9("media", ok=False).stats(777777)["vol_src"] == "escaneos",
+      "plan: con confianza baja, o si la casa rota de forma increíble, valen los escaneos")
+check(_f5().stats(777777).get("vol_conf") is None, "plan: sin demanda de la API, vol_conf vacío")
+_dn9 = _st9("media")
+_dn9.neutral = {"house": 117, "name": "Aguasnegras", "t": _dn9.now, "ladders": {777777: [(2000, 5)]}, "variants": set(),
+                "demand": {"house_ok": True, "items": {777777: {"per_day": 6.0, "days": 8, "cv": 0.2, "conf": "media"}}},
+                "lows": {777777: [1800, 1900, 2000]}}
+_ns9 = _OP.neutral_stats(_dn9, 777777)
+check(_ns9 and _ns9["vol"] == 6.0 and abs(_ns9["sell"] - min(2000 * 0.99, 1900 * _OP.LOW_CEIL)) < 1e-9 and _ns9["vol_conf"] == "media",
+      f"Aguasnegras: sus ventas al día y su precio de venta allí (justo bajo donde empieza el volumen) ({_ns9})")
+_dn9.neutral["lows"] = {777777: [1800, 1900]}
+check(_OP.neutral_stats(_dn9, 777777) is None, "Aguasnegras: con menos de 3 días de precios, no se sabe a cuánto venderlo allí")
 _d8v = _f5(ladder=[(300, 12), (320, 8), (900, 40), (1000, 100)]); _d8v.variants_known = False
 check([f for f in find_flips(_d8v, 48, next(iter(_d8v.chars))) if f["out_item"] == 777777] == [],
       "reventa: sin variantes guardadas, lo que no se apila no se revende (puede ser equipo con sufijo)")
@@ -2255,6 +2478,93 @@ if "profit" in _ea and "profit" in _eb:
     check(not any("Lote reducido" in w for w in _ea["why"]), "depósito mínimo: el lote no se toca")
 else:
     check(False, f"depósito alto: la receta de prueba no se pudo valorar ({_ea.get('reason')} / {_eb.get('reason')})")
+# precio con volumen (1/12): las sueltas baratas de abajo no marcan el precio de lo que se vende mucho
+check(_OP.depth_floor([(200, 2), (206, 351), (208, 1520)], 121) == (206, 2)
+      and _OP.depth_floor([(23500, 7), (34000, 10)], 0.3) == (23500, 0) and _OP.depth_floor(None) == (None, 0)
+      and _OP.depth_floor([(100, 1), (120, 1)], 50) == (120, 1),
+      "precio con volumen: salta las sueltas que no llegan a una hora de ventas ni al 1 % de lo publicado")
+def _fl10(ladder=None, mv=213, per_day=2900.0):
+    _sh.copy(os.path.join(tmp, "a.sqlite"), fdb)
+    _f = sqlite3.connect(fdb); mk = plan["market"]
+    _f.execute("INSERT INTO items (item_id, name, vendor_sell) VALUES (777777, 'Paño de prueba', 150)")
+    _f.execute("INSERT INTO prices VALUES (?,777777,150,?,14500,500,?,NULL,NULL,NULL,NULL,'oro')", (mk, mv, _now))
+    for k in range(1, 8):          # cada día hubo 1-2 sueltas a 1s 50c, pero el grueso estaba a ~2s
+        _f.execute("INSERT INTO history VALUES (?,777777,?,150,199,30000,'oro',NULL)", (mk, _day(k)))
+    _f.commit(); _f.close()
+    dd = _Data(fdb, CAT_TEST, now=_now)
+    dd.api_demand = {"house_ok": True, "items": {777777: {"per_day": per_day, "days": 8, "cv": 0.05, "conf": "alta"}}}
+    if ladder is not None:
+        dd.ladders = {777777: ladder}
+    dd._stats = {}
+    return dd
+_s10a = _fl10().stats(777777)
+_s10b = _fl10([(200, 2), (206, 351), (208, 1520), (220, 12000)]).stats(777777)
+check(abs(_s10a["sell"] - 150 * _OP.LOW_CEIL) < 1e-9 and _s10b["sell"] == 206 and _s10b["floor"] == 206
+      and "sueltas" in (_s10b["sell_note"] or ""),
+      f"precio con volumen: con la lista de la API, el paño se vende a 2s 06c y no a 1,15 × las sueltas de 1s 50c ({_s10a['sell']} → {_s10b['sell']})")
+check(_fl10([(200, 2), (206, 351)], mv=203).stats(777777)["sell"] == 203,
+      "precio con volumen: si el valor de hoy ya está por debajo del grueso, se queda")
+# munición: al precio mínimo (1c) no te adelantas a nadie; y los textos van por fabricación
+def _ammo10(ladder):
+    dd = _fl10(ladder, mv=1, per_day=28370.0)
+    dd.items[777778] = dict(dd.items[777777], item_id=777778, name="Material de prueba", vendor_sell=1)
+    dd.vendor_buy[777778] = 100
+    r = {"id": 990002, "char": next(iter(dd.chars)), "prof": "Ingeniería", "name": "Munición de prueba", "learned": True,
+         "out": 777777, "yield": 200, "reagents": [(777778, 1)], "source": None, "cd_until": None, "enchant": False,
+         "cooldown_h": None, "skill_req": None, "learn_cost": None, "learn_note": None, "difficulty": None}
+    return _OP.evaluate(dd, r, 48)
+_am1, _am2 = _ammo10([(1, 201487)]), _ammo10([(1, 500), (2, 5000)])
+check("precio mínimo" in (_am1.get("reason") or "") and "precio mínimo" not in (_am2.get("reason") or ""),
+      f"munición: a 1c con 7 días de ventas delante no se propone; con poco delante, sí ({_am1.get('reason')})")
+check(any("por fabricación (200 unidades)" in w for w in _am1.get("why", [])) and not any("por unidad" in w for w in _am1.get("why", [])[:3]),
+      "munición: materiales y ganancia se explican por fabricación cuando salen 200 de cada una")
+# Aguasnegras en Mercado y en Recetas (docs/planes/2026-12-04-aguasnegras-en-mercado-y-recetas.md)
+_d11 = _f5(vendor_sell=100)
+check(_OP.neutral_item(_d11, 777777) is None and _OP.neutral_recipe(_d11, {"tree": [{}]}) is None,
+      "Aguasnegras: sin casa neutral, la ficha y la receta no llevan nada de allí")
+_d11.neutral = {"house": 117, "t": _d11.now, "variants": set(), "lows": {},
+                "hist": {777777: [["2026-11-30", 1200, 40], ["2026-12-01", 1250, 35]]},
+                "hours": {777777: [{"band": 0, "gone_cheap_h": 2.0}]},
+                "demand": {"house_ok": True, "days": 8, "items": {777777: {"per_day": 12.0, "days": 8, "cv": 0.1, "conf": "media"}}},
+                "ladders": {777777: [(1000, 50)], 777778: [(10, 5), (20, 5)], 777779: [(300, 100)]}}
+_ni = _OP.neutral_item(_d11, 777777)
+check(_ni["hist"][1] == ["2026-12-01", 1250, 35] and _ni["hours"][0]["gone_cheap_h"] == 2.0 and _ni["vol"] == 12.0
+      and _ni["vol_conf"] == "media",
+      f"Aguasnegras: la ficha del objeto trae su historia, sus franjas y sus ventas al día ({_ni})")
+_d11.neutral["demand"]["items"][777777]["conf"] = "baja"
+check(_OP.neutral_item(_d11, 777777)["vol"] is None, "Aguasnegras: con confianza baja, las ventas al día salen sin medir (no 0)")
+_d11.neutral["demand"]["items"][777777]["conf"] = "media"
+check(_OP.ladder_buy([(10, 5), (20, 5)], 8) == (5 * 10 + 3 * 20) / 8 and _OP.ladder_buy([(10, 5)], 6) is None
+      and _OP.ladder_buy([], 1) is None,
+      "Aguasnegras: comprar N en la lista de precios cuesta la media de barato a caro; si no hay bastantes, no se puede")
+_o11 = {"out_item": 777777, "yield": 1, "crafts": 4, "tree": [
+    {"item": 777778, "name": "Material A", "per_craft": 2, "method": "subasta", "unit": 15},
+    {"item": 159, "name": "Agua", "per_craft": 1, "method": "vendedor", "unit": 25}]}
+_r11 = _OP.neutral_recipe(_d11, _o11)
+_c11 = 2 * ((5 * 10 + 3 * 20) / 8) + 25                    # 8 de A en la lista de allí + el agua del vendedor
+_dep11 = _d11.deposit(777777) * _OP.NEUTRAL_DEPOSIT_MULT * _OP.lost_posts(4, 12.0)
+check(abs(_r11["cost"] - _c11) < 1e-9 and _r11["sell"] == 1000 * 0.99
+      and abs(_r11["profit"] - (990 * (1 - _OP.NEUTRAL_CUT) - _c11 - _dep11)) < 1e-9 and _r11["missing"] == [],
+      f"Aguasnegras: receta hecha allí: materiales de su lista y del vendedor, venta con su comisión y depósito ×5 ({_r11})")
+_o11b = dict(_o11, tree=_o11["tree"] + [{"item": 888888, "name": "Material raro", "per_craft": 1, "method": "subasta", "unit": 5}])
+_r11b = _OP.neutral_recipe(_d11, _o11b)
+check(_r11b["cost"] is None and _r11b["profit"] is None and _r11b["missing"] == ["Material raro"],
+      "Aguasnegras: si falta un material allí, no hay coste y se dice cuál")
+_o11c = dict(_o11, tree=[{"item": 888888, "name": "Intermedio", "per_craft": 1, "method": "fabricar", "unit": 5, "yield": 2,
+                          "children": [{"item": 777779, "name": "Material C", "per_craft": 3, "method": "subasta", "unit": 4}]}])
+_r11c = _OP.neutral_recipe(_d11, _o11c)
+check(_r11c["cost"] == 3 * 300 / 2 and _r11c["missing"] == [],
+      f"Aguasnegras: lo intermedio que no está a la venta allí se fabrica con lo de allí ({_r11c['cost']})")
+_r11d = _OP.neutral_recipe(_d11, dict(_o11, yield_=1, **{"yield": 200}))
+check(abs(_r11d["profit"] - (990 * (1 - _OP.NEUTRAL_CUT) * 200 - _c11 - _d11.deposit(777777) * _OP.NEUTRAL_DEPOSIT_MULT
+                              * _OP.lost_posts(800, 12.0) * 200)) < 1e-6,
+      "Aguasnegras: con varias unidades por fabricación, la venta y el depósito cuentan todas")
+_pl11 = [o for o in plan["opportunities"] if o.get("kind") == "craft"]
+check(all("an" in it for it in plan["items"].values()) and all("an" in o for o in _pl11),
+      "Aguasnegras: el plan lleva lo de allí en cada objeto y en cada receta (vacío si no hay casa neutral)")
+_ui11 = open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read()
+check(all(k in _ui11 for k in (">Coste AN<", ">Gana AN<", "function anSeries", "function anHoursTable", "Ventas/día en Aguasnegras")),
+      "Aguasnegras: la página pinta su línea, sus ventas, sus franjas y las columnas de las recetas")
 # ideas: rebote con lo más barato de cada día, nunca en una cuesta abajo; sequía, no si ya ha saltado
 check(_OI.sliding([180, 108, 94, 87, 79, 76, 73, 56]) is True and _OI.sliding([100, 101, 99, 100, 102, 100]) is False
       and _OI.sliding([100, 90]) is False, "ideas: una cuesta abajo de días no es un bache del que se rebota")
@@ -2436,6 +2746,39 @@ check(all("." not in e["why"].split("Se venden ~")[1].split(" ")[0] for e in _su
 _ui10 = open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read()
 check('cumplir: ["cumplir la misión"' in _ui10 and 'mirar: ["abre la misión"' in _ui10,
       "qué tienes: la página sabe pintar «cumplir la misión» y «abre la misión»")
+# 29/11: un escaneo guardado en el mercado de otra casa se detecta con la API y se pasa al suyo
+import oroboros_archive as _AR
+_md = _tf.mkdtemp(); _mc = API.open_api(os.path.join(_md, "a.sqlite"))
+API.set_house(_mc, 111, "Casa de subastas de la Alianza", realm="R5")
+API.set_house(_mc, 117, "Casa de subastas de Aguasnegras", realm="R5")
+_tm = _ts(29, 21, 22)
+API.ingest(_mc, 111, _tm, [_au(i, 1000 + i, 5, 300 + i, "LONG", True) for i in range(80)])
+API.ingest(_mc, 117, _tm, [_au(i, 1000 + i, 5, 100 + i, "LONG", True) for i in range(80)])
+_scan = lambda base, t: {"t": t, "data": ";".join(f"{1000 + i},{base + i},{base + i},5,1,1" for i in range(80))}
+_ta, _tn = _tm - 86400 * 2, _tm + 1080
+_mdb = {"markets": {"R5-Alliance": {
+    "scans": [_scan(300, _ta), _scan(100, _tn)],
+    "prices": {1000: {"min": 100, "mv": 100, "qty": 5, "t": _tn}, 1001: {"min": 301, "mv": 301, "qty": 5, "t": _ta}},
+    "history": {1000: {_AR._day(_tn): {"min": 100, "t": _tn}, _AR._day(_ta): {"min": 300, "t": _ta}}}}}}
+_mv = _AR.fix_misfiled(_mc, _mdb, log=lambda *a: None)
+_ma, _mn = _mdb["markets"]["R5-Alliance"], _mdb["markets"].get("R5-Neutral", {})
+check([(a, b, t) for a, b, t, _ in _mv] == [("R5-Alliance", "R5-Neutral", _tn)] and _mv[0][3] == 1.0,
+      f"escaneo mal guardado: el que coincide con la foto de Aguasnegras se detecta ({_mv})")
+check([s["t"] for s in _ma["scans"]] == [_ta] and [s["t"] for s in _mn["scans"]] == [_tn],
+      "escaneo mal guardado: pasa al mercado neutral; el de tu casa (otra hora, sin foto de la API cerca) se queda")
+check(list(_ma["prices"]) == [1001] and _mn["prices"][1000]["min"] == 100,
+      "escaneo mal guardado: los precios con su hora se van con él")
+check(_AR._day(_tn) not in _ma["history"][1000] and _AR._day(_ta) in _ma["history"][1000]
+      and _mn["history"][1000][_AR._day(_tn)]["min"] == 100, "escaneo mal guardado: y su día del histórico")
+_mdb2 = {"markets": {"R5-Alliance": {"scans": [], "prices": {1000: {"min": 100, "t": _tn}}, "history": {}}}}
+_mc.execute("UPDATE api_snaps SET t = t + 86400")       # la API ya no está cerca: vale lo apuntado
+check(_AR.fix_misfiled(_mc, _mdb2, log=lambda *a: None) == [] and _mdb2["markets"]["R5-Alliance"]["prices"] == {}
+      and _mdb2["markets"]["R5-Neutral"]["prices"][1000]["min"] == 100,
+      "escaneo mal guardado: lo detectado se sigue corrigiendo cuando ya salió del buffer del juego")
+_mc.execute("UPDATE api_snaps SET t = t - 86400")
+_mdb3 = {"markets": {"R5-Alliance": {"scans": [_scan(300, _tn + 60)], "prices": {}, "history": {}}}}
+check(_AR.fix_misfiled(_mc, _mdb3, log=lambda *a: None) == [] and len(_mdb3["markets"]["R5-Alliance"]["scans"]) == 1,
+      "escaneo mal guardado: el que coincide con su propia casa no se mueve")
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

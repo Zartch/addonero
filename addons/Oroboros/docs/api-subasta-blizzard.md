@@ -95,7 +95,7 @@ Solo la 111 destaca, y su coincidencia baja a medida que el escaneo es más viej
 
 **Histórico:** la API no lo da: solo la foto actual. El histórico se construye guardando las fotos desde que empecemos.
 
-**Sin comprobar:** que la Horda y Aguasnegras de nuestro reino sean la 114 y la 117. Se supone por el orden de los grupos, que encaja con los tamaños: en cada grupo, Aguasnegras es una décima parte de las facciones. Se confirma con un escaneo de un personaje de la Horda.
+**Aguasnegras es la 117: comprobado el 29/11** con un escaneo del juego en Bahía del Botín, 18 minutos después de la foto de la API: el mismo precio mínimo en el 97 % de los 5263 objetos en común (2 % con la 111 y la 114) y casi las mismas unidades (820 542 frente a 823 655). **Sin comprobar:** que la Horda de nuestro reino sea la 114. Se supone por el orden de los grupos, que encaja con los tamaños: en cada grupo, Aguasnegras es una décima parte de las facciones. Se confirma con un escaneo de un personaje de la Horda.
 
 ## 1. De dónde saca cada uno los datos
 
@@ -171,6 +171,11 @@ Nadie tiene las ventas reales del mercado: Blizzard no las publica. Hay tres man
   - si no era de las más baratas cuando desapareció → probablemente **cancelada** (alguien la retiró para bajar el precio);
   - lo demás → **vendida**: suma su `quantity`.
   - Oroboros añade desde el 24/11 (fase 5 de la hoja de ruta): si sigue viva otra subasta más barata del mismo objeto y variante (`bonus_lists`), la que desaparece cuenta como **cancelada**, porque quien compra, compra primero lo más barato. En cuatro fotos reales de la casa 111 eso pasó a canceladas un 20 % de las unidades «vendidas».
+  - Desde el 28/11 (regla 2, `docs/planes/2026-11-28-ventas-y-aguasnegras.md`), lo que se daría por vendido se mira otra vez:
+    - **recolocación** (cancelada): reaparece con la misma cantidad, igual o hasta un 20 % más barata;
+    - **reventa** (`resold`): reaparece con la misma cantidad más cara, hasta 3 veces el precio, y con más de una unidad. Sigue en el mercado: no es demanda;
+    - las dos valen con **lotes partidos** (varias subastas al mismo precio por unidad que suman lo mismo) y con la **foto siguiente**, que corrige la anterior (`api_gone`). Si encajan las dos, gana la recolocación.
+    - La **demanda final** (vendidas + compras parciales) tiene confianza propia (`demand`): días medidos, estabilidad de un día a otro y que la casa no rote entera más de una vez al día.
   - Errores conocidos: lo que se publica y se vende entre dos fotos no se ve nunca; quien cancela y vuelve a publicar parece una venta; si falta una foto, el hueco mezcla todo. Con materiales es peor: una compra parcial baja la `quantity` de una subasta sin hacerla desaparecer (hay que restar cantidades por `id`, no solo contar desapariciones).
 - **Oroboros hoy** (`docs/franjas-horarias.md`): sin `id`, resta cantidades totales entre escaneos y, aparte, cuánto bajó lo barato (≤ mínimo × 1,25). La idea de «lo barato que desaparece es venta» es la misma que la regla de cancelación de arriba, pero sin poder separar caducadas.
 
