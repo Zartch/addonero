@@ -70,11 +70,11 @@ Entrada: lista de precios del objeto `[(precio por unidad, unidades)]` de barato
 1. **Muro** = `depth_floor(lista, vendidas por hora)`: el primer precio en el que lo acumulado llega al 1 % de lo publicado o a una hora de ventas.
 2. **Precio habitual**: el muro tiene que estar entre `med7 × 0,80` y `med7 × 1,25`. Si no, o si no hay `med7`, no hay muro fiable y no se marca nada (ni se toca el precio de venta).
 3. **Cebos**: todas las unidades a ≤ `muro × 0,75`. Por construcción son pocas (menos del 1 % de lo publicado o de una hora de ventas). Lo que queda entre ese precio y el muro no cuenta.
-4. **Mínimo de mercado**: solo objetos con al menos 100 unidades publicadas; con menos no hay muro que valga.
+4. **Mínimo de mercado**: solo objetos con al menos 100 unidades publicadas; con menos no hay muro que valga. Y el muro tiene que valer al menos 10 cobres: por debajo, un cobre de diferencia ya es «un 25 %» y no es un cebo.
 
-Salida por objeto: `muro`, `ceboMin`, `ceboMax`, `unidadesCebo`, `ahorro` = Σ (muro − precio) × unidades (lo que te ahorras frente a comprar al muro; sin comisión, porque no es para revender) y `frecuencia` = parte de las horas de los últimos 7 días con `min ≤ 0,75 × mv` en `api_item_hour` (solo la calcula Python; el juego la lee de `Resumen.lua`).
+Salida por objeto: `muro`, `ceboMin`, `ceboMax`, `unidadesCebo`, `ahorro` = Σ (muro − precio) × unidades (lo que te ahorras frente a comprar al muro; sin comisión, porque no es para revender) y `frecuencia` = parte de las horas de los últimos 7 días con cebo en `api_item_hour`: `min ≤ 0,75 × mv`, y además esa hora había al menos 100 unidades publicadas y `mv` estaba entre `med7 × 0,80` y `med7 × 1,25` y valía al menos 10 cobres. Solo objetos apilables (solo la calcula Python; el juego la lee de `Resumen.lua`).
 
-Las cifras (0,80–1,25; 0,75; 100) salen de la prueba del 12/12. Al implementar se repasan con la foto del día y se le enseña al usuario qué sale antes de fijarlas.
+Las cifras (0,80–1,25; 0,75; 100) salen de la prueba del 12/12. Repasadas con la foto del 12/12 a las 19:37 y aprobadas por el usuario, con dos añadidos: el muro mínimo de 10 cobres (salían objetos de 1 y 2 cobres) y los filtros de la frecuencia (sin ellos, unos 890 objetos por casa pasaban del 5 %, casi todos equipo que no se apila).
 
 Casos que fijan las pruebas:
 - Tierra de Un'Goro (1 a 2s; 279 a 4,20s; 36 a 4,24s; …; `med7` 4s) → muro 4,20s, cebo 1 a 2s, ahorro 2,20s.
