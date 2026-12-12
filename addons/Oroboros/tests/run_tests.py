@@ -13,7 +13,7 @@ CAT_TEST = os.path.join(ROOT, "tests", "catalogo_sintetico.json")
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(os.path.join(ROOT, "tests", "mock_wow.lua"), encoding="utf-8").read())
 ns = lua.eval("{}")
-for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Misiones.lua"]:
+for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Misiones.lua"]:
     chunk = lua.execute("return function(src, name) return assert(loadstring(src, name)) end")(
         open(os.path.join(ADDON, f), encoding="utf-8").read(), "@" + f)
     chunk("Oroboros", ns)
@@ -3002,6 +3002,95 @@ _wr(_sa2, _sout, today=_today)
 _ls = LuaRuntime(unpack_returned_tuples=True); _ls.execute(open(_sout, encoding="utf-8").read())
 check("cebos = {\n}," in open(_sout, encoding="utf-8").read() and len(list(_ls.globals().OroborosResumen["cebos"].keys())) == 0,
       "Resumen.lua: un archivo sin tablas de la API escribe `cebos` vacío")
+
+# cebos en el juego (tarea 3): ns.Cebos repite la regla de Python y guarda lo escaneado
+_lt = lambda L: None if L is None else lua.table_from([lua.table_from(list(x)) for x in L])
+def _par(lad, usual, ph=0.0, name=""):
+    p = _OC.detect(lad, usual, ph)
+    r = ns.Cebos.Detect(_lt(lad), usual, ph)
+    if p is None or r is None:
+        check(p is None and r is None, f"cebos Lua: {name} igual que Python (nada)")
+        return
+    check(r.muro == p["muro"] and r.ceboMin == p["cebo_min"] and r.ceboMax == p["cebo_max"]
+          and r.units == p["units"] and r.ahorro == p["ahorro"], f"cebos Lua: {name} igual que Python")
+_par(_tierra, 400, 20, "Tierra")
+_par(_tierra, 40, 0.0, "muro inflado")
+_par(_tierra, None, 0.0, "sin habitual")
+_par(_suave, 100, 0.0, "escalera suave")
+_par([(200, 1), (420, 60)], 400, 0.0, "menos de 100 unidades")
+_par([], 400, 0.0, "lista vacía")
+_par(None, 400, 0.0, "sin lista")
+_par([(1, 5), (2, 5000)], 2, 0.0, "muro bajo 10 cobres")
+_par([(5, 1), (10, 500)], 10, 0.0, "muro justo de 10 cobres")
+check(ns.Cebos.Detect(_lt(_suave), 100, 0).ceboMin is None, "cebos Lua: escalera suave sin cebos deja ceboMin vacío")
+_f = lambda lad, ph=0: tuple(ns.Cebos.Floor(_lt(lad), ph)) if lad is not None else tuple(ns.Cebos.Floor(None, ph))
+check(_f([(200, 2), (206, 351), (208, 1520)], 121) == (206, 2) and _f([(23500, 7), (34000, 10)], 0.3) == (23500, 0)
+      and _f(None) == (None, 0) and _f([(100, 1), (120, 1)], 50) == (120, 1),
+      "cebos Lua: Floor igual que depth_floor en sus cuatro casos")
+
+_mk = ns.MarketKey()
+lua.execute('OroborosDB.cebos = nil; OroborosResumen = { v = 1, markets = {} }')
+check(ns.Cebos.Current(_mk) is None and ns.Cebos.Freq(9001, _mk) is None, "cebos Lua: Resumen sin `cebos`, Current y Freq devuelven nil")
+check(tuple(ns.Cebos.Inputs(9001, _mk)) == (None, 0) and tuple(ns.Cebos.Inputs(9001)) == (None, 0), "cebos Lua: Inputs sin resumen da nil, 0")
+lua.execute('OroborosResumen = nil')
+check(ns.Cebos.Current(_mk) is None and tuple(ns.Cebos.Inputs(9001, _mk)) == (None, 0), "cebos Lua: sin OroborosResumen tampoco falla")
+lua.execute('OroborosResumen = { v = 1, markets = { ["' + _mk + '"] = { [9001] = "400;400;;;;;;;;;;;;48;alta", [9002] = "100;100;;;;;;;;;;;;48;baja" } } }')
+_u, _h = ns.Cebos.Inputs(9001, _mk)
+check(_u == 400 and _h == 2.0, f"cebos Lua: Inputs, habitual y ventas/hora con fuente alta ({_u}, {_h})")
+_u, _h = ns.Cebos.Inputs(9002)
+check(_u == 100 and _h == 0, f"cebos Lua: Inputs, sin ventas fiables 0 por hora ({_u}, {_h})")
+
+# FromScan: lista desordenada de Tierra y un objeto sin cebo
+lua.execute("""_SCAN = { [9001] = { {438,371},{200,1},{420,279},{446,318},{424,36},{430,68},{440,189},{439,231} },
+                       [9002] = { {100,50},{101,50},{102,50},{103,50} } }""")
+lua.execute('OroborosDB.cebos = nil')
+ns.Cebos.FromScan(G._SCAN, _mk)
+_e = G.OroborosDB.cebos.escaneo[_mk]
+check(_e["items"][9001] is not None and _e["items"][9001].muro == 420 and _e["items"][9001].ceboMin == 200 and _e["items"][9001].units == 1
+      and _e["items"][9001].ahorro == 220 and _e["items"][9002] is None and _e.t > 0, "cebos Lua: FromScan guarda el muro 420 y salta lo que no tiene cebo")
+lua.execute("""C_Item.GetItemMaxStackSizeByID = function(id) return id == 9001 and 1 or 200 end""")
+lua.execute('OroborosDB.cebos = nil')
+ns.Cebos.FromScan(G._SCAN, _mk)
+check(G.OroborosDB.cebos.escaneo[_mk]["items"][9001] is None, "cebos Lua: FromScan salta lo que no se apila")
+lua.execute("""C_Item.GetItemMaxStackSizeByID = function(id) return nil end""")
+lua.execute('OroborosDB.cebos = nil')
+ns.Cebos.FromScan(G._SCAN, _mk)
+check(G.OroborosDB.cebos.escaneo[_mk]["items"][9001] is not None, "cebos Lua: si la API da nil se trata como apilable")
+lua.execute("C_Item.GetItemMaxStackSizeByID = nil")
+
+# Current: gana lo más reciente
+_now = int(_time.time())
+def _cur(t_api):
+    lua.execute('OroborosResumen.cebos = { ["' + _mk + '"] = { t = ' + str(t_api) + ', items = { [9001] = "420;200;200;1;220" }, freq = { [9001] = 50 } } }')
+    return ns.Cebos.Current(_mk)
+lua.execute('OroborosDB.cebos.escaneo["' + _mk + '"].t = ' + str(_now))
+_c = _cur(_now + 100)
+check(_c.src == "api" and _c.t == _now + 100 and _c["items"][9001].muro == 420 and _c["items"][9001].ceboMax == 200 and _c["items"][9001].ahorro == 220,
+      "cebos Lua: Current, la API más reciente gana y se convierte a tablas")
+_c = _cur(_now - 100)
+check(_c.src == "escaneo" and _c.t == _now, "cebos Lua: Current, el escaneo más reciente gana")
+check(ns.Cebos.Freq(9001, _mk) == 50 and ns.Cebos.Freq(9002, _mk) is None, "cebos Lua: Freq lee el % de Resumen.cebos")
+lua.execute('OroborosDB.cebos.escaneo = nil; OroborosResumen.cebos = nil')
+check(ns.Cebos.Current(_mk) is None, "cebos Lua: sin escaneo ni API, Current es nil")
+lua.execute('OroborosDB.cebos.escaneo = nil; OroborosResumen.cebos = { ["' + _mk + '"] = { t = 5, items = {}, freq = {} } }')
+check(ns.Cebos.Current(_mk).src == "api", "cebos Lua: solo con API, gana la API")
+
+# listas blanca y negra, y banco
+lua.execute('OroborosDB.cebos = nil')
+ns.Cebos.SetList(9001, "blanca")
+check(ns.Cebos.ListOf(9001) == "blanca" and G.OroborosDB.cebos is not None, "cebos Lua: SetList crea OroborosDB.cebos y marca blanca")
+ns.Cebos.SetList(9001, "negra")
+check(ns.Cebos.ListOf(9001) == "negra" and G.OroborosDB.cebos.blanca[9001] is None, "cebos Lua: pasar a negra la quita de la blanca")
+ns.Cebos.SetList(9001, None)
+check(ns.Cebos.ListOf(9001) is None and G.OroborosDB.cebos.negra[9001] is None, "cebos Lua: SetList nil quita de las dos")
+lua.execute('OroborosDB.cebos = nil')
+check(ns.Cebos.IsBank() is False, "cebos Lua: IsBank sin datos es falso")
+ns.Cebos.SetBank(True)
+check(ns.Cebos.IsBank() is True and G.OroborosDB.cebos.banco[ns.CharKey()] == True, "cebos Lua: SetBank crea la tabla y marca el personaje")
+ns.Cebos.SetBank(False)
+check(ns.Cebos.IsBank() is False, "cebos Lua: SetBank(false) lo quita")
+lua.execute('OroborosResumen = nil; OroborosDB.cebos = nil')
+
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

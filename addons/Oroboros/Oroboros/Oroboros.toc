@@ -17,6 +17,7 @@ Style.lua
 Chart.lua
 UI.lua
 PriceHistory.lua
+Cebos.lua
 RecipePanel.lua
 Inventory.lua
 Farm.lua

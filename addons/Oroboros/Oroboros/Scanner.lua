@@ -190,6 +190,7 @@ local function readReplicate(passive)
             C_Timer.After(0, step)
         else
             local n = ns.DB.RecordPrices(acc.byItem, true, Scanner.market, acc)
+            if ns.Cebos then ns.Cebos.FromScan(acc.byItem, Scanner.market) end
             ns.DB.RecordVariants(acc.names)
             OroborosDB.replicateSample = { t = time(), rows = acc.sample, focus = acc.focus, focusRows = acc.focusRows }
             ns.DB.QueueMissingNames()
