@@ -1,6 +1,6 @@
 # Muros y cebos: lo que está muy barato por debajo del precio de siempre
 
-Diseño del 12/12/2026 (revisado el mismo día con la foto real de las tres casas). Estado: **diseño, sin implementar**.
+Diseño del 12/12/2026 (revisado el mismo día con la foto real de las tres casas). Estado: **implementado el 12/12/2026** (plan en `docs/planes/2026-12-12-cebos.md`), probado solo con la simulación del juego y con datos reales fuera del juego; nada visto aún en el cliente. Ver «Estado» al final.
 
 ## Para qué
 
@@ -9,7 +9,7 @@ En los objetos que se venden mucho, la mayoría de la gente pone el mismo precio
 El usuario los llama **cebos**: quien los ve copia ese precio (Auctionator y la cola de Oroboros rebajan la subasta más barata). Quiere:
 
 1. **Que no le arrastren al vender**: el precio de venta sale del muro, no de lo más barato. Es donde está el dinero: 200 Tierras a 2s en vez de a 4,20s son más de 4 oros perdidos en una venta.
-2. **Comprarlos cuando son de algo que compra a menudo** (Tierra de Un'Goro, plantas que gasta): no para revender, sino para pagar menos por lo que iba a comprar igual. Aviso al entrar con el personaje banco y pestaña en el panel de escritorio para decidir si entra.
+2. **Comprar barato lo que necesita de forma recurrente** (Tierra de Un'Goro, plantas que gasta): la lista blanca son sus compras habituales. No es para revender: el ahorro se calcula sin comisión. Aviso al entrar con el personaje banco y pestaña en el panel de escritorio para decidir si entra.
 3. **Clasificar los objetos**: lista blanca (lo que le interesa, siempre a la vista), lista negra (plegada) y el resto con botones para ponerlos en una de las dos.
 
 ## Lo que dicen los datos (12/12, `work/archivo.sqlite`)
@@ -90,23 +90,30 @@ Casos que fijan las pruebas:
 - **Personaje banco**: casilla «Este es mi banco» en la ventana, guardada por personaje.
 - **Aviso al entrar** (`PLAYER_LOGIN`, con un pequeño retraso, solo con el banco): si hay cebos de objetos de la **lista blanca** y el dato tiene menos de 90 minutos, una línea en el chat (`Oroboros: Tierra de Un'Goro a 2s (muro 4,20s), foto de las 14:00. /oro cebos`) y la ventana abierta. Si no, nada. Sin sonidos.
 - **Ventana Cebos** (`Cebos.lua`, `/oro cebos`, estilo de `Style.lua`): hora y fuente del dato; tres bloques: lista blanca (arriba, abierta; salen todos sus objetos, tengan cebo ahora o no, con su muro y su frecuencia), sin clasificar (los que tienen cebo ahora) y lista negra (plegada). Fila: icono, nombre, muro, cebo (precio × unidades), ahorro, «con cebo el N % de las horas»; botones **Blanca** / **Negra** (o **Quitar**) y **Comprar** si hay cebo. Orden por ahorro.
-- **Comprar**: añade a la cola una compra con precio máximo = `ceboMax` y cantidad = `unidadesCebo`. Se ejecuta con la cola de siempre.
+- **Comprar**: solo añade a la cola una línea `BUY <objeto> <unidadesCebo> <ceboMax>` (precio máximo = `ceboMax`); la compra sigue siendo un clic en **Siguiente**. Si ya hay una compra pendiente de ese objeto en la cola, no añade otra.
 - **Listas**: `OroborosDB.cebos = { blanca = {[itemID]=true}, negra = {…}, banco = {[personaje]=true}, escaneo = {…} }`. Por objeto, para todas las casas.
-- **Precio de venta** (`Queue.planSell`): aplicar la regla a las filas de la búsqueda (sin las propias). Si lo más barato es cebo, publicar a `muro − undercut` y decirlo: «Hay 1 cebo a 2s; publico bajo el muro de 4,20s.» Si no hay muro fiable, como ahora.
+- **Precio de venta** (`Queue.planSell`): aplicar la regla a las filas de la búsqueda (sin las propias). Solo con mercancías (commodities). Si lo más barato es cebo, publicar a `muro − undercut` y decirlo en la línea de estado: «Hay 1 a 2s por debajo del muro de 4,20s; publico bajo el muro. Publicar …». Si el precio sale por debajo del mínimo de la ruta, no publica y lo dice con el muro. Si no hay muro fiable o no hay cebo, como antes.
 
 ## En el panel de escritorio
 
 - **Exportación**: `oroboros_export.py` lleva `OroborosDB.cebos` (listas) al SQLite del plan.
-- **Cálculo**: tras cada foto, la regla para las tres casas con `ladders()`, `sold_rates()` y el `med7` que usa el resumen.
-- **Pestaña Cebos** (`planner_ui.html`, ruta `/api/cebos`): por casa, hora de la foto y hace cuánto; los mismos tres bloques y columnas, sin botones (nota: se clasifica en el juego). Aviso de que es una foto de hasta una hora.
+- **Cálculo**: `oroboros_cebos.snapshot()` aplica la regla a la última foto de cada casa con `ladders()` y el precio habitual y las ventas por hora que usa el resumen. Se calcula al pedir la pestaña, no se guarda.
+- **Pestaña Cebos** (`planner_ui.html`, ruta `/api/cebos`, función `cebos` de `oroboros_panel.py`): por casa, hora de la foto y hace cuánto; los mismos tres bloques y columnas, sin botones (el panel solo lee: se clasifica en el juego). Aviso de que es una foto de hasta una hora.
+- **Diferencia conocida con el juego**: un objeto de la lista blanca sin cebo sale en el juego con el precio mínimo del último escaneo como «muro»; en el panel solo sale si tiene muro en la foto de esa casa.
 
 ## Pruebas
 
 - Python: la regla con los casos de arriba; la frecuencia con horas sintéticas; `Resumen.lua` con `cebos`; `/api/cebos` con fotos sintéticas (sin red).
 - Lua (`mock_wow.lua`): los mismos casos con el mismo resultado; listas (añadir, quitar, cambiar); aviso solo con el banco, solo por lista blanca y solo con dato reciente; `planSell` publica bajo el muro con un cebo delante y no cambia sin `med7`; **Comprar** añade una compra a la cola y no compra nada.
 
-## Lo que queda al constructor
+## Estado
 
-- Dónde vive la regla en Python (se reutiliza `depth_floor`; decidir si se mueve a un módulo común para no importar el plan desde el resumen).
-- Detalles visuales de la ventana y la pestaña dentro del estilo existente.
-- Nombres de las constantes.
+Implementado el 12/12/2026. Piezas: `oroboros_cebos.py` (regla, frecuencia y foto por casa), `Cebos.lua` (regla, listas, aviso y compra), `CebosPanel.lua` (ventana), el cambio de `planSell` en `Queue.lua`, `OroborosResumen.cebos` en `oroboros_summary.py`, la tabla `cebos_listas` en `oroboros_export.py` y la pestaña Cebos del panel. Las pruebas de `tests/run_tests.py` cubren la regla en los dos lenguajes, las listas, el aviso, la compra, `planSell`, el resumen y la función del panel; esta se ha probado también con el archivo real.
+
+Por validar en el juego: ver `CLAUDE.md`.
+
+## Decisiones del constructor
+
+- `depth_floor` y `FLOOR_SHARE` se movieron de `oroboros_plan.py` a `oroboros_cebos.py`; el plan los importa de ahí. Así el resumen no importa el plan y sigue habiendo una sola definición de muro.
+- Las constantes (`NEAR_LOW`, `NEAR_HIGH`, `BAIT_GAP`, `MIN_UNITS`, `MIN_WALL`, `FREQ_DAYS`, `FREQ_MIN`) están en `oroboros_cebos.py` y repetidas en `Cebos.lua`, con los mismos valores; `ALERT_MAX_AGE` (5400 s) solo en Lua.
+- La ventana usa el estilo de `Style.lua` (700 px de ancho, filas de 36, 11 filas visibles, rueda del ratón); la pestaña, las tablas de las demás.

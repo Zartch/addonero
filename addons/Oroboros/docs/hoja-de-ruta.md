@@ -27,6 +27,7 @@ El usuario quiere ganar oro con la subasta de WoW Forever sabiendo **cuándo** c
 | 7 | Maneras nuevas: Aguasnegras, enfriamientos como renta, gangas en el panel | ✅ Hecho fuera del juego (25/11) |
 | 8 | Pasada de corrección: las «vendidas» de la API no se dan por buenas sin más | ✅ Hecho (25/11); falta medir la precisión con tus subastas caducadas |
 | 9 | Ventas fiables (reventa aparte, demanda con confianza propia) y Aguasnegras en los dos sentidos con curva de inversión | ✅ Hecho fuera del juego (28/11); faltan 3 días de fotos con la regla nueva y comprobar la comisión de Aguasnegras |
+| — | Muros y cebos (precio de venta desde el muro, aviso y compra por la cola, pestaña en el panel) | ✅ Hecho fuera del juego (12/12); falta verlo en el juego, ver `docs/cebos.md` y `CLAUDE.md`. Plan en `docs/planes/2026-12-12-cebos.md` |
 
 ## Fase 1: modelo de datos
 
