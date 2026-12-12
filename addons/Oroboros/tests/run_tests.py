@@ -3055,6 +3055,29 @@ _srv6.shutdown(); _srv6.server_close()
 check([r["id"] for r in _g6["houses"][0]["blanca"]] == [7000, 7002], f"panel: GET /api/cebos responde con las listas ({_g6['houses'][0]['blanca'][:1]})")
 check('["cebos", "Cebos"]' in _html, "panel: la página tiene la pestaña Cebos")
 
+# la foto de cebos solo lee el archivo (arreglos 1 de la tarea 6)
+_c6 = sqlite3.connect(_ca); _full6 = _OC.snapshot(_c6, _today, always={7002}); _c6.close()
+_ro = sqlite3.connect("file:" + _ca.replace("\\", "/") + "?mode=ro", uri=True)
+try:
+    _sro = _OC.snapshot(_ro, _today, always={7002})
+    _chg = _ro.total_changes
+finally:
+    _ro.close()
+check(_sro == _full6 and _full6["Cebo-Alliance"]["items"], "cebos: la foto sobre una conexión de solo lectura es la misma")
+check(_chg == 0, f"cebos: la foto no escribe nada en el archivo ({_chg} cambios)")
+_nd = _tf.mkdtemp(); _na = os.path.join(_nd, "sin_hora.sqlite"); _sh.copy(_ca, _na)
+_nc = sqlite3.connect(_na); _nc.execute("DROP TABLE api_item_hour"); _nc.commit(); _nc.close()
+_nc = sqlite3.connect(_na)
+try:
+    _sn6 = _OC.snapshot(_nc, _today); _pn6 = PNL.cebos(_nc, None, now=_tn0)
+    _err6 = None
+except Exception as _e6:
+    _sn6 = _pn6 = None; _err6 = _e6
+tabs6 = {r[0] for r in _nc.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+_nc.close()
+check(_err6 is None and _sn6 == {} and _pn6 == {"now": _tn0, "houses": []}, f"cebos: sin api_item_hour se salta el mercado sin error ({_err6}, {_sn6})")
+check("api_item_hour" not in tabs6, "cebos: la foto no crea las tablas que faltan")
+
 # cebos en el juego (tarea 3): ns.Cebos repite la regla de Python y guarda lo escaneado
 _lt = lambda L: None if L is None else lua.table_from([lua.table_from(list(x)) for x in L])
 def _par(lad, usual, ph=0.0, name=""):

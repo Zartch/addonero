@@ -703,17 +703,23 @@ def rollup_api(con, now, keep_days=KEEP_DAYS):
         return con.execute("DELETE FROM api_item_hour WHERE t < ?", (now - keep_days * 86400,)).rowcount
 
 
-def house_for_market(con, market_key):
-    """Casa de la API asociada a una clave de mercado, o None (también si el archivo no tiene tablas de la API)."""
+def house_of(con, market_key):
+    """Casa de la API asociada a una clave de mercado, o None. Solo lee: no completa ni migra el esquema."""
     try:
         r = con.execute("""SELECT h.house FROM api_houses h JOIN markets m USING (market_id)
                            WHERE m.key=? ORDER BY h.house LIMIT 1""", (market_key,)).fetchone()
     except sqlite3.OperationalError:
         return None
-    if r:
-        con.executescript(SCHEMA)       # completa las tablas que añadió una versión posterior
-        _migrate(con)
     return r[0] if r else None
+
+
+def house_for_market(con, market_key):
+    """Como house_of, y si la hay completa las tablas que añadió una versión posterior (escribe)."""
+    house = house_of(con, market_key)
+    if house is not None:
+        con.executescript(SCHEMA)
+        _migrate(con)
+    return house
 
 
 def rule_since(con):

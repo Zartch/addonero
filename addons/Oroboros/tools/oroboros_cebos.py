@@ -77,6 +77,7 @@ def snapshot(con, today=None, always=(), only=None):
     `items` lleva los objetos apilables con cebo y los de `always` con muro (con o sin cebo).
     `freq` lleva los objetos apilables con frecuencia >= FREQ_MIN en los últimos FREQ_DAYS días."""
     import datetime
+    import sqlite3
     import oroboros_api
     import oroboros_summary
     today = today or datetime.date.today()
@@ -87,30 +88,33 @@ def snapshot(con, today=None, always=(), only=None):
     for mid, key in con.execute("SELECT market_id, key FROM markets ORDER BY key").fetchall():
         if only is not None and key not in only:
             continue
-        house = oroboros_api.house_for_market(con, key)
+        house = oroboros_api.house_of(con, key)
         if house is None:
             continue
-        t = con.execute("SELECT MAX(t) FROM api_snaps WHERE house=?", (house,)).fetchone()[0]
-        if t is None:
+        try:
+            t = con.execute("SELECT MAX(t) FROM api_snaps WHERE house=?", (house,)).fetchone()[0]
+            if t is None:
+                continue
+            inputs = oroboros_summary.price_inputs(con, mid, house, today)
+            hours = {}
+            for item, mn, mv, qty in con.execute(
+                    "SELECT item_id, min, mv, qty FROM api_item_hour WHERE house=? AND t>? AND min IS NOT NULL AND mv IS NOT NULL",
+                    (house, t - FREQ_DAYS * 86400)):
+                if item in inputs and stackable(item):
+                    hours.setdefault(item, []).append((mn, mv, qty or 0))
+            freq = {i: frequency(h, inputs[i][0]) for i, h in hours.items()}
+            items = {}
+            for item, lad in oroboros_api.ladders(con, house).items():
+                if item not in inputs:
+                    continue
+                usual, per_hour = inputs[item]
+                d = detect(lad, usual, per_hour)
+                if d is None:
+                    continue
+                if item in always or (stackable(item) and d["units"] > 0):
+                    items[item] = dict(d, freq=freq.get(item, 0.0))
+        except sqlite3.OperationalError:       # al archivo le falta una tabla: ese mercado se salta
             continue
-        inputs = oroboros_summary.price_inputs(con, mid, house, today)
-        hours = {}
-        for item, mn, mv, qty in con.execute(
-                "SELECT item_id, min, mv, qty FROM api_item_hour WHERE house=? AND t>? AND min IS NOT NULL AND mv IS NOT NULL",
-                (house, t - FREQ_DAYS * 86400)):
-            if item in inputs and stackable(item):
-                hours.setdefault(item, []).append((mn, mv, qty or 0))
-        freq = {i: frequency(h, inputs[i][0]) for i, h in hours.items()}
-        items = {}
-        for item, lad in oroboros_api.ladders(con, house).items():
-            if item not in inputs:
-                continue
-            usual, per_hour = inputs[item]
-            d = detect(lad, usual, per_hour)
-            if d is None:
-                continue
-            if item in always or (stackable(item) and d["units"] > 0):
-                items[item] = dict(d, freq=freq.get(item, 0.0))
         out[key] = {"t": int(t), "house": house, "items": items,
                     "freq": {i: f for i, f in freq.items() if f >= FREQ_MIN}}
     return out
