@@ -2932,8 +2932,15 @@ check(_d is not None and _d["units"] == 0 and _d["ahorro"] == 0 and _d["cebo_min
       "cebos: escalera suave, muro y ningún cebo")
 check(_OC.detect([(200, 1), (420, 60)], 400) is None, "cebos: menos de 100 unidades publicadas, nada")
 check(_OC.detect([], 400) is None and _OC.detect(None, 400) is None, "cebos: sin lista, nada")
-check(_OC.frequency([(200, 430), (420, 437), (399, 409), (229, 478)]) == 0.5 and _OC.frequency([]) == 0.0,
+_fh = [(200, 430, 500), (420, 437, 500), (399, 409, 500), (229, 478, 500)]
+check(_OC.frequency(_fh, 430) == 0.5 and _OC.frequency([], 430) == 0.0 and _OC.frequency(_fh, None) == 0.0,
       "cebos: frecuencia = horas con el mínimo a ≤ 75 % del valor de mercado")
+check(_OC.frequency([(200, 430, 50)] + _fh[1:], 430) == 0.25, "cebos: una hora con menos de 100 unidades no cuenta, pero sí en el total")
+check(_OC.frequency([(200, 900, 500)] + _fh[1:], 430) == 0.25 and _OC.frequency([(200, 300, 500)] + _fh[1:], 430) == 0.25,
+      "cebos: una hora con el valor de mercado fuera de la banda del habitual no cuenta")
+check(_OC.detect([(1, 5), (2, 5000)], 2) is None, "cebos: muro por debajo de 10 cobres, nada")
+check(_OC.detect([(5, 1), (10, 500)], 10) == {"muro": 10, "cebo_min": 5, "cebo_max": 5, "units": 1, "ahorro": 5},
+      "cebos: muro justo de 10 cobres sí vale")
 check(_OP.depth_floor is _OC.depth_floor, "cebos: el plan usa el mismo precio con volumen")
 
 # foto de cebos (tarea 2): snapshot sobre un archivo con API sintética y Resumen.lua
@@ -2965,13 +2972,21 @@ check(7002 not in _sn["items"], "cebos: lo que no se apila y no es de los pedido
 _sa = _OC.snapshot(_cc, _today, always={7002})["Cebo-Alliance"]["items"].get(7002)
 check(_sa is not None and _sa["units"] == 0 and _sa["muro"] == 400, f"cebos: un objeto de `always` sale con muro aunque no tenga cebo ({_sa})")
 _cc.execute("UPDATE items SET stack=1 WHERE item_id=7000"); _cc.commit()
-check(7000 not in _OC.snapshot(_cc, _today)["Cebo-Alliance"]["items"], "cebos: el mismo objeto con stack 1 no sale")
+_s1 = _OC.snapshot(_cc, _today)["Cebo-Alliance"]
+check(7000 not in _s1["items"] and 7000 not in _s1["freq"], "cebos: el mismo objeto con stack 1 ni sale ni lleva frecuencia")
 _cc.execute("UPDATE items SET stack=200 WHERE item_id=7000"); _cc.commit()
 _pi = _OS.price_inputs(_cc, _cmid, 111, _today)
 _full = _cc.execute("SELECT day, mv, min_low, min_high FROM daily WHERE market_id=? AND item_id=7000 ORDER BY day", (_cmid,)).fetchall()
 check(_pi[7000][0] == _OS.usual7(_full, _today) == float(_OS.item_summary(_full, None, _today).split(";")[1]),
       f"cebos: usual7 es el precio habitual del resumen ({_pi[7000]})")
 check(_pi[7000][1] == 0, "cebos: sin ventas fiables, 0 ventas por hora")
+_dmf = lambda con, house, **k: {"house_ok": True, "items": {7000: {"per_day": 48, "conf": "media"}}}
+_dm0 = API.demand; API.demand = _dmf
+try:
+    _pf = _OS.price_inputs(_cc, _cmid, 111, _today)
+finally:
+    API.demand = _dm0
+check(_pf[7000][1] == 2.0, f"cebos: con ventas fiables, ventas por hora = vendidas al día / 24 ({_pf[7000]})")
 _cc.close()
 _cout = os.path.join(_cd, "Resumen.lua")
 _wr(_ca, _cout, today=_today)

@@ -23,6 +23,8 @@ import sqlite3
 import sys
 import time
 
+import oroboros_cebos
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.join(HERE, "..", "Oroboros", "Resumen.lua")
 ACTIVE_DAYS = 90
@@ -214,9 +216,8 @@ def write_resumen(archive_path, out_path, today=None, uses=None):
                 n += 1
         lines.append("},")
     lines.append("},")
-    import oroboros_cebos
     lines.append("cebos = {")
-    for key, c in sorted(oroboros_cebos.snapshot(con, today).items()):
+    for key, c in sorted(oroboros_cebos.snapshot(con, today, only=set(game_keys)).items()):
         if key not in game_keys:
             continue
         its = sorted((i, d) for i, d in c["items"].items() if d["units"] > 0)
