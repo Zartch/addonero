@@ -22,6 +22,7 @@ RecipePanel.lua
 Inventory.lua
 Farm.lua
 FarmPanel.lua
+CebosPanel.lua
 Misiones.lua
 # Generado fuera del juego (tools/oroboros_summary.py y oroboros_plan.py); si falta, el addon funciona igual
 Resumen.lua

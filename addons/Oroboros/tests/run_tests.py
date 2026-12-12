@@ -13,7 +13,7 @@ CAT_TEST = os.path.join(ROOT, "tests", "catalogo_sintetico.json")
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(os.path.join(ROOT, "tests", "mock_wow.lua"), encoding="utf-8").read())
 ns = lua.eval("{}")
-for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Misiones.lua"]:
+for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "CebosPanel.lua", "Misiones.lua"]:
     chunk = lua.execute("return function(src, name) return assert(loadstring(src, name)) end")(
         open(os.path.join(ADDON, f), encoding="utf-8").read(), "@" + f)
     chunk("Oroboros", ns)
@@ -3123,6 +3123,124 @@ check(_ph in ("post", "idle"), f"cola SELL: todas las filas propias no falla ({_
 _ph, _st = _venta_cebos([(450, 30, False)], 300)
 ns.Queue.Next(); _pc = calls()
 check(_ph == "post" and _pc and _pc[0][-1] == 449, f"cola SELL: una sola fila ajena publica a fila - rebaja ({_ph}, {_pc})")
+
+# ventana Cebos, aviso al entrar y compra por la cola (tarea 5)
+G.ns = ns      # las pruebas de Lua en línea usan `ns`
+_ago = lambda s: int(_time.time()) - s
+def _datos_cebos(t, src="escaneo"):
+    lua.execute('OroborosDB.cebos = nil; OroborosResumen = nil')
+    _it = ('{ [2589] = { muro = 420, ceboMin = 200, ceboMax = 200, units = 1, ahorro = 220 },'
+           ' [2996] = { muro = 100, ceboMin = 50, ceboMax = 60, units = 10, ahorro = 400 },'
+           ' [2320] = { muro = 90, ceboMin = 40, ceboMax = 40, units = 25, ahorro = 1000 },'
+           ' [4306] = { muro = 800, ceboMin = 500, ceboMax = 500, units = 3, ahorro = 900 },'
+           ' [14047] = { muro = 300, ceboMin = 100, ceboMax = 100, units = 2, ahorro = 100 } }')
+    if src == "escaneo":
+        lua.execute('ns.Cebos.SetList(2589, nil); OroborosDB.cebos.escaneo["' + _mk + '"] = { t = ' + str(t) + ', items = ' + _it + ' }')
+    else:
+        lua.execute('OroborosResumen = { v = 1, markets = {}, cebos = { ["' + _mk + '"] = { t = ' + str(t) + ', items = { [2589] = "420;200;200;1;220" }, freq = { [2589] = 40 } } } }')
+    lua.execute('ns.Cebos.SetList(2589, "blanca"); ns.Cebos.SetList(2318, "blanca")')
+    lua.execute('ns.Cebos.SetList(4306, "negra"); ns.Cebos.SetList(14047, "negra"); ns.Cebos.SetBank(true)')
+    lua.execute('ns.DB.Market("' + _mk + '").prices[2318] = { min = 77, mv = 80, qty = 10, t = 1 }')
+_datos_cebos(_ago(600))
+_rows = ns.Cebos.Rows(_mk)
+_ids = lambda L: [int(L[i]["itemID"]) for i in range(1, len(L) + 1)]
+check(_ids(_rows["blanca"]) == [2589, 2318] and _rows["blanca"][2].units == 0 and _rows["blanca"][2].muro == 77 and _rows["blanca"][1].muro == 420,
+      "cebos ventana: Rows, la blanca lleva todos; sin cebo, units 0 y muro = mínimo del precio")
+check(_ids(_rows["resto"]) == [2320, 2996] and _rows["resto"][1].ahorro == 1000, "cebos ventana: Rows, sin clasificar ordenado por ahorro")
+check(_ids(_rows["negra"]) == [4306, 14047], "cebos ventana: Rows, la negra solo con cebo y por ahorro")
+lua.execute('OroborosResumen = { v = 1, markets = {}, cebos = { ["' + _mk + '"] = { t = ' + str(_ago(10)) + ', items = {}, freq = { [2589] = 40 } } } }')
+check(ns.Cebos.Rows(_mk)["blanca"][2].freq == 40, "cebos ventana: Rows lleva la frecuencia")
+lua.execute('OroborosResumen = nil')
+lua.execute('OroborosDB.cebos = nil')
+_r0 = ns.Cebos.Rows(_mk)
+check(len(list(_r0["blanca"].keys())) == 0 and len(list(_r0["resto"].keys())) == 0, "cebos ventana: Rows sin datos ni listas devuelve bloques vacíos")
+
+_datos_cebos(_ago(600))
+ns.Cebos.SetBank(False)
+check(ns.Cebos.LoginAlert(_ago(0) + 0) is None, "cebos aviso: sin ser banco no avisa")
+ns.Cebos.SetBank(True)
+_a = ns.Cebos.LoginAlert(_time.time())
+check(_a is not None and "Linen Cloth" in _a and "/oro cebos" in _a and "escaneo de las" in _a and " 2s 00c" in _a and "muro 4s 20c" in _a,
+      f"cebos aviso: con banco y un cebo de la blanca, texto con nombre y comando ({_a})")
+check(ns.Cebos.LoginAlert(_time.time() + 91 * 60 - 600) is None, "cebos aviso: dato de hace más de 90 min no avisa")
+check(ns.Cebos.LoginAlert(_time.time() + 89 * 60 - 600) is not None, "cebos aviso: dato de hace 89 min sí avisa")
+lua.execute('ns.Cebos.SetList(2589, nil); ns.Cebos.SetList(2318, nil)')
+check(ns.Cebos.LoginAlert(_time.time()) is None, "cebos aviso: cebos solo de objetos sin lista no avisan")
+lua.execute('ns.Cebos.SetList(2589, "blanca"); ns.Cebos.SetList(2996, "blanca")')
+_a = ns.Cebos.LoginAlert(_time.time())
+check(_a is not None and _a.startswith("2 cebos de tu lista") and "el mejor: Bolt of Linen Cloth" in _a and "/oro cebos" in _a,
+      f"cebos aviso: con varios, cuenta y el de más ahorro ({_a})")
+lua.execute('OroborosDB.cebos.escaneo = nil')
+check(ns.Cebos.LoginAlert(_time.time()) is None, "cebos aviso: sin datos no avisa")
+_datos_cebos(_ago(600), "api")
+_a = ns.Cebos.LoginAlert(_time.time())
+check(_a is not None and "foto de las" in _a, f"cebos aviso: con la API dice «foto de las» ({_a})")
+
+# aviso al entrar: 5 s después, en el chat y con la ventana abierta
+_datos_cebos(_ago(600))
+lua.execute("LOG = {}; TIMERS = {}")
+ns.Cebos.ScheduleLoginAlert()
+check(len(G.TIMERS) == 1 and not (ns.CebosPanel.frame and ns.CebosPanel.frame.shown), "cebos aviso: se programa y no avisa antes de los 5 s")
+G.RunTimers()
+check(any("/oro cebos" in str(l) for l in G.LOG.values()) and ns.CebosPanel.frame.shown, "cebos aviso: tras el temporizador escribe en el chat y abre la ventana")
+ns.CebosPanel.frame.shown = False
+lua.execute("_OLDT = C_Timer; C_Timer = nil")
+_pc = lua.eval("function(f) return (pcall(f)) end")
+lua.execute("C_Timer = nil")
+_ok = _pc(ns.Cebos.ScheduleLoginAlert)
+lua.execute("C_Timer = {}")
+_ok2 = _pc(ns.Cebos.ScheduleLoginAlert)
+lua.execute("C_Timer = _OLDT")
+check(_ok and _ok2, "cebos aviso: sin C_Timer o sin C_Timer.After no rompe nada")
+
+# comprar: solo añade una línea a la cola
+_datos_cebos(_ago(600))
+lua.execute("OroborosDB.routes[ns.CharKey()] = nil; ns.Queue.Import('NOTE x')"); calls()
+_n0 = len(ns.Queue.Items())
+check(ns.Cebos.Buy(2589, _mk) is True, "cebos comprar: devuelve true con cebo")
+_its = ns.Queue.Items(); _a = _its[len(_its)]
+check(len(_its) == _n0 + 1 and _a.op == "BUY" and _a.itemID == 2589 and _a.qty == 1 and _a.price == 200,
+      f"cebos comprar: añade BUY 2589 qty 1 a 200c ({_a.op}, {_a.qty}, {_a.price})")
+_c = [x[0] for x in calls()]
+check(not any(n in ("StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "PlaceBid") for n in _c), f"cebos comprar: no llama a ninguna compra ({_c})")
+check(ns.Cebos.Buy(2318, _mk) is False and len(ns.Queue.Items()) == _n0 + 1, "cebos comprar: sin cebo devuelve false y no añade nada")
+lua.execute("OroborosDB.cebos.escaneo = nil")
+check(ns.Cebos.Buy(2589, _mk) is False, "cebos comprar: sin datos devuelve false")
+
+# ventana
+_datos_cebos(_ago(600))
+lua.execute("OroborosResumen = nil")
+G.SlashCmdList.OROBOROS("cebos")
+check(ns.CebosPanel.frame is not None and ns.CebosPanel.frame.shown, "cebos ventana: /oro cebos abre la ventana con datos y sin Resumen")
+check("escaneo de las" in (ns.CebosPanel.SourceText(_mk) or ""), f"cebos ventana: la fuente dice «tu escaneo de las» ({ns.CebosPanel.SourceText(_mk)})")
+G.SlashCmdList.OROBOROS("cebos")
+check(not ns.CebosPanel.frame.shown, "cebos ventana: /oro cebos otra vez la cierra")
+lua.execute("OroborosDB.cebos = nil; OroborosResumen = nil")
+G.SlashCmdList.OROBOROS("cebos")
+check(ns.CebosPanel.frame.shown and "Sin datos" in (ns.CebosPanel.SourceText(_mk) or ""), "cebos ventana: sin datos ni listas abre y avisa «Sin datos»")
+ns.CebosPanel.frame.shown = False
+
+# tras un escaneo completo se refresca la ventana abierta, y un fallo no deja el escaneo a medias
+_datos_cebos(_ago(600))
+def _escaneo_completo():
+    lua.execute("Auctionator = nil; AUCTIONATOR_SAVEDVARS = nil; ns.Scanner.lastReplicate = 0; ns.Scanner.lastRead = 0; OroborosDB.lastReplicate = 0")
+    fire("AUCTION_HOUSE_SHOW"); ns.Scanner.FullScan(True); calls()
+    fire("REPLICATE_ITEM_LIST_UPDATE"); G.RunTimers()
+lua.execute("_N = 0; _OLDREF = ns.CebosPanel.Refresh; ns.CebosPanel.Refresh = function() _N = _N + 1 end")
+ns.CebosPanel.frame.shown = True
+_escaneo_completo()
+check(G._N == 1 and ns.Scanner.state == "idle", f"cebos ventana: un escaneo completo refresca la ventana abierta ({G._N})")
+lua.execute("_OLDFS = ns.Cebos.FromScan; ns.Cebos.FromScan = function() error('roto') end")
+_escaneo_completo()
+check(ns.Scanner.state == "idle" and any("subastas). Haz /reload" in str(l) for l in G.LOG.values()), f"cebos escaneo: si FromScan falla el escaneo termina igual ({ns.Scanner.state})")
+lua.execute("ns.Cebos.FromScan = _OLDFS")
+lua.execute("ns.CebosPanel.Refresh = function() error('roto') end")
+_escaneo_completo()
+check(ns.Scanner.state == "idle", "cebos escaneo: si el refresco de la ventana falla el escaneo termina igual")
+lua.execute("ns.CebosPanel.Refresh = _OLDREF")
+ns.CebosPanel.frame.shown = False
+lua.execute("OroborosDB.cebos = nil; OroborosResumen = nil")
+
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

@@ -163,3 +163,106 @@ function C.SetBank(on)
     local s = store()
     if s then s.banco[ns.CharKey()] = on and true or nil end
 end
+
+----------------------------------------------------------------------
+-- Ventana, aviso al entrar y compra (la ventana está en CebosPanel.lua)
+----------------------------------------------------------------------
+local ALERT_MAX_AGE = 5400                   -- el aviso solo vale con un dato de menos de 90 min
+
+local function byAhorro(a, b)
+    if (a.ahorro or 0) ~= (b.ahorro or 0) then return (a.ahorro or 0) > (b.ahorro or 0) end
+    return a.itemID < b.itemID
+end
+
+local function listIDs(name)
+    local s = OroborosDB and OroborosDB.cebos
+    local out = {}
+    for id in pairs((s and s[name]) or {}) do out[#out + 1] = id end
+    return out
+end
+
+-- Filas de la ventana: { blanca = {…}, resto = {…}, negra = {…} }, cada una { itemID, muro, ceboMin, ceboMax,
+-- units, ahorro, freq } y ordenadas por ahorro. La blanca lleva todos sus objetos (sin cebo: units 0 y muro =
+-- mínimo del precio guardado); resto y negra, solo los que tienen cebo.
+function C.Rows(mk)
+    mk = mk or ns.MarketKey()
+    local cur = C.Current(mk)
+    local items = cur and cur.items or {}
+    local function row(id, d)
+        return { itemID = id, muro = d.muro, ceboMin = d.ceboMin, ceboMax = d.ceboMax,
+                 units = d.units or 0, ahorro = d.ahorro or 0, freq = C.Freq(id, mk) }
+    end
+    local out = { blanca = {}, resto = {}, negra = {} }
+    for _, id in ipairs(listIDs("blanca")) do
+        local d = items[id]
+        if not d then
+            local p = ns.DB.GetPrice(id, mk)
+            d = { muro = p and p.min or nil, units = 0, ahorro = 0 }
+        end
+        out.blanca[#out.blanca + 1] = row(id, d)
+    end
+    for id, d in pairs(items) do
+        if (d.units or 0) > 0 then
+            local l = C.ListOf(id)
+            if l == "negra" then out.negra[#out.negra + 1] = row(id, d)
+            elseif l == nil then out.resto[#out.resto + 1] = row(id, d) end
+        end
+    end
+    for _, t in pairs(out) do table.sort(t, byAhorro) end
+    return out
+end
+
+local function priceText(d)
+    if d.ceboMin and d.ceboMax and d.ceboMin ~= d.ceboMax then
+        return ns.Money(d.ceboMin) .. "-" .. ns.Money(d.ceboMax)
+    end
+    return ns.Money(d.ceboMax)
+end
+
+-- Texto del aviso al entrar, o nil. Solo con el banco, un dato de hace como mucho ALERT_MAX_AGE segundos y
+-- algún cebo de la lista blanca.
+function C.LoginAlert(now)
+    if not C.IsBank() then return nil end
+    local cur = C.Current()
+    if not cur or (now or time()) - cur.t > ALERT_MAX_AGE then return nil end
+    local list = {}
+    for id, d in pairs(cur.items) do
+        if (d.units or 0) > 0 and C.ListOf(id) == "blanca" then list[#list + 1] = { id = id, d = d } end
+    end
+    if #list == 0 then return nil end
+    table.sort(list, function(a, b)
+        if (a.d.ahorro or 0) ~= (b.d.ahorro or 0) then return (a.d.ahorro or 0) > (b.d.ahorro or 0) end
+        return a.id < b.id
+    end)
+    local best = list[1]
+    local when = string.format("%s de las %s", cur.src == "escaneo" and "escaneo" or "foto", date("%H:%M", cur.t))
+    if #list == 1 then
+        return string.format("%s a %s (muro %s), %s. /oro cebos", ns.DB.ItemName(best.id), priceText(best.d),
+            ns.Money(best.d.muro), when)
+    end
+    return string.format("%d cebos de tu lista (el mejor: %s a %s), %s. /oro cebos", #list, ns.DB.ItemName(best.id),
+        priceText(best.d), when)
+end
+
+-- Comprar solo añade una línea a la cola; la compra real es un clic en «Siguiente».
+function C.Buy(itemID, mk)
+    local cur = C.Current(mk)
+    local d = cur and cur.items[itemID]
+    if not d or (d.units or 0) <= 0 or not d.ceboMax then return false end
+    ns.Queue.Import(string.format("BUY %d %d %d", itemID, d.units, d.ceboMax), true)
+    return true
+end
+
+-- A los 5 s de entrar: si hay aviso, al chat y se abre la ventana
+function C.ScheduleLoginAlert()
+    if not (C_Timer and C_Timer.After) then return end
+    C_Timer.After(5, function()
+        local ok, text = pcall(C.LoginAlert, time())
+        if ok and text then
+            ns.Print(text)
+            if ns.CebosPanel then pcall(ns.CebosPanel.Show) end
+        end
+    end)
+end
+
+ns.On("PLAYER_LOGIN", function() C.ScheduleLoginAlert() end)
