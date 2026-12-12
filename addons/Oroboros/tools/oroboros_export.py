@@ -167,6 +167,7 @@ CREATE TABLE reagents   (recipe_id INTEGER, item_id INTEGER, qty REAL, alternati
                          PRIMARY KEY (recipe_id, item_id));
 CREATE TABLE quest_items(item_id INTEGER PRIMARY KEY, quest_id INTEGER, title TEXT, money INTEGER, xp INTEGER,
                          rewards TEXT, choices TEXT, objective TEXT, t INTEGER);  -- misión que empieza con el objeto
+CREATE TABLE cebos_listas(item_id INTEGER PRIMARY KEY, lista TEXT);   -- OroborosDB.cebos: 'blanca' | 'negra'
 CREATE VIEW recipe_cost AS
   SELECT r.recipe_id, r.item_id, r.qty,
          COALESCE(i.vendor_buy, p.min) AS unit_cost,
@@ -260,6 +261,12 @@ def write_sqlite(db, path):
         con.execute("INSERT INTO quest_items VALUES (?,?,?,?,?,?,?,?,?)", (
             int(item_id), q.get("q"), q.get("title"), q.get("money") or 0, q.get("xp") or 0,
             json.dumps(pairs_list(q.get("items"))), json.dumps(pairs_list(q.get("choices"))), q.get("obj"), q.get("t")))
+    cb = db.get("cebos")
+    if isinstance(cb, dict):
+        for lista in ("blanca", "negra"):
+            for item_id, on in as_dict(cb.get(lista)).items():
+                if on:
+                    con.execute("INSERT OR REPLACE INTO cebos_listas VALUES (?,?)", (int(item_id), lista))
     wb = db.get("warband")
     if isinstance(wb, dict):
         for item_id, n in as_dict(wb.get("items")).items():

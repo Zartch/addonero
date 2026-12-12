@@ -3003,6 +3003,58 @@ _ls = LuaRuntime(unpack_returned_tuples=True); _ls.execute(open(_sout, encoding=
 check("cebos = {\n}," in open(_sout, encoding="utf-8").read() and len(list(_ls.globals().OroborosResumen["cebos"].keys())) == 0,
       "Resumen.lua: un archivo sin tablas de la API escribe `cebos` vacío")
 
+# listas de cebos en la exportación y pestaña Cebos del panel (tarea 6)
+import oroboros_export as _EX6
+def _cebos_plan(db):
+    d = _tf.mkdtemp(); path = os.path.join(d, "oroboros.sqlite")
+    _EX6.write_sqlite(db, path)
+    return d, path
+_, _p6 = _cebos_plan({"cebos": {"blanca": {11018: True}, "negra": {2589: True}}})
+_r6 = sqlite3.connect(_p6).execute("SELECT item_id, lista FROM cebos_listas ORDER BY item_id").fetchall()
+check(_r6 == [(2589, "negra"), (11018, "blanca")], f"exportar: las listas de cebos van a cebos_listas ({_r6})")
+_, _p6 = _cebos_plan({})
+check(sqlite3.connect(_p6).execute("SELECT COUNT(*) FROM cebos_listas").fetchone()[0] == 0,
+      "exportar: sin `cebos` en las SavedVariables la tabla queda vacía")
+_w6a, _p6a = _cebos_plan({"cebos": {"blanca": {7000: True, 7002: True, 9999: True}}})
+_w6b, _p6b = _cebos_plan({"cebos": {"negra": {7000: True}}})
+_w6c, _p6c = _cebos_plan({})
+_c6 = sqlite3.connect(_ca)
+_k6 = PNL.cebos(_c6, _p6c, now=_tn0 + 600)
+_h6 = _k6["houses"][0]
+check(_k6["now"] == _tn0 + 600 and len(_k6["houses"]) == 1 and _h6["house"] == 111 and _h6["t"] == _tn0
+      and _h6["name"] == "Casa de subastas de la Alianza", f"panel cebos: una entrada por casa con su hora ({_h6['house']}, {_h6['t']}, {_h6['name']})")
+check([r["id"] for r in _h6["resto"]] == [7000] and not _h6["blanca"] and not _h6["negra"],
+      f"panel cebos: el objeto con cebo sale en resto ({_h6})")
+_r70 = _h6["resto"][0]
+check((_r70["muro"], _r70["cebo_min"], _r70["cebo_max"], _r70["units"], _r70["ahorro"], _r70["freq"]) == (420, 200, 200, 1, 220, 0.5)
+      and _r70["name"] == "objeto 7000", f"panel cebos: columnas de la fila ({_r70})")
+_ha = PNL.cebos(_c6, _p6a, now=_tn0)["houses"][0]
+check([r["id"] for r in _ha["blanca"]] == [7000, 7002] and not _ha["resto"] and not _ha["negra"],
+      f"panel cebos: la lista blanca va por ahorro y sin muro en la casa no sale ({[r['id'] for r in _ha['blanca']]})")
+_r72 = _ha["blanca"][1]
+check(_r72["units"] == 0 and _r72["muro"] == 400 and _r72["cebo_min"] is None and _r72["ahorro"] == 0,
+      f"panel cebos: de la blanca con muro y sin cebo, units 0 ({_r72})")
+_hb = PNL.cebos(_c6, _p6b, now=_tn0)["houses"][0]
+check([r["id"] for r in _hb["negra"]] == [7000] and not _hb["resto"] and not _hb["blanca"],
+      f"panel cebos: el objeto de la negra sale en negra ({_hb})")
+_hn = PNL.cebos(_c6, None, now=_tn0)["houses"][0]
+check([r["id"] for r in _hn["resto"]] == [7000], "panel cebos: sin plan_db todo va a resto")
+_hn2 = PNL.cebos(_c6, os.path.join(_w6a, "no_existe.sqlite"), now=_tn0)["houses"][0]
+check([r["id"] for r in _hn2["resto"]] == [7000], "panel cebos: con plan_db inexistente todo va a resto")
+_c6.close()
+_sq = sqlite3.connect(_p6c); _sq.execute("DROP TABLE cebos_listas"); _sq.commit(); _sq.close()
+_c6 = sqlite3.connect(_ca)
+check([r["id"] for r in PNL.cebos(_c6, _p6c, now=_tn0)["houses"][0]["resto"]] == [7000], "panel cebos: sin la tabla todo va a resto")
+_c6.close()
+_srv6 = PNL.make_server(_w6a, port=0, state={}, archive=_ca)
+_pt6 = _srv6.server_address[1]
+_th6 = _th.Thread(target=_srv6.serve_forever, daemon=True); _th6.start()
+with _ur.urlopen(f"http://127.0.0.1:{_pt6}/api/cebos", timeout=10) as _rs:
+    _g6 = _js.loads(_rs.read().decode("utf-8"))
+_srv6.shutdown(); _srv6.server_close()
+check([r["id"] for r in _g6["houses"][0]["blanca"]] == [7000, 7002], f"panel: GET /api/cebos responde con las listas ({_g6['houses'][0]['blanca'][:1]})")
+check('["cebos", "Cebos"]' in _html, "panel: la página tiene la pestaña Cebos")
+
 # cebos en el juego (tarea 3): ns.Cebos repite la regla de Python y guarda lo escaneado
 _lt = lambda L: None if L is None else lua.table_from([lua.table_from(list(x)) for x in L])
 def _par(lad, usual, ph=0.0, name=""):
