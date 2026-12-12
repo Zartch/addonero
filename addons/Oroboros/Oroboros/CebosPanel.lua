@@ -9,12 +9,22 @@ local W, PAD, ROW_H, VISIBLE, TOP = 700, 12, 36, 11, 58
 local BTN_W = 64
 CP.negraOpen = false              -- la lista negra empieza plegada
 
+-- ¿El dato es lo bastante reciente (ALERT_MAX_AGE) para comprar? Con dato antiguo no se enseña Comprar.
+function CP.CanBuy(mk)
+    local cur = ns.Cebos.Current(mk)
+    return cur ~= nil and time() - cur.t <= ns.Cebos.ALERT_MAX_AGE
+end
+
 function CP.SourceText(mk)
     local cur = ns.Cebos.Current(mk)
-    if not cur then return "Sin datos: abre el panel de escritorio o haz un escaneo completo" end
-    local hora = date("%H:%M", cur.t)
-    if cur.src == "escaneo" then return "tu escaneo de las " .. hora end
-    return "foto de la API de las " .. hora
+    if not cur then
+        return "Sin datos: hace falta el resumen del panel de escritorio (Resumen.lua); con él, también vale un escaneo completo."
+    end
+    local old = time() - cur.t > ns.Cebos.ALERT_MAX_AGE
+    local when = old and date("del %d/%m a las %H:%M", cur.t) or date("de las %H:%M", cur.t)
+    local text = (cur.src == "escaneo" and "tu escaneo " or "foto de la API ") .. when
+    if old then text = text .. " (dato antiguo)" end
+    return text
 end
 
 -- Líneas de la ventana: cabeceras ({ head, toggle }) y objetos ({ d, list })
@@ -49,7 +59,7 @@ end
 
 local function act(what, id)
     if what == "buy" then
-        ns.Cebos.Buy(id)
+        if not ns.Cebos.Buy(id) then ns.Print("cebos: ya está en la cola o ya no hay cebo") end
     else
         ns.Cebos.SetList(id, what)         -- "blanca", "negra" o nil (quitar)
     end
@@ -77,7 +87,7 @@ local function makeRow(f, k)
     r.b1:SetPoint("TOPRIGHT", -4 - (BTN_W + 4), -7)
     r.b2 = S.Button(r, "", BTN_W, 22)
     r.b2:SetPoint("TOPRIGHT", -4 - 2 * (BTN_W + 4), -7)
-    r.buy:SetScript("OnClick", function() if r.d then act("buy", r.d.itemID) end end)
+    r.buy:SetScript("OnClick", function() if r.d and CP.CanBuy() then act("buy", r.d.itemID) end end)
     r.b1:SetScript("OnClick", function() if r.d then act(r.act1, r.d.itemID) end end)
     r.b2:SetScript("OnClick", function() if r.d then act(r.act2, r.d.itemID) end end)
     r:SetScript("OnMouseUp", function()
@@ -131,6 +141,7 @@ function CP.Refresh()
     local mk = ns.MarketKey()
     f.source:SetText(CP.SourceText(mk))
     if f.bank.SetChecked then f.bank:SetChecked(ns.Cebos.IsBank()) end
+    local canBuy = CP.CanBuy(mk)
     local entries = CP.Entries(mk)
     CP.count = #entries
     CP.offset = math.max(0, math.min(CP.offset or 0, math.max(0, #entries - VISIBLE)))
@@ -157,7 +168,7 @@ function CP.Refresh()
                 r.icon:Show()
                 r.t1:SetText(ns.DB.ItemName(d.itemID) .. "  " .. S.Hex("muted", "muro " .. (d.muro and ns.Coin(d.muro) or "?")))
                 r.t2:SetText(detail(d))
-                if (d.units or 0) > 0 then r.buy:Show() end
+                if canBuy and (d.units or 0) > 0 then r.buy:Show() end
                 if e.list == nil then
                     r.act1, r.act2 = "blanca", "negra"
                     r.b1:SetText("Blanca"); r.b2:SetText("Negra")

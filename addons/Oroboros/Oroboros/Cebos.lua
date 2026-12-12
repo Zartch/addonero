@@ -88,11 +88,14 @@ local function stackable(itemID)
 end
 
 -- Tras un escaneo completo: `byItem[itemID] = { {precio, unidades}, … }` (sin ordenar). Guarda los objetos
--- apilables con cebo en OroborosDB.cebos.escaneo[mk].
+-- apilables con cebo en OroborosDB.cebos.escaneo[mk]. Sin resumen de ese mercado no hay precio habitual: no
+-- guarda nada (un dato vacío con hora nueva taparía la foto de la API).
 function C.FromScan(byItem, mk)
     local s = store()
     if not s or type(byItem) ~= "table" then return end
     mk = mk or ns.MarketKey()
+    local r = OroborosResumen
+    if not (type(r) == "table" and type(r.markets) == "table" and r.markets[mk]) then return end
     local items = {}
     for itemID, lad in pairs(byItem) do
         local usual, perHour = C.Inputs(itemID, mk)
@@ -154,7 +157,7 @@ function C.ListOf(itemID)
     return nil
 end
 
--- Personaje que hace de banco de cebos (compra para revender)
+-- Personaje «banco»: el que recibe el aviso de cebos al entrar (los cebos se compran para consumo propio)
 function C.IsBank()
     local s = OroborosDB and OroborosDB.cebos
     return (s and s.banco and s.banco[ns.CharKey()]) == true
@@ -169,6 +172,7 @@ end
 -- Ventana, aviso al entrar y compra (la ventana está en CebosPanel.lua)
 ----------------------------------------------------------------------
 local ALERT_MAX_AGE = 5400                   -- el aviso solo vale con un dato de menos de 90 min
+C.ALERT_MAX_AGE = ALERT_MAX_AGE              -- la ventana usa el mismo límite para el «dato antiguo»
 
 local function byAhorro(a, b)
     if (a.ahorro or 0) ~= (b.ahorro or 0) then return (a.ahorro or 0) > (b.ahorro or 0) end

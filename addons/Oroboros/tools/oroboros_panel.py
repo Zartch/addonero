@@ -261,13 +261,17 @@ def cebos(con, plan_db, now=None):
             pass
         finally:
             p.close()
+    try:
+        houses = con.execute("SELECT house, name, faction FROM api_houses ORDER BY house").fetchall()
+    except sqlite3.OperationalError:               # el archivo no tiene tablas de la API: sin casas
+        return {"now": int(now or time.time()), "houses": []}
     snap = oroboros_cebos.snapshot(con, always=lists["blanca"])
     by_house = {}
     for key in sorted(snap):
         by_house.setdefault(snap[key]["house"], snap[key])      # varias claves de mercado pueden compartir casa
     out = []
     ids = set()
-    for h, name, fac in con.execute("SELECT house, name, faction FROM api_houses ORDER BY house").fetchall():
+    for h, name, fac in houses:
         s = by_house.get(h)
         if not s:
             continue

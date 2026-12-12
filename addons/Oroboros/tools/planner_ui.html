@@ -1144,7 +1144,7 @@ async function renderCebos() {
     const v = await apiGet("/api/cebos");
     const table = rows => `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Muro</th><th class="n">Cebo</th><th class="n">Unidades</th><th class="n">Ahorro</th><th class="n">Con cebo</th></tr></thead><tbody>${rows.map(r => {
       const cebo = r.units > 0 ? (r.cebo_min !== r.cebo_max ? `${money(r.cebo_min)} – ${money(r.cebo_max)}` : money(r.cebo_max)) : '<span class="sub">sin cebo ahora</span>';
-      return `<tr><td style="color:${qualTxt(r.quality)}"><a href="#subasta" data-goto="${r.id}">${esc(r.name)}</a></td><td class="n">${money(r.muro)}</td><td class="n">${cebo}</td><td class="n">${fmtN(r.units)}</td><td class="n">${r.units > 0 ? money(r.ahorro) : "—"}</td><td class="n">${r.freq != null ? Math.round(r.freq * 100) + " % de las horas" : "—"}</td></tr>`;
+      return `<tr><td style="color:${qualTxt(r.quality)}"><a href="#subasta" data-goto="${r.id}">${esc(r.name)}</a></td><td class="n">${money(r.muro)}</td><td class="n">${cebo}</td><td class="n">${fmtN(r.units)}</td><td class="n">${r.units > 0 ? money(r.ahorro) : "—"}</td><td class="n">${r.freq > 0 ? Math.round(r.freq * 100) + " % de las horas" : "—"}</td></tr>`;
     }).join("")}</tbody></table></div>`;
     const block = (title, rows, empty) => `<h3>${title}</h3>` + (rows.length ? table(rows) : `<p class="sub">${empty}</p>`);
     el.innerHTML = `<div class="panel"><header><h2>Cebos</h2></header>

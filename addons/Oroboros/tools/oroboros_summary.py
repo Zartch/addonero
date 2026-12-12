@@ -85,12 +85,19 @@ def drop_outliers(rows):
     return [r for r in rows[:-1] if med / OUTLIER_X <= r[1] <= med * OUTLIER_X] + rows[-1:]
 
 
-def usual7(rows, today):
-    """Precio habitual: media de los últimos 7 días de daily.mv (tras quitar los datos sueltos), o None.
-    rows: [(día 'AAAA-MM-DD', mv, …)] ordenadas por día. Es el segundo campo de la cadena de item_summary."""
-    rows = drop_outliers([r for r in rows if r[1] is not None])
+def _usual_of(rows, today):
+    """Media de los últimos 7 días de las filas (ya sin datos sueltos ni valores vacíos), o None.
+    Es la única cuenta del precio habitual: la usan la cadena de item_summary y price_inputs."""
     days = {datetime.date.fromisoformat(r[0]): r[1] for r in rows}
     return _mean([v for d, v in days.items() if today - datetime.timedelta(days=6) <= d <= today])
+
+
+def usual7(rows, today):
+    """Precio habitual: media de los últimos 7 días de daily.mv (tras quitar los datos sueltos), en cobre entero, o None.
+    rows: [(día 'AAAA-MM-DD', mv, …)] ordenadas por día. Es el entero que lleva el segundo campo de la cadena de
+    item_summary (mismo filtrado, una sola vez, y mismo redondeo)."""
+    u = _usual_of(drop_outliers([r for r in rows if r[1] is not None]), today)
+    return None if u is None else int(_r(u))
 
 
 def price_inputs(con, market_id, house, today):
@@ -140,7 +147,7 @@ def item_summary(rows, bands, today, sold=None, src=None):
         y, w, _ = (today - datetime.timedelta(weeks=k)).isocalendar()
         weeks.append(_r(_mean([v for d, v in days.items() if d.isocalendar()[:2] == (y, w)])))
     daily = [_r(days.get(today - datetime.timedelta(days=k))) for k in range(13, -1, -1)]
-    fields = [_r(days[last]), _r(usual7(rows, today)), _r(_mean(since(30))), _r(_mean(since(90))),
+    fields = [_r(days[last]), _r(_usual_of(rows, today)), _r(_mean(since(30))), _r(_mean(since(90))),
               _r(days[lo_d]), lo_d.strftime("%Y%m%d"), _r(days[hi_d]), hi_d.strftime("%Y%m%d"),
               "" if sell is None else str(sell), "" if cheap is None else str(cheap),
               ",".join(weeks), ",".join(daily), last.strftime("%Y%m%d")]
@@ -225,7 +232,7 @@ def write_resumen(archive_path, out_path, today=None, uses=None):
         lines.append("  items = { " + "".join(
             f"[{int(i)}] = {lua_str('%d;%d;%d;%d;%d' % (d['muro'], d['cebo_min'], d['cebo_max'], d['units'], d['ahorro']))}, "
             for i, d in its) + "},")
-        lines.append("  freq = { " + "".join(f"[{int(i)}] = {int(round(f * 100))}, " for i, f in sorted(c["freq"].items())) + "},")
+        lines.append("  freq = { " + "".join(f"[{int(i)}] = {oroboros_cebos.pct(f)}, " for i, f in sorted(c["freq"].items())) + "},")
         lines.append("},")
     lines.append("},")
     lines.append("}")

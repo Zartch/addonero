@@ -3,7 +3,8 @@
 Oroboros — muros y cebos (docs/cebos.md, sección «La regla»).
 
 Un «muro» es el precio donde empieza el volumen en la lista de la subasta; un «cebo» es una publicación
-mucho más barata que el muro (un error de precio de otro jugador) que se puede comprar y revender al muro.
+mucho más barata que el muro (un error de precio de otro jugador). Los cebos se compran para consumo propio
+(lo que el usuario gasta de forma recurrente); el personaje «banco» es el que recibe el aviso al entrar.
 Aquí solo está la regla, pura y sin red; el addon la repite en Lua con las mismas constantes.
 """
 
@@ -55,7 +56,12 @@ def detect(lad, usual, per_hour=0.0):
             "cebo_min": int(min(p for p, _ in baits)),
             "cebo_max": int(max(p for p, _ in baits)),
             "units": int(sum(q for _, q in baits)),
-            "ahorro": int(round(sum((wall - p) * q for p, q in baits)))}
+            "ahorro": int(sum((wall - p) * q for p, q in baits) + 0.5)}
+
+
+def pct(f):
+    """Frecuencia (0-1) como % entero, redondeado hacia arriba en el medio como el `floor(x + 0.5)` de Lua."""
+    return int(f * 100 + 0.5)
 
 
 def frequency(hours, usual):
@@ -112,8 +118,11 @@ def snapshot(con, today=None, always=(), only=None):
                 if d is None:
                     continue
                 if item in always or (stackable(item) and d["units"] > 0):
-                    items[item] = dict(d, freq=freq.get(item, 0.0))
-        except sqlite3.OperationalError:       # al archivo le falta una tabla: ese mercado se salta
+                    f = freq.get(item, 0.0)
+                    items[item] = dict(d, freq=f if f >= FREQ_MIN else 0.0)   # como `freq`: por debajo del 5 % no cuenta
+        except sqlite3.OperationalError as e:
+            if "no such table" not in str(e):      # solo se salta el mercado si al archivo le falta una tabla
+                raise
             continue
         out[key] = {"t": int(t), "house": house, "items": items,
                     "freq": {i: f for i, f in freq.items() if f >= FREQ_MIN}}

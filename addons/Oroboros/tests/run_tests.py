@@ -2987,6 +2987,33 @@ try:
 finally:
     API.demand = _dm0
 check(_pf[7000][1] == 2.0, f"cebos: con ventas fiables, ventas por hora = vendidas al día / 24 ({_pf[7000]})")
+# arreglos finales F1: el precio habitual de Python es el mismo entero que lleva la cadena y que lee el juego
+_f1 = [((_today - datetime.timedelta(days=5 - k)).isoformat(), v, v, v) for k, v in enumerate([460, 1400, 1400, 1400, 100, 320])]
+_f1s = _OS.item_summary(_f1, None, _today)
+check(int(_f1s.split(";")[1]) == 996, f"final F1: el avg7 de la cadena filtra una sola vez, como antes de la rama ({_f1s.split(';')[1]})")
+for _row in _f1:
+    _cc.execute("INSERT OR REPLACE INTO daily (market_id, item_id, day, min_low, min_high, mv, qty_max, src) VALUES (?,7010,?,?,?,?,1000,'obs')",
+                (_cmid, _row[0], _row[1], _row[1], _row[1]))
+_cc.commit()
+_pi1 = _OS.price_inputs(_cc, _cmid, 111, _today)
+check(_pi1[7010][0] == 996 and isinstance(_pi1[7010][0], int) and _pi1[7010][0] == PH.Parse(_f1s).avg7,
+      f"final F1: price_inputs da el mismo entero que PriceHistory.Parse(cadena).avg7 ({_pi1[7010][0]}, {PH.Parse(_f1s).avg7})")
+_cc.execute("DELETE FROM daily WHERE item_id=7010"); _cc.commit()
+# F6: por debajo de FREQ_MIN la frecuencia sale 0.0 (panel y juego enseñan lo mismo)
+_c3 = sqlite3.connect(":memory:"); _cc.backup(_c3)      # copia con un objeto 7003: 1 hora con cebo de 21 (4,8 %)
+_t3 = _tn0 + 60
+API.ingest(_c3, 111, _t3, [_au(60, 7003, 1, 200, "LONG", True), _au(61, 7003, 500, 420, "LONG", True)])
+_c3.execute("UPDATE api_item_hour SET min=420, mv=430 WHERE house=111 AND t=? AND item_id=7003", (_t3,))
+for _k in range(1, 21):
+    _c3.execute("INSERT OR REPLACE INTO api_item_hour (house, t, item_id, min, mv, qty, n) VALUES (111,?,7003,?,430,1000,10)", (_t3 - 3600 * _k, 200 if _k == 1 else 420))
+_c3.execute("INSERT OR REPLACE INTO items (item_id, stack) VALUES (7003, 200)")
+for _k in range(7):
+    _c3.execute("INSERT OR REPLACE INTO daily (market_id, item_id, day, min_low, min_high, mv, qty_max, src) VALUES (?,7003,?,400,400,400,1000,'obs')",
+                (_cmid, (_today - datetime.timedelta(days=_k)).isoformat()))
+_s6 = _OC.snapshot(_c3, _today)["Cebo-Alliance"]
+check(7003 in _s6["items"] and _s6["items"][7003]["freq"] == 0.0 and 7003 not in _s6["freq"],
+      f"final F6: frecuencia por debajo del 5 % sale 0.0 en items y no entra en freq ({_s6['items'].get(7003)})")
+_c3.close()
 _cc.close()
 _cout = os.path.join(_cd, "Resumen.lua")
 _wr(_ca, _cout, today=_today)
@@ -3077,6 +3104,31 @@ tabs6 = {r[0] for r in _nc.execute("SELECT name FROM sqlite_master WHERE type='t
 _nc.close()
 check(_err6 is None and _sn6 == {} and _pn6 == {"now": _tn0, "houses": []}, f"cebos: sin api_item_hour se salta el mercado sin error ({_err6}, {_sn6})")
 check("api_item_hour" not in tabs6, "cebos: la foto no crea las tablas que faltan")
+# arreglos finales F7: sin api_houses, /api/cebos devuelve casas vacías sin error
+_nd7 = _tf.mkdtemp(); _na7 = os.path.join(_nd7, "sin_casas.sqlite"); _sh.copy(_ca, _na7)
+_n7 = sqlite3.connect(_na7); _n7.execute("DROP TABLE api_houses"); _n7.commit(); _n7.close()
+_n7 = sqlite3.connect(_na7)
+try:
+    _p7 = PNL.cebos(_n7, None, now=_tn0); _e7 = None
+except Exception as _x7:
+    _p7 = None; _e7 = _x7
+_n7.close()
+check(_e7 is None and _p7 == {"now": _tn0, "houses": []}, f"final F7: sin api_houses, cebos() da casas vacías sin error ({_e7}, {_p7})")
+# F8: solo se salta el mercado si falta una tabla; otro error de SQLite se relanza
+_ladders0 = API.ladders
+def _ladders_locked(con, house): raise sqlite3.OperationalError("database is locked")
+API.ladders = _ladders_locked
+_c8 = sqlite3.connect(_ca)
+try:
+    _OC.snapshot(_c8, _today); _e8 = None
+except sqlite3.OperationalError as _x8:
+    _e8 = str(_x8)
+finally:
+    API.ladders = _ladders0; _c8.close()
+check(_e8 == "database is locked", f"final F8: un error que no es de tabla que falta se relanza ({_e8})")
+# F5: ahorro y % con el mismo redondeo que Lua (floor(x + 0.5))
+check(_OC.detect([(199.5, 1), (420, 500)], 400)["ahorro"] == 221 and _OC.pct(0.125) == 13 and _OC.pct(0.5) == 50,
+      "final F5: ahorro a medio cobre y % de frecuencia redondean hacia arriba, como Lua")
 
 # cebos en el juego (tarea 3): ns.Cebos repite la regla de Python y guarda lo escaneado
 _lt = lambda L: None if L is None else lua.table_from([lua.table_from(list(x)) for x in L])
@@ -3097,6 +3149,8 @@ _par([], 400, 0.0, "lista vacía")
 _par(None, 400, 0.0, "sin lista")
 _par([(1, 5), (2, 5000)], 2, 0.0, "muro bajo 10 cobres")
 _par([(5, 1), (10, 500)], 10, 0.0, "muro justo de 10 cobres")
+_par([(199.5, 1), (420, 500)], 400, 0.0, "cebo a medio cobre")
+check(ns.Cebos.Detect(_lt([(199.5, 1), (420, 500)]), 400, 0).ahorro == 221, "final F5: Lua da 221 con un cebo a medio cobre")
 check(ns.Cebos.Detect(_lt(_suave), 100, 0).ceboMin is None, "cebos Lua: escalera suave sin cebos deja ceboMin vacío")
 _f = lambda lad, ph=0: tuple(ns.Cebos.Floor(_lt(lad), ph)) if lad is not None else tuple(ns.Cebos.Floor(None, ph))
 check(_f([(200, 2), (206, 351), (208, 1520)], 121) == (206, 2) and _f([(23500, 7), (34000, 10)], 0.3) == (23500, 0)
@@ -3347,6 +3401,47 @@ check(ns.Scanner.state == "idle", "cebos escaneo: si el refresco de la ventana f
 lua.execute("ns.CebosPanel.Refresh = _OLDREF")
 ns.CebosPanel.frame.shown = False
 lua.execute("OroborosDB.cebos = nil; OroborosResumen = nil")
+
+# arreglos finales F2, F3 y F4: dato antiguo, escaneo sin resumen y Comprar sin respuesta
+_buys_lua = lua.eval("function() local out = {} for _, r in ipairs(ns.CebosPanel.frame.rows) do if type(r.d) == 'table' and r.buy.shown == true then out[#out + 1] = r end end return out end")
+def _filas_con_comprar():
+    return list(_buys_lua().values())
+_t_old = _ago(2 * 86400)
+_dia = _time.strftime("%d/%m", _time.localtime(_t_old)); _hora = _time.strftime("%H:%M", _time.localtime(_t_old))
+_datos_cebos(_t_old, "api")
+check(ns.CebosPanel.SourceText(_mk) == f"foto de la API del {_dia} a las {_hora} (dato antiguo)",
+      f"final F2: foto antigua con día y aviso ({ns.CebosPanel.SourceText(_mk)})")
+ns.CebosPanel.Show()
+check(not ns.CebosPanel.CanBuy(_mk) and len(_filas_con_comprar()) == 0, "final F2: con dato antiguo las filas no enseñan Comprar")
+_datos_cebos(_t_old)
+check(ns.CebosPanel.SourceText(_mk) == f"tu escaneo del {_dia} a las {_hora} (dato antiguo)",
+      f"final F2: escaneo antiguo con día y aviso ({ns.CebosPanel.SourceText(_mk)})")
+ns.CebosPanel.Refresh()
+check(len(_filas_con_comprar()) == 0, "final F2: con escaneo antiguo tampoco hay Comprar")
+_datos_cebos(_ago(600))
+_hf = _time.strftime("%H:%M", _time.localtime(_ago(600)))
+check(ns.CebosPanel.SourceText(_mk) == f"tu escaneo de las {_hf}" and ns.CebosPanel.CanBuy(_mk),
+      f"final F2: con dato reciente, el texto de siempre y Comprar disponible ({ns.CebosPanel.SourceText(_mk)})")
+ns.CebosPanel.Refresh()
+check(len(_filas_con_comprar()) > 0, "final F2: con dato reciente las filas con cebo enseñan Comprar")
+# F4: el segundo clic no es silencioso
+lua.execute("OroborosDB.routes[ns.CharKey()] = nil; ns.Queue.Import('NOTE x'); LOG = {}"); calls()
+_fila = [r for r in _filas_con_comprar() if int(r.d.itemID) == 2589][0]
+_fila.buy.scripts.OnClick(_fila.buy)
+check(not any("ya está en la cola" in str(l) for l in G.LOG.values()), "final F4: el primer clic añade a la cola sin mensaje")
+_fila = [r for r in _filas_con_comprar() if int(r.d.itemID) == 2589][0]
+_fila.buy.scripts.OnClick(_fila.buy)
+check(any("cebos: ya está en la cola o ya no hay cebo" in str(l) for l in G.LOG.values()), "final F4: el segundo clic avisa de que ya está en la cola")
+# F3: un escaneo sin resumen del mercado no tapa la foto de la API
+_datos_cebos(_ago(600), "api")
+lua.execute('OroborosResumen.markets = {}')
+ns.Cebos.FromScan(G._SCAN, _mk)
+check(G.OroborosDB.cebos.escaneo[_mk] is None and ns.Cebos.Current(_mk).src == "api",
+      "final F3: sin Resumen.markets[mk], FromScan no guarda nada y Current sigue dando la foto de la API")
+lua.execute("OroborosDB.cebos = nil; OroborosResumen = nil")
+check(ns.CebosPanel.SourceText(_mk) == "Sin datos: hace falta el resumen del panel de escritorio (Resumen.lua); con él, también vale un escaneo completo.",
+      "final F3: texto de «Sin datos» con la pista del resumen")
+ns.CebosPanel.frame.shown = False
 
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")

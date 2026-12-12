@@ -282,9 +282,9 @@ En los objetos que se venden mucho, la mayoría pone el mismo precio y se forma 
 - **Precio de venta**: con un cebo delante, la cola publica bajo el muro y lo dice en la línea de estado.
 - **Ventana** (`/oro cebos`): hora y origen del dato (tu último escaneo o la foto de la API, lo más reciente) y tres bloques: **lista blanca** (tus compras habituales: salen todos, tengan cebo o no, con el muro y con qué parte de las horas de los últimos 7 días tienen cebo), **sin clasificar** (los que tienen cebo ahora) y **lista negra** (plegada). Cada fila lleva **Blanca** / **Negra** (o **Quitar**) y, si hay cebo, **Comprar**. Orden por ahorro.
 - **Comprar** solo añade una línea `BUY` a la cola (precio máximo = el del cebo más caro); la compra sigue siendo un clic en **Siguiente**. Si ya hay una compra pendiente de ese objeto, no añade otra.
-- **Aviso al entrar**: marca la casilla «Este es mi banco» en el personaje que compra. Al entrar, si hay un cebo de la lista blanca en un dato de menos de 90 minutos, una línea en el chat («… a 2s (muro 4,20s), foto de las 14:00. /oro cebos») y se abre la ventana. Sin cebos de tu lista o con el dato viejo, nada.
+- **Aviso al entrar**: marca la casilla «Este es mi banco» en el personaje que compra. Al entrar, si hay un cebo de la lista blanca en un dato de menos de 90 minutos, una línea en el chat («… a 2s 00c (muro 4s 20c), foto de las 14:00. /oro cebos») y se abre la ventana. Sin cebos de tu lista o con el dato viejo, nada.
 - **Panel de escritorio**: la pestaña **Cebos** enseña lo mismo por casa, a partir de la última foto de la API. Solo lee: las listas se cambian en el juego y llegan al panel cuando exportas. Un objeto de la lista blanca sin cebo sale en el juego con el precio mínimo del último escaneo como «muro»; en el panel solo si tiene muro en la foto de esa casa.
-- Los datos de la API llegan al juego por `Resumen.lua` (`OroborosResumen.cebos`); si falta o es antiguo, el addon sigue con su propio escaneo.
+- Los datos de la API llegan al juego por `Resumen.lua` (`OroborosResumen.cebos`); sin `Resumen.lua` no hay precio habitual: no se marcan cebos ni se toca el precio de venta; el escaneo propio solo pone al día lo que el resumen ya conoce. Con un dato de más de 90 minutos la ventana lo dice («dato antiguo», con el día) y no enseña **Comprar**.
 
 ## Varios personajes y banquero
 
