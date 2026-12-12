@@ -2936,6 +2936,58 @@ check(_OC.frequency([(200, 430), (420, 437), (399, 409), (229, 478)]) == 0.5 and
       "cebos: frecuencia = horas con el mínimo a ≤ 75 % del valor de mercado")
 check(_OP.depth_floor is _OC.depth_floor, "cebos: el plan usa el mismo precio con volumen")
 
+# foto de cebos (tarea 2): snapshot sobre un archivo con API sintética y Resumen.lua
+import oroboros_summary as _OS
+_cd = _tf.mkdtemp(); _ca = os.path.join(_cd, "cebos.sqlite")
+_cc = API.open_api(_ca); API.set_house(_cc, 111, "Casa de subastas de la Alianza", market="Cebo-Alliance")
+_cmid = _cc.execute("SELECT market_id FROM markets WHERE key='Cebo-Alliance'").fetchone()[0]
+_today = datetime.date.today()
+_tn0 = int(_time.time()) - 600
+_cauc = [_au(k, 7000, q, p, "LONG", True) for k, (p, q) in enumerate(_tierra, 1)] + [_au(50, 7002, 150, 400, "LONG", True)]
+API.ingest(_cc, 111, _tn0, _cauc)
+_cc.execute("UPDATE api_item_hour SET min=420, mv=430 WHERE house=111 AND t=? AND item_id=7000", (_tn0,))
+for _k, _mn in ((1, 200), (2, 200), (3, 420)):
+    _cc.execute("INSERT OR REPLACE INTO api_item_hour (house, t, item_id, min, mv, qty, n) VALUES (111,?,7000,?,430,1000,10)", (_tn0 - 3600 * _k, _mn))
+_cc.execute("INSERT INTO api_item_hour (house, t, item_id, min, mv, qty, n) VALUES (111,?,7000,100,430,1000,10)", (_tn0 - 9 * 86400,))   # fuera de los 7 días
+for _it, _st in ((7000, 200), (7002, 1)):
+    _cc.execute("INSERT OR REPLACE INTO items (item_id, stack) VALUES (?,?)", (_it, _st))
+for _it in (7000, 7002):
+    for _k in range(7):
+        _cc.execute("INSERT OR REPLACE INTO daily (market_id, item_id, day, min_low, min_high, mv, qty_max, src) VALUES (?,?,?,400,400,400,1000,'obs')",
+                    (_cmid, _it, (_today - datetime.timedelta(days=_k)).isoformat()))
+_cc.commit()
+_sn = _OC.snapshot(_cc, _today)["Cebo-Alliance"]
+check(_sn["t"] == _tn0 and _sn["house"] == 111, f"cebos: la foto lleva la hora de la última foto y la casa ({_sn['t']}, {_sn['house']})")
+check(_sn["items"].get(7000) == {"muro": 420, "cebo_min": 200, "cebo_max": 200, "units": 1, "ahorro": 220, "freq": 0.5},
+      f"cebos: objeto apilable con cebo y su frecuencia ({_sn['items'].get(7000)})")
+check(_sn["freq"].get(7000) == 0.5, f"cebos: frecuencia de los últimos 7 días, sin la hora vieja ({_sn['freq'].get(7000)})")
+check(7002 not in _sn["items"], "cebos: lo que no se apila y no es de los pedidos no sale")
+_sa = _OC.snapshot(_cc, _today, always={7002})["Cebo-Alliance"]["items"].get(7002)
+check(_sa is not None and _sa["units"] == 0 and _sa["muro"] == 400, f"cebos: un objeto de `always` sale con muro aunque no tenga cebo ({_sa})")
+_cc.execute("UPDATE items SET stack=1 WHERE item_id=7000"); _cc.commit()
+check(7000 not in _OC.snapshot(_cc, _today)["Cebo-Alliance"]["items"], "cebos: el mismo objeto con stack 1 no sale")
+_cc.execute("UPDATE items SET stack=200 WHERE item_id=7000"); _cc.commit()
+_pi = _OS.price_inputs(_cc, _cmid, 111, _today)
+_full = _cc.execute("SELECT day, mv, min_low, min_high FROM daily WHERE market_id=? AND item_id=7000 ORDER BY day", (_cmid,)).fetchall()
+check(_pi[7000][0] == _OS.usual7(_full, _today) == float(_OS.item_summary(_full, None, _today).split(";")[1]),
+      f"cebos: usual7 es el precio habitual del resumen ({_pi[7000]})")
+check(_pi[7000][1] == 0, "cebos: sin ventas fiables, 0 ventas por hora")
+_cc.close()
+_cout = os.path.join(_cd, "Resumen.lua")
+_wr(_ca, _cout, today=_today)
+_lc = LuaRuntime(unpack_returned_tuples=True); _lc.execute(open(_cout, encoding="utf-8").read())
+_cz = _lc.globals().OroborosResumen.cebos["Cebo-Alliance"]
+check(_cz["items"][7000] == "420;200;200;1;220" and _cz["freq"][7000] == 50 and _cz["t"] == _tn0,
+      f"Resumen.lua: lleva los cebos de la última foto ({_cz['items'][7000]}, {_cz['freq'][7000]})")
+check(_cz["items"][7002] is None, "Resumen.lua: sin cebo no entra en `items`")
+_sd = _tf.mkdtemp(); _sa2 = os.path.join(_sd, "sin_api.sqlite")
+_cs = open_archive(_sa2); insert_scan(_cs, "Sin-Alliance", _tn0, [(7000, 400, 400, 5, 5, 5)]); _cs.commit(); _cs.close()
+_sout = os.path.join(_sd, "Resumen.lua")
+_wr(_sa2, _sout, today=_today)
+_ls = LuaRuntime(unpack_returned_tuples=True); _ls.execute(open(_sout, encoding="utf-8").read())
+check("cebos = {\n}," in open(_sout, encoding="utf-8").read() and len(list(_ls.globals().OroborosResumen["cebos"].keys())) == 0,
+      "Resumen.lua: un archivo sin tablas de la API escribe `cebos` vacío")
+
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:
     print("   ", line)
