@@ -270,19 +270,20 @@ local function planSell(a, result)
         local p = ns.DB.GetPrice(a.itemID)
         price = (p and p.mv) or a.price
     end
+    local aviso = ""
+    if cebo then
+        aviso = string.format("Hay %d a %s por debajo del muro de %s; ",
+            cebo.units, ns.Money(cebo.ceboMin), ns.Money(cebo.muro))
+    end
     if price < a.price then
         step = { phase = "idle" }
-        setStatus(string.format("El mercado está en %s, por debajo de tu mínimo %s. No publico.",
-            ns.Money(cheapest), ns.Money(a.price)))
+        setStatus(aviso .. string.format("El mercado está en %s, por debajo de tu mínimo %s. No publico.",
+            ns.Money(cebo and cebo.muro or cheapest), ns.Money(a.price)))
         return
     end
     if not result.commodity then n = 1 end      -- equipo: una subasta por clic
     step = { phase = "post", commodity = result.commodity, n = n, price = price }
-    local aviso = ""
-    if cebo then
-        aviso = string.format("Hay %d a %s por debajo del muro de %s; publico bajo el muro. ",
-            cebo.units, ns.Money(cebo.ceboMin), ns.Money(cebo.muro))
-    end
+    if cebo then aviso = aviso .. "publico bajo el muro. " end
     setStatus(aviso .. string.format("Publicar %d× a %s/u (neto ~%s). Pulsa Siguiente.",
         n, ns.Money(price), ns.Money(price * n * (1 - ns.Cfg("ahCut")))))
 end

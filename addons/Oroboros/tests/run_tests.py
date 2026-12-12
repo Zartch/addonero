@@ -3110,16 +3110,18 @@ def _venta_cebos(filas, minimo, resumen=True):
 _tierra_q = [(200, 1, False), (420, 279, False), (424, 36, False), (430, 68, False), (438, 371, False),
              (439, 231, False), (440, 189, False), (446, 318, False)]
 _ph, _st = _venta_cebos(_tierra_q, 300)
-check(_ph == "post" and "por debajo del muro" in _st and "1 a" in _st, f"cola SELL: con cebo publica bajo el muro ({_ph}, {_st})")
+check(_ph == "post" and _st.startswith("Hay 1 a 2s 00c por debajo del muro de 4s 20c; publico bajo el muro. "),
+      f"cola SELL: con cebo publica bajo el muro y lo avisa ({_ph}, {_st})")
 ns.Queue.Next(); _pc = calls()
 check(_pc and _pc[0][0] == "PostCommodity" and _pc[0][-1] == 419, f"cola SELL: precio 419 = muro 420 - rebaja 1c ({_pc})")
 _ph, _st = _venta_cebos(_tierra_q, 300, False)
 check(_ph == "idle" and "por debajo de tu mínimo" in _st and "por debajo del muro" not in _st,
       f"cola SELL: sin resumen del objeto, comportamiento de siempre (199 < 300) ({_ph}, {_st})")
 _ph, _st = _venta_cebos(_tierra_q, 450)
-check(_ph == "idle" and "por debajo de tu mínimo" in _st, f"cola SELL: el muro 419 no llega al mínimo 450, no publica ({_ph}, {_st})")
+check(_ph == "idle" and "por debajo de tu mínimo" in _st and "4s 20c" in _st and "Hay 1 a 2s 00c por debajo del muro de 4s 20c; " in _st
+      and "publico bajo el muro" not in _st, f"cola SELL: el muro 419 no llega al mínimo 450, no publica y nombra el muro ({_ph}, {_st})")
 _ph, _st = _venta_cebos([(400, 10, True), (450, 30, True)], 300)
-check(_ph in ("post", "idle"), f"cola SELL: todas las filas propias no falla ({_ph}, {_st})")
+check(_ph == "post" and "por debajo del muro" not in _st, f"cola SELL: todas las filas propias no falla ni habla de muro ({_ph}, {_st})")
 _ph, _st = _venta_cebos([(450, 30, False)], 300)
 ns.Queue.Next(); _pc = calls()
 check(_ph == "post" and _pc and _pc[0][-1] == 449, f"cola SELL: una sola fila ajena publica a fila - rebaja ({_ph}, {_pc})")
@@ -3193,6 +3195,33 @@ _ok2 = _pc(ns.Cebos.ScheduleLoginAlert)
 lua.execute("C_Timer = _OLDT")
 check(_ok and _ok2, "cebos aviso: sin C_Timer o sin C_Timer.After no rompe nada")
 
+# si el aviso falla, deja rastro en el chat
+_datos_cebos(_ago(600))
+lua.execute("_OLDLA = ns.Cebos.LoginAlert; ns.Cebos.LoginAlert = function() error('roto') end; LOG = {}; TIMERS = {}")
+ns.Cebos.ScheduleLoginAlert(); G.RunTimers()
+check(any("cebos:" in str(l) and "roto" in str(l) for l in G.LOG.values()), "cebos aviso: si LoginAlert falla, el chat lleva una línea «cebos: …»")
+lua.execute("ns.Cebos.LoginAlert = _OLDLA; _OLDSH = ns.CebosPanel.Show; ns.CebosPanel.Show = function() error('roto') end; LOG = {}; TIMERS = {}")
+ns.Cebos.ScheduleLoginAlert(); G.RunTimers()
+check(any("cebos:" in str(l) and "roto" in str(l) for l in G.LOG.values()), "cebos aviso: si abrir la ventana falla, el chat lleva una línea «cebos: …»")
+lua.execute("ns.CebosPanel.Show = _OLDSH")
+
+# lista blanca/negra y Resumen sin `cebos`
+_datos_cebos(_ago(600))
+check(ns.Cebos.LoginAlert(_time.time()) is not None, "cebos aviso: un objeto de la blanca con cebo avisa")
+ns.Cebos.SetList(2589, "negra")
+check(ns.Cebos.LoginAlert(_time.time()) is None and 2589 in _ids(ns.Cebos.Rows(_mk)["negra"]) and 2589 not in _ids(ns.Cebos.Rows(_mk)["blanca"]),
+      "cebos aviso: pasado a la negra no avisa y Rows lo da en negra y no en blanca")
+lua.execute('OroborosResumen = { v = 1, markets = {} }')
+check(ns.Cebos.LoginAlert(_time.time()) is None and ns.Cebos.Rows(_mk) is not None, "cebos: Rows y LoginAlert con Resumen sin clave `cebos` no fallan")
+
+# línea de Resumen mal formada: se descarta
+_datos_cebos(_ago(600), "api")
+lua.execute('OroborosResumen.cebos["' + _mk + '"].items[2996] = "x;y"; OroborosResumen.cebos["' + _mk + '"].items[2320] = ""')
+_c = ns.Cebos.Current(_mk)
+check(_c["items"][2996] is None and _c["items"][2320] is None and _c["items"][2589] is not None, "cebos Lua: Current descarta las líneas de Resumen mal formadas")
+check(ns.Cebos.LoginAlert(_time.time()) is not None and ns.Cebos.Rows(_mk) is not None and ns.Cebos.Buy(2996, _mk) is False,
+      "cebos Lua: con una línea mal formada, LoginAlert, Rows y Buy no fallan")
+
 # comprar: solo añade una línea a la cola
 _datos_cebos(_ago(600))
 lua.execute("OroborosDB.routes[ns.CharKey()] = nil; ns.Queue.Import('NOTE x')"); calls()
@@ -3204,6 +3233,7 @@ check(len(_its) == _n0 + 1 and _a.op == "BUY" and _a.itemID == 2589 and _a.qty =
 _c = [x[0] for x in calls()]
 check(not any(n in ("StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "PlaceBid") for n in _c), f"cebos comprar: no llama a ninguna compra ({_c})")
 check(ns.Cebos.Buy(2318, _mk) is False and len(ns.Queue.Items()) == _n0 + 1, "cebos comprar: sin cebo devuelve false y no añade nada")
+check(ns.Cebos.Buy(2589, _mk) is False and len(ns.Queue.Items()) == _n0 + 1, "cebos comprar: dos veces seguidas deja una sola línea")
 lua.execute("OroborosDB.cebos.escaneo = nil")
 check(ns.Cebos.Buy(2589, _mk) is False, "cebos comprar: sin datos devuelve false")
 
@@ -3230,12 +3260,14 @@ lua.execute("_N = 0; _OLDREF = ns.CebosPanel.Refresh; ns.CebosPanel.Refresh = fu
 ns.CebosPanel.frame.shown = True
 _escaneo_completo()
 check(G._N == 1 and ns.Scanner.state == "idle", f"cebos ventana: un escaneo completo refresca la ventana abierta ({G._N})")
-lua.execute("_OLDFS = ns.Cebos.FromScan; ns.Cebos.FromScan = function() error('roto') end")
+lua.execute("_OLDFS = ns.Cebos.FromScan; ns.Cebos.FromScan = function() error('roto') end; LOG = {}")
 _escaneo_completo()
 check(ns.Scanner.state == "idle" and any("subastas). Haz /reload" in str(l) for l in G.LOG.values()), f"cebos escaneo: si FromScan falla el escaneo termina igual ({ns.Scanner.state})")
+check(any("cebos:" in str(l) and "roto" in str(l) for l in G.LOG.values()), "cebos escaneo: si FromScan falla, el chat lleva una línea «cebos: …»")
 lua.execute("ns.Cebos.FromScan = _OLDFS")
-lua.execute("ns.CebosPanel.Refresh = function() error('roto') end")
+lua.execute("ns.CebosPanel.Refresh = function() error('roto') end; LOG = {}")
 _escaneo_completo()
+check(any("cebos:" in str(l) and "roto" in str(l) for l in G.LOG.values()), "cebos escaneo: si el refresco falla, el chat lleva una línea «cebos: …»")
 check(ns.Scanner.state == "idle", "cebos escaneo: si el refresco de la ventana falla el escaneo termina igual")
 lua.execute("ns.CebosPanel.Refresh = _OLDREF")
 ns.CebosPanel.frame.shown = False

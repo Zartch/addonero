@@ -81,7 +81,7 @@ local function makeRow(f, k)
     r.b1:SetScript("OnClick", function() if r.d then act(r.act1, r.d.itemID) end end)
     r.b2:SetScript("OnClick", function() if r.d then act(r.act2, r.d.itemID) end end)
     r:SetScript("OnMouseUp", function()
-        if r.toggle then CP.negraOpen = not CP.negraOpen; CP.offset = CP.offset or 0; CP.Refresh() end
+        if r.toggle then CP.negraOpen = not CP.negraOpen; CP.Refresh() end
     end)
     return r
 end

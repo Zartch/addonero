@@ -110,6 +110,7 @@ local function parseItem(str)
     if type(str) ~= "string" then return nil end
     local f = {}
     for v in (str .. ";"):gmatch("([^;]*);") do f[#f + 1] = tonumber(v) end
+    if not f[1] or not f[4] then return nil end      -- línea mal formada: se descarta
     return { muro = f[1], ceboMin = f[2], ceboMax = f[3], units = f[4], ahorro = f[5] }
 end
 
@@ -123,7 +124,7 @@ function C.Current(mk)
     local a = type(r) == "table" and type(r.cebos) == "table" and r.cebos[mk]
     if type(a) == "table" and a.t and (not best or a.t > best.t) then
         local items = {}
-        for id, str in pairs(a.items or {}) do items[id] = parseItem(str) end
+        for id, str in pairs(a.items or {}) do items[id] = parseItem(str) end     -- las mal formadas quedan en nil
         best = { t = a.t, src = "api", items = items }
     end
     return best
@@ -249,6 +250,9 @@ function C.Buy(itemID, mk)
     local cur = C.Current(mk)
     local d = cur and cur.items[itemID]
     if not d or (d.units or 0) <= 0 or not d.ceboMax then return false end
+    for _, a in ipairs(ns.Queue.Items()) do          -- ya hay uno pendiente en la cola
+        if a.op == "BUY" and a.itemID == itemID and a.done < a.qty then return false end
+    end
     ns.Queue.Import(string.format("BUY %d %d %d", itemID, d.units, d.ceboMax), true)
     return true
 end
@@ -258,9 +262,13 @@ function C.ScheduleLoginAlert()
     if not (C_Timer and C_Timer.After) then return end
     C_Timer.After(5, function()
         local ok, text = pcall(C.LoginAlert, time())
-        if ok and text then
+        if not ok then ns.Print("cebos: " .. tostring(text)) return end
+        if text then
             ns.Print(text)
-            if ns.CebosPanel then pcall(ns.CebosPanel.Show) end
+            if ns.CebosPanel then
+                local ok2, err = pcall(ns.CebosPanel.Show)
+                if not ok2 then ns.Print("cebos: " .. tostring(err)) end
+            end
         end
     end)
 end
