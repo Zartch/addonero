@@ -2919,6 +2919,23 @@ _mdb3 = {"markets": {"R5-Alliance": {"scans": [_scan(300, _tn + 60)], "prices": 
 check(_AR.fix_misfiled(_mc, _mdb3, log=lambda *a: None) == [] and len(_mdb3["markets"]["R5-Alliance"]["scans"]) == 1,
       "escaneo mal guardado: el que coincide con su propia casa no se mueve")
 
+import oroboros_cebos as _OC
+_tierra = [(200, 1), (420, 279), (424, 36), (430, 68), (438, 371), (439, 231), (440, 189), (446, 318)]
+_d = _OC.detect(_tierra, 400, 20)
+check(_d == {"muro": 420, "cebo_min": 200, "cebo_max": 200, "units": 1, "ahorro": 220},
+      f"cebos: Tierra de Un'Goro, muro 4s 20c y un cebo a 2s ({_d})")
+check(_OC.detect(_tierra, 40) is None, "cebos: muro inflado frente al precio habitual, nada")
+check(_OC.detect(_tierra, None) is None, "cebos: sin precio habitual, nada")
+_suave = [(int(100 * 1.01 ** k), 50) for k in range(20)]
+_d = _OC.detect(_suave, 100)
+check(_d is not None and _d["units"] == 0 and _d["ahorro"] == 0 and _d["cebo_min"] is None,
+      "cebos: escalera suave, muro y ningún cebo")
+check(_OC.detect([(200, 1), (420, 60)], 400) is None, "cebos: menos de 100 unidades publicadas, nada")
+check(_OC.detect([], 400) is None and _OC.detect(None, 400) is None, "cebos: sin lista, nada")
+check(_OC.frequency([(200, 430), (420, 437), (399, 409), (229, 478)]) == 0.5 and _OC.frequency([]) == 0.0,
+      "cebos: frecuencia = horas con el mínimo a ≤ 75 % del valor de mercado")
+check(_OP.depth_floor is _OC.depth_floor, "cebos: el plan usa el mismo precio con volumen")
+
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:
     print("   ", line)
