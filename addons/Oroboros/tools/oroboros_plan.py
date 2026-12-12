@@ -1045,11 +1045,13 @@ def neutral_recipe(data, o):
         sell = statistics.median(lows) if lows else None
     y = o.get("yield") or 1
     net = sell * (1 - cut) if sell else None
-    deposit = data.deposit(o["out_item"]) * mult * lost_posts(crafts * y, vol or 0) * y
-    profit = net * y - cost - deposit if net is not None and cost is not None else None
-    # sin demanda fiable, lo que baja cada día lo publicado allí, solo para enseñarlo (marcado «sin confianza»)
+    # sin demanda fiable, lo que baja cada día lo publicado allí (marcado «sin confianza»)
     drops = daily_drops([{"day": h[0], "qty": h[2]} for h in (nt.get("hist") or {}).get(o["out_item"], [])[-15:]])
     rough = sum(drops) / len(drops) if vol is None and len(drops) >= 3 and sum(drops) > 0 else None
+    # el depósito perdido usa las mismas ventas que se enseñan: sin ninguna cifra, lost_posts cuenta que no se vende
+    # nada y se pierde un depósito entero por unidad (5/12: 18 s por lingote de oro con ~178 vendidos al día)
+    deposit = data.deposit(o["out_item"]) * mult * lost_posts(crafts * y, vol or rough or 0) * y
+    profit = net * y - cost - deposit if net is not None and cost is not None else None
     parts = [{"item": n["item"], "name": n["name"], "per_craft": n["per_craft"], "unit": r[0], "method": n["method"]}
              for r, n in zip(res, o["tree"])]
     return {"cost": cost, "sell": sell, "net": net, "deposit": deposit, "profit": profit,

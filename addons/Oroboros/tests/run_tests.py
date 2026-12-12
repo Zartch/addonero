@@ -284,19 +284,57 @@ fire("ADDON_LOADED", "Blizzard_Professions")
 _RP = ns.RecipePanel
 lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(4242)
 _rf = _RP.frame
-check(_rf is not None and _rf.shown and "Horda" in (_rf.homeTitle.text or "") and "total" in _rf.homeTitle.text
+check(_rf is not None and _rf.shown and "Horda" in (_rf.homeTitle.text or "") and " c/u" in _rf.homeTitle.text and "×4)" in _rf.homeTitle.text
+      and "Ganancia: " in _rf.home.text and " = " not in _rf.home.text and " + " not in _rf.home.text
       and "Producir:" in _rf.home.text and "Material A" in _rf.home.text and "del vendedor" in _rf.home.text
       and "tus 4 en ~3 h" in _rf.home.text and "de 20 a 24 h" in _rf.home.text
       and "Aguasnegras" in _rf.anTitle.text and "-" in _rf.anTitle.text and "sin confianza" in _rf.an.text,
       f"recetas en el juego: al elegir una, sale su desglose en tu casa y en Aguasnegras ({_rf.home.text!r})")
 check(_rf.anTitle.point[5] <= _rf.home.point[5] - _rf.home.GetStringHeight(_rf.home),
       "recetas en el juego: los bloques no se montan (cada texto se mide)")
+check(_rf.point[1] == "TOPLEFT" and _rf.point[3] == "BOTTOMLEFT",
+      "recetas en el juego: el panel va debajo de la ventana de profesiones (a la derecha están sus pestañas)")
+lua.execute("ProfessionsFrame.GetWidth = function() return 900 end")
+lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(4242)
+check(_rf.anTitle.point[5] == _rf.homeTitle.point[5] and _rf.anTitle.point[4] > _rf.homeTitle.point[4]
+      and _rf.foot.point[5] <= min(_rf.home.point[5] - _rf.home.GetStringHeight(_rf.home), _rf.an.point[5] - _rf.an.GetStringHeight(_rf.an)),
+      "recetas en el juego: con la ventana ancha, tu casa y Aguasnegras van en dos columnas y la nota debajo de las dos")
 lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(4243)
 check("No se puede hacer allí: falta Material raro" in _rf.an.text, "recetas en el juego: si falta un material en Aguasnegras, lo dice")
 lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(1)
 check(_rf.shown and "Sin desglose" in _rf.home.text and not _rf.an.shown,
       "recetas en el juego: una receta que el plan no ha calculado dice por qué")
-lua.execute("ProfessionsFrame = nil; OroborosRecetas = nil")
+# clic en un material de la receta: su historial, como Alt+clic (el objeto, el que enseña el tooltip del botón)
+lua.execute("""
+local function btn(id, prot)
+  local b = { scripts = {}, item = id, hooks = 0 }
+  function b:IsMouseEnabled() return true end
+  function b:IsProtected() return prot end
+  function b:HookScript(n, fn) self.scripts[n] = fn; self.hooks = self.hooks + 1 end
+  function b:GetChildren() end
+  return b
+end
+TEST_BTNS = { btn(2589), btn(2318, true) }
+local slot = { IsMouseEnabled = function() return false end, GetChildren = function() return TEST_BTNS[1] end }
+ProfessionsFrame.CraftingPage.SchematicForm.GetChildren = function() return slot, TEST_BTNS[2] end
+GameTooltip = { IsOwned = function(self, b) return self.owner == b end,
+                GetItem = function(self) return "x", self.owner and ("|Hitem:" .. self.owner.item .. ":::|h[x]|h") end }
+""")
+PH.Hide(); PH.current = None
+lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(4242)
+lua.eval("function(id) ProfessionsFrame.CraftingPage.SchematicForm:Init({ recipeID = id }) end")(4242)
+_tb = lua.globals().TEST_BTNS
+check(_tb[1].hooks == 1 and _tb[2].scripts.OnMouseUp is None,
+      "recetas en el juego: los botones de la receta se enganchan una vez y el de fabricar (protegido) no se toca")
+lua.execute("GameTooltip.owner = TEST_BTNS[1]; TEST_BTNS[1].scripts.OnMouseUp(TEST_BTNS[1], 'RightButton')")
+check(PH.current is None, "recetas en el juego: el clic derecho sigue siendo del juego")
+lua.execute("TEST_BTNS[1].scripts.OnMouseUp(TEST_BTNS[1], 'LeftButton')")
+check(PH.current == 2589 and PH.frame.shown, "recetas en el juego: clic en un material abre su historial, como Alt+clic")
+lua.execute("ProfessionsFrame.shown = true")
+check(PH.AnchorTarget() in ("ProfessionsFrame", "OroborosFrame", "OroborosInventoryFrame"),
+      "recetas en el juego: con la ventana de profesiones abierta, el historial se pone a su lado")
+PH.Hide()
+lua.execute("ProfessionsFrame = nil; OroborosRecetas = nil; GameTooltip = nil; TEST_BTNS = nil")
 check(PH.Model(2318, 50).anDays is None and list(PH.Lines(2318, 50).values())[-1] != "" and
       not any(x.startswith("Aguasnegras") for x in PH.Lines(2318, 50).values()),
       "panel: sin datos de Aguasnegras para ese objeto, nada de allí")
@@ -2630,6 +2668,9 @@ _d11.neutral["hist"][777777] = [["2026-11-28", 1200, 60], ["2026-11-29", 1200, 5
 _r11v = _OP.neutral_recipe(_d11, _o11)
 check(_r11v["vol"] is None and abs(_r11v["vol_rough"] - 26 / 3) < 1e-9,
       f"Aguasnegras: sin demanda fiable, las ventas al día salen de lo que baja lo publicado, aparte (sin confianza) ({_r11v['vol_rough']})")
+# 5/12 (transmutar hierro a oro): con ~178 vendidos al día «sin confianza», el depósito contaba que no se vendía nada
+check(abs(_r11v["deposit"] - _d11.deposit(777777) * _OP.NEUTRAL_DEPOSIT_MULT * _OP.lost_posts(4, 26 / 3)) < 1e-9,
+      f"Aguasnegras: el depósito perdido usa las mismas ventas al día que se enseñan ({_r11v['deposit']})")
 _d11.neutral["demand"]["items"][777777]["conf"] = "media"
 _o11b = dict(_o11, tree=_o11["tree"] + [{"item": 888888, "name": "Material raro", "per_craft": 1, "method": "subasta", "unit": 5}])
 _r11b = _OP.neutral_recipe(_d11, _o11b)
