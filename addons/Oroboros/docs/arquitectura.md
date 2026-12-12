@@ -13,6 +13,7 @@ Objetivo: ganar oro en **WoW Forever** con un addon de subasta + un planificador
 - El addon lleva un **libro de compras y ventas reales** y guarda las apuestas abiertas; el planificador decide cuándo vender.
 - La especulación va **separada** de la ruta normal: presupuesto propio (15 % del oro, solo lo que sobra tras la ruta), ruta propia y objetivos presentados como escenarios con stop.
 - **Multipersonaje con banquero**: un personaje de nivel bajo parado en la subasta hace todas las compras y ventas; los demás solo fabrican. Los datos son de la cuenta, así que el banquero conoce las recetas de todos.
+- **Muros y cebos (12/12/2026)**: el precio de venta de una mercancía sale del muro (el precio donde empieza el volumen), no de la subasta más barata, cuando lo más barato es un cebo (a un 25 % o más por debajo del muro). Un muro solo cuenta si está dentro de precio habitual × 0,80 … × 1,25; sin precio habitual no se toca el precio. Comprar un cebo solo añade una línea `BUY` a la cola: sigue siendo un clic. Detalle en `docs/cebos.md`.
 
 ## Decisión (16/11/2026): no solapar con el addon de subasta instalado
 - El usuario ya usa un addon de subasta que escanea y guarda precios. El escaneo completo tiene un límite de uno cada 15 minutos compartido por todos los addons: escanear dos veces no aporta nada.

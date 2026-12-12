@@ -175,6 +175,7 @@ pythonw tools/oroboros_panel.py --find "F:/World of Warcraft/_forever_"
   - todas las del plan;
   - **Subasta**: estado de la descarga, buscador, precio en las tres casas, gráficas por hora (14 días) y por día (todo), franjas, lo que tienes y tus compras y ventas de ese objeto;
   - **Ventas**: lo más vendido (estimado) en cada casa y la calibración.
+  - **Cebos**: por casa, lo que hay muy por debajo del muro (ver «Muros y cebos»). Solo lee: no tiene botones y las listas se cambian en el juego. Es una foto de hasta una hora.
 - Aspecto: el de la subasta moderna del juego (ventana casi negra, etiquetas doradas, botones planos y pestañas colgando abajo; las del plan, con borde dorado). Solo CSS y una fuente libre (Tenor Sans): nada copiado del juego.
 - Cerrar la ventana **no** para la descarga. Para pararla, botón «Parar el panel». Abrirlo otra vez mientras sigue en marcha solo abre la ventana.
 - Acceso directo «Oroboros»: destino `pythonw.exe "<repo>\addons\Oroboros\tools\oroboros_panel.py" --find "<WoW>\_forever_" --log "<repo>\addons\Oroboros\work\panel.log"`.
@@ -273,6 +274,18 @@ Oroboros propone dónde farmear criaturas de mundo abierto (sin élites ni zonas
 - **Nombres de los sitios:** el juego traduce las coordenadas de cada sitio a zona y coordenadas del mapa, en español, y las guarda en `OroborosDB.farmPlaces`. Después del siguiente `/reload` y exportación, la página los muestra.
 - El vigilante y el lanzador regeneran todo esto al cerrar el juego, si AzerothCore está descargado. A mano: `oroboros_plan.py … --azerothcore work/fuentes/azerothcore --wow "<ruta de Oroboros.lua>" --farmeo Oroboros/Farmeo.lua`.
 
+## Muros y cebos
+
+En los objetos que se venden mucho, la mayoría pone el mismo precio y se forma un **muro**: muchas unidades a un precio. Por debajo aparecen a veces lotes pequeños mucho más baratos, los **cebos**, que desaparecen enseguida. Diseño y datos en `docs/cebos.md`. Sirve para dos cosas: que un cebo no te arrastre el precio cuando vendes, y comprar barato lo que gastas a menudo. No es para revender: el ahorro se calcula sin comisión.
+
+- **La regla** (la misma en el juego y en el panel): el muro es el precio donde empieza el volumen y tiene que estar entre el precio habitual × 0,80 y × 1,25 (y valer al menos 10 cobres); un cebo está a un 25 % o más por debajo del muro; hace falta que haya al menos 100 unidades publicadas. Sin precio habitual no se marca nada. Solo mercancías que se apilan.
+- **Precio de venta**: con un cebo delante, la cola publica bajo el muro y lo dice en la línea de estado.
+- **Ventana** (`/oro cebos`): hora y origen del dato (tu último escaneo o la foto de la API, lo más reciente) y tres bloques: **lista blanca** (tus compras habituales: salen todos, tengan cebo o no, con el muro y con qué parte de las horas de los últimos 7 días tienen cebo), **sin clasificar** (los que tienen cebo ahora) y **lista negra** (plegada). Cada fila lleva **Blanca** / **Negra** (o **Quitar**) y, si hay cebo, **Comprar**. Orden por ahorro.
+- **Comprar** solo añade una línea `BUY` a la cola (precio máximo = el del cebo más caro); la compra sigue siendo un clic en **Siguiente**. Si ya hay una compra pendiente de ese objeto, no añade otra.
+- **Aviso al entrar**: marca la casilla «Este es mi banco» en el personaje que compra. Al entrar, si hay un cebo de la lista blanca en un dato de menos de 90 minutos, una línea en el chat («… a 2s 00c (muro 4s 20c), foto de las 14:00. /oro cebos») y se abre la ventana. Sin cebos de tu lista o con el dato viejo, nada.
+- **Panel de escritorio**: la pestaña **Cebos** enseña lo mismo por casa, a partir de la última foto de la API. Solo lee: las listas se cambian en el juego y llegan al panel cuando exportas. Un objeto de la lista blanca sin cebo sale en el juego con el precio mínimo del último escaneo como «muro»; en el panel solo si tiene muro en la foto de esa casa.
+- Los datos de la API llegan al juego por `Resumen.lua` (`OroborosResumen.cebos`); sin `Resumen.lua` no hay precio habitual: no se marcan cebos ni se toca el precio de venta; el escaneo propio solo pone al día lo que el resumen ya conoce. Con un dato de más de 90 minutos la ventana lo dice («dato antiguo», con el día) y no enseña **Comprar**.
+
 ## Varios personajes y banquero
 
 Los datos del addon son **de la cuenta**: lo que lee un personaje lo ven todos. Un personaje de nivel bajo parado en la subasta conoce las recetas de los demás.
@@ -311,7 +324,7 @@ Qué hace **Siguiente** según el paso:
 
 - **Comprar un material apilable** (3 clics): busca → calcula cuántas unidades hay por debajo de tu máximo → inicia la compra → el servidor da el precio final → si sigue por debajo del máximo, confirmas; si ha subido, se cancela sola.
 - **Comprar equipo** (2 clics): busca → compra la subasta más barata por debajo del máximo.
-- **Vender** (2 clics): busca → pone 1 cobre menos que el más barato de otro jugador (no compite con tus propias subastas). Si ese precio queda por debajo de tu mínimo, **no publica**. El equipo se publica de una subasta en una.
+- **Vender** (2 clics): busca → pone 1 cobre menos que el más barato de otro jugador (no compite con tus propias subastas). Si lo más barato es un cebo (ver «Muros y cebos»), pone 1 cobre menos que el **muro** y la línea de estado lo dice. Si ese precio queda por debajo de tu mínimo, **no publica**. El equipo se publica de una subasta en una.
 - **Fabricar** (1 clic): con la ventana de esa profesión abierta.
 - **Nota** (1 clic): paso manual; el clic solo lo marca como hecho.
 - **Apuesta** (1 clic): anota la apuesta para la cartera.
@@ -332,6 +345,7 @@ El tooltip de cada objeto muestra el precio guardado y qué personaje tuyo lo fa
 | `/oro precio <itemID o enlace>` | Panel con el historial de precios del objeto. |
 | `/oro inventario` | Lo que tienes en todos tus personajes, como las bolsas: iconos grandes, tooltip, valor y tendencia. |
 | `/oro farmear` | Dónde farmear a tu nivel: lo que has medido, lo que puedes explorar y la recolección. |
+| `/oro cebos` | Ventana de muros y cebos: lista blanca, sin clasificar y lista negra. |
 | `/oro cliente` | Versión, interfaz, reino, conjunto de reglas y clave de mercado. También se guarda al entrar en `OroborosDB.client`. |
 | `/oro price <itemID o enlace>` | Precio guardado: mínimo, valor de mercado, cantidad y hora. |
 | `/oro prof` | Profesiones de todos tus personajes, con recetas aprendidas y vistas. |
@@ -395,6 +409,7 @@ Todo va en `WTF/Account/<CUENTA>/SavedVariables/Oroboros.lua`, en la variable `O
 | Depósitos | Al vender con la ruta | El depósito real que pide el juego, con duración y cantidad (los últimos 300). |
 | Apuestas | Al ejecutar un `HOLD` | Cantidad, entrada, objetivo, stop y fecha. |
 | Rutas | Al importar | Una por personaje, con el progreso. |
+| Cebos | Con cada escaneo completo y al clasificar | Lista blanca y negra por objeto, personajes marcados como banco y el último escaneo con cebos por mercado (`OroborosDB.cebos`). |
 | Información de objetos | Al verlos | Nombre, calidad, nivel de objeto, tamaño de pila y precio de venta al vendedor. |
 
 El **mercado** es la combinación de reino y facción. Los precios se guardan por mercado.

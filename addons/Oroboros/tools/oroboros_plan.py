@@ -24,6 +24,7 @@ from collections import defaultdict
 
 import oroboros_ideas
 import oroboros_hours
+from oroboros_cebos import FLOOR_SHARE, depth_floor   # el precio con volumen vive con la regla de cebos
 
 AH_CUT = 0.05
 TIERS = (1.10, 1.25, 1.5, 2.0)
@@ -66,24 +67,7 @@ NEUTRAL_CURVE = (100000, 250000, 500000, 1000000)   # «invirtiendo X»: 10, 25,
 COOLDOWN_USES_DAY = 2     # un enfriamiento corto no se usa cada hora: cuento con entrar dos veces al día
 
 
-FLOOR_SHARE = 0.01         # precio con volumen: lo de debajo que no llega al 1 % de lo publicado (ni a una hora de ventas) son sueltas
 MIN_PRICE = 1              # cobre: más barato no se puede publicar; a ese precio no te puedes adelantar a nadie
-
-
-def depth_floor(lad, per_hour=0.0):
-    """Precio donde empieza el volumen en una lista de precios [(precio, unidades), …] de barato a caro: el
-    primer escalón en el que lo acumulado llega a lo que se vende en una hora o al 1 % de lo publicado (y al
-    menos 1 unidad). Lo de debajo son sueltas que se van en seguida y no marcan el precio.
-    Devuelve (precio, unidades sueltas por debajo) o (None, 0) sin lista."""
-    if not lad:
-        return None, 0
-    need = max(1.0, per_hour or 0.0, FLOOR_SHARE * sum(q for _, q in lad))
-    acc = 0
-    for price, q in lad:
-        if acc + q >= need:
-            return price, acc
-        acc += q
-    return lad[-1][0], acc - lad[-1][1]
 
 
 def lost_posts(units, vol):
@@ -1045,11 +1029,13 @@ def neutral_recipe(data, o):
         sell = statistics.median(lows) if lows else None
     y = o.get("yield") or 1
     net = sell * (1 - cut) if sell else None
-    deposit = data.deposit(o["out_item"]) * mult * lost_posts(crafts * y, vol or 0) * y
-    profit = net * y - cost - deposit if net is not None and cost is not None else None
-    # sin demanda fiable, lo que baja cada día lo publicado allí, solo para enseñarlo (marcado «sin confianza»)
+    # sin demanda fiable, lo que baja cada día lo publicado allí (marcado «sin confianza»)
     drops = daily_drops([{"day": h[0], "qty": h[2]} for h in (nt.get("hist") or {}).get(o["out_item"], [])[-15:]])
     rough = sum(drops) / len(drops) if vol is None and len(drops) >= 3 and sum(drops) > 0 else None
+    # el depósito perdido usa las mismas ventas que se enseñan: sin ninguna cifra, lost_posts cuenta que no se vende
+    # nada y se pierde un depósito entero por unidad (5/12: 18 s por lingote de oro con ~178 vendidos al día)
+    deposit = data.deposit(o["out_item"]) * mult * lost_posts(crafts * y, vol or rough or 0) * y
+    profit = net * y - cost - deposit if net is not None and cost is not None else None
     parts = [{"item": n["item"], "name": n["name"], "per_craft": n["per_craft"], "unit": r[0], "method": n["method"]}
              for r, n in zip(res, o["tree"])]
     return {"cost": cost, "sell": sell, "net": net, "deposit": deposit, "profit": profit,

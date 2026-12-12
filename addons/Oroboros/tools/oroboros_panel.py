@@ -246,6 +246,60 @@ def ventas(con, days=7, top=60):
     return {"houses": res}
 
 
+def cebos(con, plan_db, now=None):
+    """Pestaña Cebos: la foto de cebos de cada casa repartida como la ventana del juego (C.Rows): lista blanca
+    entera (con muro en esa casa), el resto con cebo y la lista negra con cebo; cada bloque por ahorro y id."""
+    import oroboros_cebos
+    lists = {"blanca": set(), "negra": set()}
+    if plan_db and os.path.exists(plan_db):
+        p = sqlite3.connect(plan_db, timeout=30)
+        try:
+            for i, l in p.execute("SELECT item_id, lista FROM cebos_listas"):
+                if l in lists:
+                    lists[l].add(i)
+        except sqlite3.OperationalError:
+            pass
+        finally:
+            p.close()
+    try:
+        houses = con.execute("SELECT house, name, faction FROM api_houses ORDER BY house").fetchall()
+    except sqlite3.OperationalError:               # el archivo no tiene tablas de la API: sin casas
+        return {"now": int(now or time.time()), "houses": []}
+    snap = oroboros_cebos.snapshot(con, always=lists["blanca"])
+    by_house = {}
+    for key in sorted(snap):
+        by_house.setdefault(snap[key]["house"], snap[key])      # varias claves de mercado pueden compartir casa
+    out = []
+    ids = set()
+    for h, name, fac in houses:
+        s = by_house.get(h)
+        if not s:
+            continue
+        rows = {"blanca": [], "resto": [], "negra": []}
+        for i, d in s["items"].items():
+            if i in lists["blanca"]:
+                dest = "blanca"
+            elif d["units"] <= 0:
+                continue
+            else:
+                dest = "negra" if i in lists["negra"] else "resto"
+            ids.add(i)
+            rows[dest].append({"id": i, "name": None, "quality": None, "muro": d["muro"], "cebo_min": d["cebo_min"],
+                               "cebo_max": d["cebo_max"], "units": d["units"], "ahorro": d["ahorro"], "freq": d["freq"]})
+        for r in rows.values():
+            r.sort(key=lambda x: (-(x["ahorro"] or 0), x["id"]))
+        out.append({"house": h, "name": name, "faction": fac, "t": s["t"], **rows})
+    names = {}
+    if ids:
+        for i, n, q in con.execute(f"SELECT item_id, name, quality FROM items WHERE item_id IN ({','.join('?' * len(ids))})", list(ids)):
+            names[i] = (n, q)
+    for hh in out:
+        for r in hh["blanca"] + hh["resto"] + hh["negra"]:
+            n, q = names.get(r["id"], (None, None))
+            r["name"], r["quality"] = n or f"objeto {r['id']}", q
+    return {"now": int(now or time.time()), "houses": out}
+
+
 def _calib_saved(con, h):
     r = con.execute("SELECT value FROM meta WHERE key=?", (f"api_calibration_{h}",)).fetchone()
     try:
@@ -335,6 +389,8 @@ def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None
                     m = re.fullmatch(r"/api/objeto/(\d+)", u.path)
                     if m:
                         return self._send(200, objeto(con, plan_db, int(m.group(1))))
+                    if u.path == "/api/cebos":
+                        return self._send(200, cebos(con, plan_db))
                     if u.path == "/api/ventas":
                         return self._send(200, ventas(con, int((qs.get("dias") or ["7"])[0])))
                 finally:

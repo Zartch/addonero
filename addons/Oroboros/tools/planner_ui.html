@@ -66,7 +66,7 @@ nav .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; }
 nav a { font-family: var(--font-display); padding: 7px 16px 8px; color: var(--ink-2); text-decoration: none; white-space: nowrap; font-size: 14px;
         background: #121110; border: 1px solid var(--edge); border-top: none; box-shadow: inset 0 0 0 1px #2a2622; }
 nav a:hover { color: var(--ink-hi); }
-nav a:not([data-v="inicio"]):not([data-v="subasta"]):not([data-v="ventas"]) { color: var(--gold); box-shadow: inset 0 0 0 1px #8a6d1c; }
+nav a:not([data-v="inicio"]):not([data-v="subasta"]):not([data-v="ventas"]):not([data-v="cebos"]) { color: var(--gold); box-shadow: inset 0 0 0 1px #8a6d1c; }
 nav a[aria-current="page"] { color: var(--ink-hi) !important; background: #1c1a18; box-shadow: inset 0 0 0 1px #3a3631, inset 0 -2px 0 var(--gold) !important; }
 
 section.view { display: none; gap: 14px; }
@@ -239,6 +239,7 @@ input[type="search"], input[type="text"], input[type="number"], select { font: i
   <section class="view" id="v-farmear"></section>
   <section class="view" id="v-subasta"></section>
   <section class="view" id="v-ventas"></section>
+  <section class="view" id="v-cebos"></section>
 </main>
 <div class="tip" id="tip"></div>
 <script>
@@ -247,7 +248,7 @@ const PLAN = /*__PLAN__*/null;
 const PANEL = /*__PANEL__*/false;
 
 // Con el panel, sus pestañas van primero (Inicio, Subasta, Ventas); sin él, Subasta y Ventas al final
-const API_VIEWS = [["subasta", "Subasta"], ["ventas", "Ventas"]];
+const API_VIEWS = [["subasta", "Subasta"], ["ventas", "Ventas"], ["cebos", "Cebos"]];
 const VIEWS = (PANEL ? [["inicio", "Inicio"]].concat(API_VIEWS) : []).concat(PLAN ? [
   ["resumen", "Resumen"], ["ruta", "Ruta"], ["recetas", "Qué ganas y por qué"],
   ["transformar", "Transformaciones"], ["aprender", "Qué aprender"], ["ideas", "Ideas"], ["cartera", "Cartera"], ["inventario", "Qué tienes"], ["mercado", "Mercado"], ["horas", "Horas"], ["farmear", "Farmear"],
@@ -1135,8 +1136,30 @@ async function renderVentas() {
   } catch (err) { el.innerHTML = `<div class="panel"><p class="sub">Error: ${esc(err.message)}</p></div>`; }
 }
 
+async function renderCebos() {
+  if (!PANEL) return needPanel("#v-cebos", "Cebos");
+  const el = $("#v-cebos");
+  el.innerHTML = '<div class="panel"><p class="sub">Cargando…</p></div>';
+  try {
+    const v = await apiGet("/api/cebos");
+    const table = rows => `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Muro</th><th class="n">Cebo</th><th class="n">Unidades</th><th class="n">Ahorro</th><th class="n">Con cebo</th></tr></thead><tbody>${rows.map(r => {
+      const cebo = r.units > 0 ? (r.cebo_min !== r.cebo_max ? `${money(r.cebo_min)} – ${money(r.cebo_max)}` : money(r.cebo_max)) : '<span class="sub">sin cebo ahora</span>';
+      return `<tr><td style="color:${qualTxt(r.quality)}"><a href="#subasta" data-goto="${r.id}">${esc(r.name)}</a></td><td class="n">${money(r.muro)}</td><td class="n">${cebo}</td><td class="n">${fmtN(r.units)}</td><td class="n">${r.units > 0 ? money(r.ahorro) : "—"}</td><td class="n">${r.freq > 0 ? Math.round(r.freq * 100) + " % de las horas" : "—"}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+    const block = (title, rows, empty) => `<h3>${title}</h3>` + (rows.length ? table(rows) : `<p class="sub">${empty}</p>`);
+    el.innerHTML = `<div class="panel"><header><h2>Cebos</h2></header>
+      <p class="lead">Es una foto de hasta una hora: los cebos que duran minutos no salen. Las listas se cambian en el juego (/oro cebos).</p></div>` +
+      (v.houses.length ? v.houses.map(h => `<div class="panel" style="border-left:4px solid ${facCol(h.faction)}"><header><h2>${esc(facTxt(h.faction))} (${h.house})</h2><span class="sub">${esc(h.name || "")} · foto ${fmtAgo(h.t, v.now)}</span></header>
+        ${block("Lista blanca", h.blanca, "Vacía, o sin muro en esta casa.")}
+        ${block("Sin clasificar", h.resto, "Ningún cebo sin clasificar ahora.")}
+        <details><summary>Lista negra (${h.negra.length})</summary>${h.negra.length ? table(h.negra) : '<p class="sub">Ninguno con cebo ahora.</p>'}</details></div>`).join("")
+        : '<div class="panel"><p class="sub">Sin fotos de la API todavía.</p></div>');
+    el.querySelectorAll("[data-goto]").forEach(a => a.onclick = () => { apiItem = +a.dataset.goto; apiResults = []; });
+  } catch (err) { el.innerHTML = `<div class="panel"><p class="sub">Error: ${esc(err.message)}</p></div>`; }
+}
+
 const RENDER = PLAN ? { resumen: renderResumen, ruta: renderRuta, recetas: renderRecetas, transformar: renderTransformar, aprender: renderAprender, ideas: renderIdeas, cartera: renderCartera, inventario: renderInventario, mercado: renderMercado, horas: renderHoras, farmear: renderFarmear } : {};
-RENDER.subasta = renderSubasta; RENDER.ventas = renderVentas; RENDER.inicio = renderInicio;
+RENDER.subasta = renderSubasta; RENDER.ventas = renderVentas; RENDER.cebos = renderCebos; RENDER.inicio = renderInicio;
 function show() {
   const h = location.hash.replace("#", "");
   const v = RENDER[h] ? h : (PANEL ? "inicio" : PLAN ? "resumen" : "subasta");

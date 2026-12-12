@@ -345,8 +345,11 @@ function PH.AnchorTarget()
     if ns.Inventory and ns.Inventory.frame and ns.Inventory.frame:IsShown() then return "OroborosInventoryFrame" end
     if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then return "OroborosFrame" end
     if AuctionHouseFrame and AuctionHouseFrame.IsShown and AuctionHouseFrame:IsShown() then return "AuctionHouseFrame" end
+    if ProfessionsFrame and ProfessionsFrame.IsShown and ProfessionsFrame:IsShown() then return "ProfessionsFrame" end
     return nil
 end
+
+PH.PROF_GAP = 40      -- px a la derecha de la ventana de profesiones (sus pestañas asoman por ahí)
 
 local function anchor(f)
     f:ClearAllPoints()
@@ -357,6 +360,9 @@ local function anchor(f)
         f:SetPoint("TOPLEFT", ns.UI.frame, "BOTTOMLEFT", 0, -4)
     elseif target == "AuctionHouseFrame" then
         f:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
+    elseif target == "ProfessionsFrame" then
+        -- a la derecha, dejando sitio a las pestañas que asoman por ese lado
+        f:SetPoint("TOPLEFT", ProfessionsFrame, "TOPRIGHT", PH.PROF_GAP, 0)
     else
         f:SetPoint("CENTER")
     end
@@ -402,6 +408,13 @@ function PH.TooltipLines(itemID, name, count)
     return L
 end
 
+-- El historial de un objeto con su precio en vivo si lo hay (Alt+clic y clic en los materiales de una receta)
+function PH.ShowItem(id)
+    if not id then return end
+    local p = ns.DB.GetPrice(id)
+    PH.Show(id, p and (p.qty or 0) > 0 and p.min or nil)
+end
+
 function PH.Hide()
     if PH.frame then PH.frame:Hide() end
 end
@@ -433,10 +446,7 @@ end
 if hooksecurefunc and HandleModifiedItemClick then
     hooksecurefunc("HandleModifiedItemClick", function(link)
         if not (IsAltKeyDown and IsAltKeyDown()) or type(link) ~= "string" then return end
-        local id = tonumber(link:match("item:(%d+)"))
-        if not id then return end
-        local p = ns.DB.GetPrice(id)
-        PH.Show(id, p and (p.qty or 0) > 0 and p.min or nil)
+        PH.ShowItem(tonumber(link:match("item:(%d+)")))
     end)
 end
 

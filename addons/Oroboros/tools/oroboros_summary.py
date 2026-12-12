@@ -23,6 +23,8 @@ import sqlite3
 import sys
 import time
 
+import oroboros_cebos
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUT = os.path.join(HERE, "..", "Oroboros", "Resumen.lua")
 ACTIVE_DAYS = 90
@@ -83,6 +85,41 @@ def drop_outliers(rows):
     return [r for r in rows[:-1] if med / OUTLIER_X <= r[1] <= med * OUTLIER_X] + rows[-1:]
 
 
+def _usual_of(rows, today):
+    """Media de los últimos 7 días de las filas (ya sin datos sueltos ni valores vacíos), o None.
+    Es la única cuenta del precio habitual: la usan la cadena de item_summary y price_inputs."""
+    days = {datetime.date.fromisoformat(r[0]): r[1] for r in rows}
+    return _mean([v for d, v in days.items() if today - datetime.timedelta(days=6) <= d <= today])
+
+
+def usual7(rows, today):
+    """Precio habitual: media de los últimos 7 días de daily.mv (tras quitar los datos sueltos), en cobre entero, o None.
+    rows: [(día 'AAAA-MM-DD', mv, …)] ordenadas por día. Es el entero que lleva el segundo campo de la cadena de
+    item_summary (mismo filtrado, una sola vez, y mismo redondeo)."""
+    u = _usual_of(drop_outliers([r for r in rows if r[1] is not None]), today)
+    return None if u is None else int(_r(u))
+
+
+def price_inputs(con, market_id, house, today):
+    """{objeto: (precio habitual, ventas por hora)} de los objetos con daily en los últimos 7 días.
+    Ventas por hora = vendidas al día / 24 solo con fuente «alta» o «media» (sold_estimate); si no, 0."""
+    import oroboros_api
+    first = (today - datetime.timedelta(days=6)).isoformat()
+    dm = oroboros_api.demand(con, house) if house is not None else {}
+    dm_items = (dm.get("items") or {}) if dm.get("house_ok") else {}
+    out = {}
+    for item in [r[0] for r in con.execute(
+            "SELECT DISTINCT item_id FROM daily WHERE market_id=? AND day >= ? ORDER BY item_id", (market_id, first))]:
+        full = con.execute("SELECT day, mv, min_low, min_high, qty_max, t FROM daily WHERE market_id=? AND item_id=? ORDER BY day",
+                           (market_id, item)).fetchall()
+        usual = usual7([r[:4] for r in full], today)
+        if usual is None:
+            continue
+        sold, src = sold_estimate(dm_items.get(item), [{"day": r[0], "qty": r[4], "t": r[5]} for r in full[-15:]])
+        out[item] = (usual, sold / 24 if sold and src in ("alta", "media") else 0.0)
+    return out
+
+
 def item_summary(rows, bands, today, sold=None, src=None):
     """rows: [(día 'AAAA-MM-DD', mv, min_low, min_high)] ordenadas por día. Devuelve la cadena o None
     si no hay datos en los últimos 90 días."""
@@ -110,7 +147,7 @@ def item_summary(rows, bands, today, sold=None, src=None):
         y, w, _ = (today - datetime.timedelta(weeks=k)).isocalendar()
         weeks.append(_r(_mean([v for d, v in days.items() if d.isocalendar()[:2] == (y, w)])))
     daily = [_r(days.get(today - datetime.timedelta(days=k))) for k in range(13, -1, -1)]
-    fields = [_r(days[last]), _r(_mean(since(7))), _r(_mean(since(30))), _r(_mean(since(90))),
+    fields = [_r(days[last]), _r(_usual_of(rows, today)), _r(_mean(since(30))), _r(_mean(since(90))),
               _r(days[lo_d]), lo_d.strftime("%Y%m%d"), _r(days[hi_d]), hi_d.strftime("%Y%m%d"),
               "" if sell is None else str(sell), "" if cheap is None else str(cheap),
               ",".join(weeks), ",".join(daily), last.strftime("%Y%m%d")]
@@ -161,9 +198,11 @@ def write_resumen(archive_path, out_path, today=None, uses=None):
     all_markets = con.execute("SELECT market_id, key FROM markets ORDER BY key").fetchall()
     realms = {k.rsplit("-", 1)[0] for m, k in all_markets if m in game and "-" in k}
     game |= {m for m, k in all_markets if "-" in k and k.rsplit("-", 1)[1] == "Neutral" and k.rsplit("-", 1)[0] in realms}
+    game_keys = []
     for mid, key in all_markets:
         if mid not in game:
             continue
+        game_keys.append(key)
         hours = oroboros_hours.analyze(archive_path, key)
         house = oroboros_api.house_for_market(con, key)
         # vendidas al día: ver sold_estimate. No se extrapola lo medido por la API en pocas horas
@@ -183,7 +222,20 @@ def write_resumen(archive_path, out_path, today=None, uses=None):
                 lines.append(f"[{int(item)}] = {lua_str(s)},")
                 n += 1
         lines.append("},")
-    lines.append("} }")
+    lines.append("},")
+    lines.append("cebos = {")
+    for key, c in sorted(oroboros_cebos.snapshot(con, today, only=set(game_keys)).items()):
+        if key not in game_keys:
+            continue
+        its = sorted((i, d) for i, d in c["items"].items() if d["units"] > 0)
+        lines.append(f"[{lua_str(key)}] = {{ t = {c['t']},")
+        lines.append("  items = { " + "".join(
+            f"[{int(i)}] = {lua_str('%d;%d;%d;%d;%d' % (d['muro'], d['cebo_min'], d['cebo_max'], d['units'], d['ahorro']))}, "
+            for i, d in its) + "},")
+        lines.append("  freq = { " + "".join(f"[{int(i)}] = {oroboros_cebos.pct(f)}, " for i, f in sorted(c["freq"].items())) + "},")
+        lines.append("},")
+    lines.append("},")
+    lines.append("}")
     con.close()
     text = "\n".join(lines) + "\n"
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
