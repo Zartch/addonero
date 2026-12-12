@@ -3092,6 +3092,38 @@ check(ns.Cebos.IsBank() is False, "cebos Lua: SetBank(false) lo quita")
 lua.execute('OroborosResumen = nil; OroborosDB.cebos = nil')
 
 
+# la cola publica bajo el muro cuando lo más barato es un cebo (tarea 4)
+def _venta_cebos(filas, minimo, resumen=True):
+    """Prepara 2996 con las filas dadas ({precio, unidades, mia}), pide la búsqueda y devuelve (fase, paso, estado)."""
+    _rows = ",".join('{ unitPrice = %d, quantity = %d, auctionID = %d, numOwnerItems = %d }'
+                     % (p, q, 100 + i, q if mia else 0) for i, (p, q, mia) in enumerate(filas))
+    lua.execute("_OLDCOM = COMMODITY[2996]; COMMODITY[2996] = { " + _rows + " }")
+    if resumen:
+        lua.execute('OroborosResumen = { v = 1, markets = { ["' + _mk + '"] = { [2996] = "400;400;;;;;;;;;;;;48;alta" } } }')
+    else:
+        lua.execute('OroborosResumen = nil')
+    ns.Queue.Import("SELL 2996 5 " + str(minimo) + "c")
+    ns.Queue.Next(); calls(); fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2996)
+    r = (ns.Queue.Phase(), ns.UI.lastStatus or "")
+    lua.execute("COMMODITY[2996] = _OLDCOM; OroborosResumen = nil")
+    return r
+_tierra_q = [(200, 1, False), (420, 279, False), (424, 36, False), (430, 68, False), (438, 371, False),
+             (439, 231, False), (440, 189, False), (446, 318, False)]
+_ph, _st = _venta_cebos(_tierra_q, 300)
+check(_ph == "post" and "por debajo del muro" in _st and "1 a" in _st, f"cola SELL: con cebo publica bajo el muro ({_ph}, {_st})")
+ns.Queue.Next(); _pc = calls()
+check(_pc and _pc[0][0] == "PostCommodity" and _pc[0][-1] == 419, f"cola SELL: precio 419 = muro 420 - rebaja 1c ({_pc})")
+_ph, _st = _venta_cebos(_tierra_q, 300, False)
+check(_ph == "idle" and "por debajo de tu mínimo" in _st and "por debajo del muro" not in _st,
+      f"cola SELL: sin resumen del objeto, comportamiento de siempre (199 < 300) ({_ph}, {_st})")
+_ph, _st = _venta_cebos(_tierra_q, 450)
+check(_ph == "idle" and "por debajo de tu mínimo" in _st, f"cola SELL: el muro 419 no llega al mínimo 450, no publica ({_ph}, {_st})")
+_ph, _st = _venta_cebos([(400, 10, True), (450, 30, True)], 300)
+check(_ph in ("post", "idle"), f"cola SELL: todas las filas propias no falla ({_ph}, {_st})")
+_ph, _st = _venta_cebos([(450, 30, False)], 300)
+ns.Queue.Next(); _pc = calls()
+check(_ph == "post" and _pc and _pc[0][-1] == 449, f"cola SELL: una sola fila ajena publica a fila - rebaja ({_ph}, {_pc})")
+
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:
     print("   ", line)

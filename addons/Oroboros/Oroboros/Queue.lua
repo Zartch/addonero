@@ -247,11 +247,24 @@ local function planSell(a, result)
         return
     end
     local cheapest
+    local ajenas = {}
     for _, r in ipairs(result.rows) do
-        if not r.mine then cheapest = r.unitPrice break end
+        if not r.mine then
+            ajenas[#ajenas + 1] = { r.unitPrice, r.qty }
+            cheapest = cheapest or r.unitPrice
+        end
+    end
+    -- Un cebo (publicación suelta mucho más barata) no marca el precio: se rebaja al muro.
+    local cebo
+    if result.commodity and cheapest and ns.Cebos then
+        local usual, perHour = ns.Cebos.Inputs(a.itemID, ns.MarketKey())
+        local d = ns.Cebos.Detect(ajenas, usual, perHour)
+        if d and d.units > 0 then cebo = d end
     end
     local price
-    if cheapest then
+    if cebo then
+        price = math.floor(cebo.muro) - ns.Cfg("undercut")
+    elseif cheapest then
         price = math.floor(cheapest) - ns.Cfg("undercut")
     else
         local p = ns.DB.GetPrice(a.itemID)
@@ -265,7 +278,12 @@ local function planSell(a, result)
     end
     if not result.commodity then n = 1 end      -- equipo: una subasta por clic
     step = { phase = "post", commodity = result.commodity, n = n, price = price }
-    setStatus(string.format("Publicar %d× a %s/u (neto ~%s). Pulsa Siguiente.",
+    local aviso = ""
+    if cebo then
+        aviso = string.format("Hay %d a %s por debajo del muro de %s; publico bajo el muro. ",
+            cebo.units, ns.Money(cebo.ceboMin), ns.Money(cebo.muro))
+    end
+    setStatus(aviso .. string.format("Publicar %d× a %s/u (neto ~%s). Pulsa Siguiente.",
         n, ns.Money(price), ns.Money(price * n * (1 - ns.Cfg("ahCut")))))
 end
 
