@@ -603,12 +603,10 @@ let ideaChar = null;
 function farmRateHtml(f) {
   if (!f) return "";
   const mins = s => Math.round((s || 0) / 60);
-  const part = (p, what, unit) => !p || !p.n ? "" : p.secs ? `${what} ${p.gph != null ? money(p.gph) + "/h" : "sin ritmo"} (${mins(p.secs)} min, ${fmtN(p.n)} ${unit})`
-    : `${what}: ${fmtN(p.n)} ${unit} sin tiempo medido, no cuentan`;
+  const part = (p, what, unit) => !p || !p.n ? "" : `${what} ${money(p.value)} (${fmtN(p.n)} ${unit})`;
   const parts = f.est ? "" : [part(f.mobs, "criaturas", "muertes"), part(f.gather, "plantas y minerales", "nodos")].filter(Boolean).join(" · ");
-  const pct = x => Math.round(x * 100) + " %";
-  const down = f.est || f.active_share == null ? "" : ` Cuenta descansos y movimientos (matas y recoges el ${pct(f.active_share)} del tiempo: ${f.active_measured != null ? `medido ${pct(f.active_measured)} en ${mins(f.span_secs)} min de sesión, mezclado con` : "aún sin medir,"} el supuesto) y ${f.town_min_per_h} min por hora de viajes a vender; solo matando y recogiendo serían ${money(f.gph_active)} a la hora.`;
-  return `<p class="sub">Mínimo de todo el plan: lo que sacas farmeando, ${money(f.gph)} a la hora${f.est ? " (supuesto: aún no hay nada medido con el addon)" : ` con ${mins(f.secs)} min activos medidos ${confPill(f.conf)}`}${parts ? ". " + parts : ""}.${down}</p>`;
+  const down = f.est ? "" : ` En las zonas, de la entrada a la salida, sacas ${money(f.gph_zone)} a la hora; aquí se descuentan ${f.town_min_per_h} min por hora de viajes a vender.${f.old_secs ? ` De ese tiempo, ${mins(f.old_secs)} min son del método anterior al 16/12, aproximados.` : ""}`;
+  return `<p class="sub">Mínimo de todo el plan: lo que sacas farmeando, ${money(f.gph)} a la hora${f.est ? " (supuesto: aún no hay nada medido con el addon)" : ` con ${mins(f.secs)} min medidos ${confPill(f.conf)}`}${parts ? ". " + parts : ""}.${down}</p>`;
 }
 
 // Aguasnegras y tu casa, en los dos sentidos: curva «invirtiendo X ganas Y» y una tabla por sentido
@@ -830,25 +828,22 @@ function renderFarmear() {
   const keys = Object.keys(F.chars).sort((a, b) => (F.chars[b].level || 0) - (F.chars[a].level || 0));
   if (!farmChar || !F.chars[farmChar]) farmChar = keys[0];
   const C = F.chars[farmChar] || { explore: [], gather: [], kinds: [] };
-  // Por zona: «cuando pasaste por aquí ganaste…» y dentro, cada criatura y lo recogido
-  const subs = l => l && l.length ? `<div class="sub">${l.map(esc).join(", ")}</div>` : "";
+  // Por zona y subzona: lo que cayó entre el tiempo desde que entras hasta que sales. Las mismas filas que /oro farmear
   const rate = v => v != null ? money(v) + '<span class="sub">/h</span>' : '<span class="sub">poco tiempo</span>';
-  const zones = (F.zones || []).length ? F.zones.map((z, i) => `<details class="zone"${i === 0 ? " open" : ""}><summary>
-      Cuando pasaste por <b>${esc(z.zone)}</b> ganaste <b>${money(z.value)}</b> en unos ${fTime(z.secs)} activos
-      (${fmtN(z.kills)} muertes${z.nodes ? `, ${fmtN(z.nodes)} nodos` : ""}): ${rate(z.gph)} contando descansos y viajes a vender ${confPill(z.confidence)}</summary>
-      <div class="tablewrap"><table><thead><tr><th>Criatura</th><th class="n">Muertes</th><th class="n">Por muerte</th><th class="n">Ganado</th><th class="n">Oro/h</th><th>Lo que más te dejó</th><th>Confianza</th></tr></thead><tbody>${
-      z.mobs.map(m => `<tr><td><b>${esc(m.name)}</b>${m.level ? ` <span class="sub">niv. ${m.level}</span>` : ""}${m.cls && m.cls !== "normal" ? ` <span class="pill warn">${esc(m.cls)}</span>` : ""}${subs(m.subs)}</td>
-        <td class="n">${fmtN(m.kills)}</td><td class="n">${money(m.per_kill)}</td><td class="n">${money(m.value)}</td><td class="n">${rate(m.gph)}</td>
-        <td><ul class="why">${fTop(m.top_items)}</ul></td><td>${confPill(m.confidence)}</td></tr>`).join("")}${
-      z.gather.map(g => `<tr><td><b>Plantas y minerales</b>${subs(g.subs)}</td><td class="n">${fmtN(g.nodes)} nodos</td><td class="n">${money(g.nodes ? g.value / g.nodes : 0)}<span class="sub">/nodo</span></td>
-        <td class="n">${money(g.value)}</td><td class="n">${g.secs ? rate(g.gph) : '<span class="sub">sin tiempo medido</span>'}</td><td><ul class="why">${fTop(g.top_items)}</ul></td><td></td></tr>`).join("")}</tbody></table></div></details>`).join("") : "";
-  const measured = zones ? zones : F.measured.length ? `<div class="tablewrap"><table><thead><tr><th>Dónde</th><th class="n">Oro/h</th><th class="n">Muertes</th><th class="n">Tiempo activo</th><th class="n">Por muerte</th><th>Criaturas</th><th>Lo que más te dejó</th><th>Confianza</th></tr></thead><tbody>${
-    F.measured.map(r => `<tr><td><b>${esc(r.sub)}</b><div class="sub">${esc(r.zone)}</div></td>
-      <td class="n">${r.gph !== null ? money(r.gph) : '<span class="sub">poco tiempo</span>'}</td><td class="n">${r.kills}</td><td class="n">${fTime(r.secs)}</td>
-      <td class="n">${money(r.per_kill)}</td>
-      <td>${r.mobs.slice(0, 3).map(m => `${esc(m.name)}${m.level ? ` <span class="sub">${m.level}</span>` : ""}${m.cls && m.cls !== "normal" ? ` <span class="pill warn">${esc(m.cls)}</span>` : ""}`).join("<br>")}</td>
-      <td><ul class="why">${fTop(r.top_items)}</ul></td><td>${confPill(r.confidence)}</td></tr>`).join("")}</tbody></table></div>`
-    : `<p class="lead">Aún no hay nada medido. Con Oroboros activo, mata criaturas y despójalas; al hacer <code>/reload</code> o salir, el plan lo recoge.</p>`;
+  const dt = t => new Date(t * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const zoneHtml = (z, i) => `<details class="zone"${i === 0 ? " open" : ""}><summary><b>${esc(z.zone)}</b>${z.old ? ' <span class="pill mute">antes del 16/12, aproximado</span>' : ""}:
+      ${rate(z.gph)} · ganado <b>${money(z.value)}</b> en ${fTime(z.secs)}${z.visits ? ` (${fmtN(z.visits)} ${z.visits === 1 ? "visita" : "visitas"})` : ""} · ${fmtN(z.kills)} muertes, ${fmtN(z.nodes)} nodos ${confPill(z.confidence)}</summary>
+      <div class="tablewrap"><table><thead><tr><th>Subzona</th><th class="n">Oro/h</th><th class="n">Ganado</th><th class="n">Tiempo</th><th class="n">Muertes</th><th class="n">Nodos</th><th>Lo que más te dejó</th></tr></thead><tbody>${
+      z.subs.map(s => `<tr><td><b>${esc(s.sub)}</b></td><td class="n">${rate(s.gph)}</td><td class="n">${money(s.value)}</td><td class="n">${s.secs ? fTime(s.secs) : '<span class="sub">sin medir</span>'}</td><td class="n">${fmtN(s.kills)}</td><td class="n">${fmtN(s.nodes)}</td><td><ul class="why">${fTop(s.top_items)}</ul></td></tr>`).join("")}</tbody></table></div>
+      ${z.gather.nodes ? `<p class="lead">Plantas y minerales: ${fmtN(z.gather.nodes)} nodos, ${money(z.gather.value)}</p><ul class="why">${fTop(z.gather.items)}</ul>` : ""}
+      ${z.mobs.length ? `<div class="tablewrap"><table><thead><tr><th>Criatura</th><th class="n">Muertes</th><th class="n">Por muerte</th><th class="n">Ganado</th><th>Lo que más te dejó</th></tr></thead><tbody>${
+      z.mobs.map(m => `<tr><td><b>${esc(m.name)}</b>${m.level ? ` <span class="sub">niv. ${m.level}</span>` : ""}${m.cls && m.cls !== "normal" ? ` <span class="pill warn">${esc(m.cls)}</span>` : ""}</td>
+        <td class="n">${fmtN(m.kills)}</td><td class="n">${money(m.per_kill)}</td><td class="n">${money(m.value)}</td><td><ul class="why">${fTop(m.top_items)}</ul></td></tr>`).join("")}</tbody></table></div>` : ""}</details>`;
+  const measured = F.zones.length ? F.zones.map(zoneHtml).join("")
+    : `<p class="lead">Aún no hay nada medido. Con Oroboros activo, mata, despoja y recoge; al cerrar el juego, el plan lo recoge.</p>`;
+  const visits = F.visits.length ? `<div class="tablewrap"><table><thead><tr><th>Zona</th><th>Personaje</th><th>Entrada</th><th>Salida</th><th class="n">Tiempo</th><th class="n">Ganado</th><th class="n">Oro/h</th><th>Lo que más te dejó</th></tr></thead><tbody>${
+    F.visits.map(v => `<tr><td><b>${esc(v.zone)}</b></td><td>${esc(short(v.char))}</td><td>${dt(v.t0)}</td><td>${dt(v.t1)}</td><td class="n">${fTime(v.secs)}</td><td class="n">${money(v.value)}</td><td class="n">${rate(v.gph)}</td><td><ul class="why">${fTop(v.top_items)}</ul></td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="lead">Aún no hay visitas con entrada y salida: se miden desde el 16/12.</p>`;
   const card = (r, i) => {
     const [src, cls] = SOURCE[r.source] || SOURCE.estimado;
     return `<div class="card ${i === 0 ? "top" : ""}">
@@ -872,7 +867,8 @@ function renderFarmear() {
         <td><ul class="why">${fTop(g.top_items)}</ul>${g.unvalued.length ? `<div class="sub">Sin valorar: ${g.unvalued.map(esc).join(", ")}</div>` : ""}${g.above_skill.length ? `<div class="sub">Por encima de tu nivel (${g.skill}): ${g.above_skill.map(esc).join(", ")}</div>` : ""}${g.rare.length ? `<div class="sub">Raros, no estimados: ${g.rare.map(esc).join(", ")}</div>` : ""}${g.unchecked.length ? `<div class="sub">Nivel sin comprobar: ${g.unchecked.map(esc).join(", ")}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   $("#v-farmear").innerHTML = `<div class="panel"><header><h2>Farmear</h2><div class="route-tabs">${keys.map(k => `<button class="seg" aria-pressed="${k === farmChar}" data-fch="${esc(k)}">${esc(short(k))}${F.chars[k].level ? ` · ${F.chars[k].level}` : ""}</button>`).join("")}</div></header>
     <p class="lead">Criaturas de mundo abierto (sin élites ni zonas de élites), de tu nivel o hasta 12 por debajo. Lo que mides en el juego manda: con 30 muertes sustituye a la estimación.</p></div>
-    <div class="panel"><header><h2>Donde ya has farmeado</h2></header>${measured}</div>
+    <div class="panel"><header><h2>Donde ya has farmeado</h2></header><p class="lead">Oro por hora = lo que cayó (oro, botín, plantas y minerales, al precio de hoy) entre el tiempo desde que entras en la zona hasta que sales. Es lo mismo que enseña <code>/oro farmear</code>.</p>${measured}</div>
+    <div class="panel"><header><h2>Últimas visitas</h2></header>${visits}</div>
     <div class="panel"><header><h2>Por explorar</h2></header><p class="lead">Estimación inicial con la base de AzerothCore (WotLK): solo oro y materiales, sin equipo. El botín de Forever cambió, así que es aproximado hasta que lo midas.</p>${explore}</div>
     <div class="panel"><header><h2>Recolección</h2></header><p class="lead">Nodos de GatherMate2 (Forever) valorados con lo que suelta cada nodo; 30 nodos/h en un mapa denso. Solo los nodos de tu nivel de profesión (niveles del juego clásico, sin comprobar en Forever).</p>${gather}</div>`;
   $("#v-farmear").querySelectorAll("[data-fch]").forEach(b => b.onclick = () => { farmChar = b.dataset.fch; renderFarmear(); });

@@ -38,6 +38,13 @@ def _log(*a):
             fh.write(line + chr(10))
 
 
+def is_stale(sv_path, plan_path):
+    """True si el juego guardó datos después del último plan (se cerró sin lanzador ni panel): están sin procesar."""
+    if not sv_path or not os.path.exists(sv_path):
+        return False
+    return not os.path.exists(plan_path) or os.path.getmtime(sv_path) > os.path.getmtime(plan_path)
+
+
 def run_session(find_game, wait_exit, run, start_launcher=None, wait_start=900, poll=5,
                 clock=time.time, sleep=time.sleep, log=_log):
     """Espera a que el juego arranque (como mucho `wait_start` s, mirando cada `poll` s), después
@@ -179,7 +186,26 @@ def main():
         ac_dir = os.path.join(HERE, "..", "work", "fuentes", "azerothcore")
         oroboros_watch.pipeline(find_file(root), work, a.resumen, ac_dir=ac_dir if azerothcore.available(ac_dir) else None)
 
-    run_session(lambda: find_wow(exe), wait_pid, process, start_launcher=start, wait_start=a.wait_start * 60)
+    # una sesión anterior sin procesar (juego cerrado sin lanzador ni panel): se procesa ya, mientras arranca el juego
+    late = None
+    if is_stale(find_file(root), os.path.join(work, "plan.json")):
+        import threading
+        _log("Hay una sesión anterior sin procesar: se procesa ahora.")
+
+        def catch_up():
+            try:
+                process()
+            except Exception as e:                  # se registra; al cerrar el juego se vuelve a procesar
+                _log(f"Error al procesar lo pendiente: {e}")
+        late = threading.Thread(target=catch_up, daemon=True)
+        late.start()
+
+    def finish():                                   # al cerrar el juego, sin pisar lo pendiente
+        if late:
+            late.join()
+        process()
+
+    run_session(lambda: find_wow(exe), wait_pid, finish, start_launcher=start, wait_start=a.wait_start * 60)
 
 
 if __name__ == "__main__":

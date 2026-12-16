@@ -1101,8 +1101,7 @@ def farm_summary(data):
     est = getattr(data, "farm_est", True)
     return {"gph": farm_value(data, 3600), "est": est, "conf": None if est else info.get("conf", "media"),
             "secs": info.get("secs"), "mobs": info.get("mobs"), "gather": info.get("gather"),
-            "gph_active": info.get("gph_active"), "active_share": info.get("active_share"),
-            "active_measured": info.get("active_measured"), "span_secs": info.get("span_secs"),
+            "gph_zone": info.get("gph_zone"), "old_secs": info.get("old_secs"), "visits": info.get("visits"),
             "town_min_per_h": info.get("town_min_per_h")}
 
 

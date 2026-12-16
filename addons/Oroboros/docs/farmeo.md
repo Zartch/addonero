@@ -164,3 +164,29 @@ Se calcula **fuera del juego**, como el plan. Dentro solo entra un resumen peque
 - Las cifras de ritmo de la estimación inicial (40/h, +10 % por nivel, ×0,5 de apariciones, 30 nodos/h), el 30 % para «zona de élites», el margen de nivel (+1 / −12), las 30 muertes y 20 minutos para fiarse de lo medido, y las clases de objeto que entran en la estimación. Van como constantes con nombre y se documentan.
 - Tablas exactas de `farm_obs` en el archivo y formato compacto de `Farmeo.lua`.
 - Diseño visual del panel `/oro farmear`, con el estilo actual.
+
+## Visitas con entrada y salida (16/12)
+
+Sustituye al reloj de la sección 5 (tiempo activo, `span`, huecos entre botines), a `measured_places` y a la tabla por tiempo activo.
+
+**Qué fallaba.** El tiempo se apuntaba entre un botín y el siguiente, y solo si el hueco era de menos de 2 minutos (3 para plantas). De 384 muertes, 216 tenían 0 segundos, y los 8 nodos de Monte Hyjal, casi todos sin tiempo. A lo que no tenía tiempo se le suponía una media, y luego todo se dividía por un factor global de descansos. Además, `/oro farmear` no contaba las plantas y la página sí.
+
+**Cómo se mide ahora** (`Oroboros/Farm.lua`, `OroborosDB.farm.visits`):
+- Al entrar en una zona se apunta la hora y al salir, otra. Entre medias, el tiempo se reparte por subzona. Cuenta todo: matar, recoger, descansar y moverse.
+- No cuenta el rato ausente (AFK), ni las mazmorras. Una visita sin botín (ciudad, de paso) no se guarda.
+- Volver a la misma zona antes de 5 minutos, o un `/reload`, sigue la misma visita.
+- El botín se lee en `LOOT_READY` y en `LOOT_OPENED` (los addons de botín rápido vacían los huecos entre los dos), y solo se suma lo que no estaba contado. Si el mismo objeto viene en dos huecos, se juntan.
+- El juego guarda las últimas 150 visitas; el archivo, todas (`farm_visits`).
+
+**Cómo se calcula:** oro por hora = todo lo que cayó (oro, botín, plantas y minerales) entre el tiempo de la visita. Por zona y por subzona, cada una con su tiempo.
+- Se guardan **cantidades**, no precios: se valora siempre al precio de hoy (el valor de mercado, la media del 15 % más barato, que no se deja engañar por un cebo como el mínimo). Así se comparan visitas de días distintos. Lo gris y lo que no tiene precio en la subasta vale lo que da el vendedor.
+- Con menos de 5 minutos no hay oro por hora. Confianza: baja con menos de 30 minutos, alta con 2 horas.
+- El ritmo del plan (`farm_rate`) es lo mismo con todas las zonas, menos 10 minutos por hora de viajes a vender.
+
+**Lo anterior al 16/12** (`farm.mobs`, `farm.gather`) ya no se toca. Sale en filas aparte, «antes del 16/12, aproximado», con el tiempo que se llegó a medir y siempre de confianza baja.
+
+**La página y `/oro farmear` enseñan lo mismo.** `Farmeo.lua` lleva las filas de la página: zonas, subzonas, últimas visitas y, por personaje, «por explorar» y «recolección» (los tramos de nivel quedan para un personaje nuevo o que ha subido de nivel). El juego añade delante «De esta sesión»: las visitas que aún no han llegado a la página, valoradas con sus propios precios.
+
+**El lanzador** procesa al arrancar la sesión anterior si quedó pendiente (juego cerrado sin lanzador ni panel).
+
+Por validar en el juego: que `LOOT_READY` trae el origen del botín en Forever, que las visitas se abren y cierran bien al volar y con piedra de hogar, y que `UnitIsAFK` funciona.

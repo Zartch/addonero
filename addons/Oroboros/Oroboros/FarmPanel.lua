@@ -52,11 +52,13 @@ function FP.CheckHere()
     end
     local sub = GetSubZoneText and GetSubZoneText() or ""
     if sub ~= "" and not alerted["sub:" .. sub] then
-        for _, r in ipairs(d.measured or {}) do
-            if r.sub == sub and r.g then
-                alerted["sub:" .. sub] = true
-                ns.Print(string.format("Farmeo aquí: %s/h (medido, %d muertes)", ns.Coin(r.g), r.kills or 0))
-                return
+        for _, z in ipairs(d.zones or {}) do
+            for _, r in ipairs(z.subs or {}) do
+                if r.sub == sub and r.g then
+                    alerted["sub:" .. sub] = true
+                    ns.Print(string.format("Farmeo aquí: %s/h (medido, %d muertes y %d nodos)", ns.Coin(r.g), r.kills or 0, r.nodes or 0))
+                    return
+                end
             end
         end
     end
@@ -190,24 +192,120 @@ function FP.GatherSkills()
     return out
 end
 
+-- Valor de una unidad a precio de hoy, como unit_value en tools/oroboros_farm.py: subasta, o vendedor para grises
+-- y lo que no tiene precio
+local function unitValue(id, mk)
+    local it = OroborosDB.items[id] or {}
+    if it.q == 0 then return it.s or 0 end
+    local p = ns.DB.GetPrice(id, mk)
+    return p and p.mv or it.s or 0
+end
+
+-- Valor y objetos de una visita guardada en el juego: valor, { id, cantidad, … } de más a menos valor
+function FP.VisitValue(v)
+    local value, qty = 0, {}
+    local function addAll(items)
+        for id, q in pairs(items or {}) do qty[id] = (qty[id] or 0) + q end
+    end
+    for _, s in pairs(v.subs or {}) do
+        value = value + (s.copper or 0)
+        addAll(s.items)
+        for _, m in pairs(s.mobs or {}) do addAll(m.items) end
+    end
+    local list = {}
+    for id, q in pairs(qty) do
+        local worth = q * unitValue(id, v.mk)
+        value = value + worth
+        list[#list + 1] = { id, q, worth }
+    end
+    table.sort(list, function(a, b) if a[3] ~= b[3] then return a[3] > b[3] end return a[1] < b[1] end)
+    local top = {}
+    for i = 1, math.min(3, #list) do top[#top + 1] = list[i][1]; top[#top + 1] = list[i][2] end
+    return value, top
+end
+
+local MIN_SECS = 300        -- con menos de 5 min no se da oro por hora (igual que en oroboros_farm.py)
+
+-- Visitas que aún no están en Farmeo.lua (la de ahora y las de después de generarlo), valoradas aquí mismo
+function FP.Pending()
+    local d, out = data(), {}
+    if ns.Farm and ns.Farm.Touch then ns.Farm.Touch() end
+    local list = OroborosDB.farm and OroborosDB.farm.visits or {}
+    for i = #list, 1, -1 do
+        local v = list[i]
+        if (v.kills or 0) + (v.nodes or 0) > 0 and v.t1 > ((d and d.upto) or 0) then
+            local value, top = FP.VisitValue(v)
+            out[#out + 1] = { zone = v.zone, t0 = v.t0, t1 = v.t1, secs = v.secs, kills = v.kills, nodes = v.nodes, v = value,
+                              g = v.secs >= MIN_SECS and value / v.secs * 3600 or nil, it = top }
+        end
+    end
+    return out
+end
+
+local function clock(secs)
+    local m = math.floor((secs or 0) / 60 + 0.5)
+    return m >= 60 and string.format("%d h %d min", math.floor(m / 60), m % 60) or (m .. " min")
+end
+
+-- «1 h 5 min · 12 muertes · 8 nodos · ganado 3 oro»
+local function amounts(r)
+    local out = { clock(r.secs) }
+    if (r.kills or 0) > 0 then out[#out + 1] = r.kills .. " muertes" end
+    if (r.nodes or 0) > 0 then out[#out + 1] = r.nodes .. " nodos" end
+    out[#out + 1] = "ganado " .. ns.Coin(r.v)
+    return table.concat(out, " · ")
+end
+
+local function qtyList(it)
+    local out = {}
+    for i = 1, #(it or {}), 2 do out[#out + 1] = ns.DB.ItemName(it[i]) .. " ×" .. it[i + 1] end
+    return table.concat(out, ", ")
+end
+
+local function visitRow(v)
+    return { t1 = v.zone .. "  " .. ns.Style.Hex("muted", date("%d/%m %H:%M", v.t0) .. " – " .. date("%H:%M", v.t1)),
+             t2 = amounts(v) .. " · " .. qtyList(v.it), g = v.g, tag = "medido" }
+end
+
+local function addPending(e)
+    local pending = FP.Pending()
+    if #pending == 0 then return end
+    e[#e + 1] = { head = "DE ESTA SESIÓN  ·  aún no está en la página" }
+    for _, v in ipairs(pending) do e[#e + 1] = visitRow(v) end
+end
+
+-- Las mismas filas que la pestaña Farmear de la página (salen de Farmeo.lua); delante, lo que aún no ha llegado allí
 function FP.Entries(level)
     local d = data()
     local e = {}
     if not d then
-        e[1] = { head = "Sin Farmeo.lua: genera el plan fuera del juego (con AzerothCore descargado) y haz /reload." }
+        addPending(e)
+        e[#e + 1] = { head = "Sin Farmeo.lua: genera el plan fuera del juego (con AzerothCore descargado) y haz /reload." }
         return e
     end
+    addPending(e)
     e[#e + 1] = { head = "DONDE YA HAS FARMEADO" }
-    if #(d.measured or {}) == 0 then
-        e[#e + 1] = { t1 = "Aún nada medido", t2 = "Mata y despoja con Oroboros activo; al salir o /reload se recoge." }
+    if #(d.zones or {}) == 0 then
+        e[#e + 1] = { t1 = "Aún nada medido", t2 = "Mata, despoja y recoge con Oroboros activo; al cerrar el juego se procesa." }
     end
-    for _, r in ipairs(d.measured or {}) do
-        e[#e + 1] = { t1 = r.sub .. (r.zone ~= r.sub and ("  " .. ns.Style.Hex("muted", r.zone)) or ""),
-                      t2 = string.format("%d muertes · %d min · %s", r.kills or 0, math.floor((r.secs or 0) / 60), itemList(r.it)),
-                      g = r.g, tag = "medido" }
+    for _, z in ipairs(d.zones or {}) do
+        e[#e + 1] = { t1 = z.zone .. (z.old and ("  " .. ns.Style.Hex("muted", "antes del 16/12, aproximado")) or ""),
+                      t2 = amounts(z) .. " · " .. qtyList(z.it), g = z.g, tag = "confianza " .. (z.conf or "baja") }
+        for _, r in ipairs(z.subs or {}) do
+            if r.sub ~= z.zone or #z.subs > 1 then
+                e[#e + 1] = { t1 = "    " .. r.sub, t2 = "    " .. amounts(r), g = r.g, tag = "" }
+            end
+        end
     end
+    if #(d.visits or {}) > 0 then e[#e + 1] = { head = "ÚLTIMAS VISITAS" } end
+    for _, v in ipairs(d.visits or {}) do e[#e + 1] = visitRow(v) end
+    -- las filas de este personaje en la página; si ha subido de nivel desde entonces (o es nuevo), las de su tramo
+    local mine = d.chars and d.chars[ns.CharKey()]
+    if mine and mine.level ~= level then mine = nil end
     local rows, b = FP.Band(level)
-    e[#e + 1] = { head = string.format("POR EXPLORAR  ·  niveles %d–%d", b or 0, (b or 0) + 4) }
+    if mine then rows = mine.explore end
+    e[#e + 1] = { head = mine and ("POR EXPLORAR  ·  nivel " .. level)
+                  or string.format("POR EXPLORAR  ·  niveles %d–%d", b or 0, (b or 0) + 4) }
     for _, r in ipairs(rows or {}) do
         e[#e + 1] = { t1 = placeName(r), t2 = string.format("%s · niv. %s · %s", r.mobs or "", r.lv or "?", itemList(r.it)),
                       g = r.g, tag = SRC[r.src] or r.src, sat = r.sat }
@@ -216,11 +314,13 @@ function FP.Entries(level)
     for _, kind in ipairs({ "herb", "mine" }) do
         local skill = skills[kind]
         local bySkill = d.gather and d.gather[kind]
-        if skill and bySkill then
+        local own = mine and mine.gather and mine.gather[kind]
+        if skill and (own or bySkill) then
+            bySkill = bySkill or {}
             local s = math.floor(skill / 25) * 25
             while s > 0 and not bySkill[s] do s = s - 25 end
             e[#e + 1] = { head = string.format("RECOLECCIÓN  ·  %s %d", kind == "herb" and "Botánica" or "Minería", skill) }
-            for _, g in ipairs(bySkill[s] or {}) do
+            for _, g in ipairs(own or bySkill[s] or {}) do
                 local name = (OroborosDB.farmMaps and OroborosDB.farmMaps[g.map]) or ("mapa " .. g.map)
                 e[#e + 1] = { t1 = name, t2 = string.format("≈ %d nodos/h · %s", g.nph or 0, itemList(g.it)), g = g.g, tag = "estimado" }
             end

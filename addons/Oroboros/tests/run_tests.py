@@ -366,19 +366,52 @@ calls()
 FARM = ns.Farm
 check(FARM.NpcFromGUID("Creature-0-3110-0-12345-1234-0000ABCDEF") == 1234 and FARM.NpcFromGUID("Player-1-0001") is None,
       "farmeo: número de criatura desde su GUID")
-lua.execute("FARM_T = 100000; time = function() return FARM_T end; OroborosDB.farm = nil")
-def _kill(npc, spawn, t):        # despojar un cadáver = una muerte
-    lua.execute(f"FARM_T = {t}")
-    lua.execute(f'LOOT = {{ {{ type = 2, qty = 0, sources = {{ "Creature-0-1-0-1-{npc}-{spawn}", 0 }} }} }}')
-    fire("LOOT_OPENED")
-for k in range(3):
-    _kill(1234, 100 + k, 100000 + 10 * k)
-_m = lua.eval('OroborosDB.farm.mobs["1234@Bosque X"]')
-check(_m.kills == 3 and _m.secs == 20 and _m.zone == "Elwynn" and _m.map == 1429, f"farmeo: 3 muertes, 20 s activos ({_m.kills}, {_m.secs})")
-_kill(1234, 103, 100000 + 20 + 300)
-check(_m.kills == 4 and _m.secs == 20, "farmeo: tras 5 minutos sin matar, ese hueco no cuenta como tiempo activo")
-_kill(1234, 103, 100000 + 20 + 330)
-check(_m.kills == 4, "farmeo: volver a abrir el mismo cadáver no suma otra muerte")
+lua.execute("FARM_T = 100000; time = function() return FARM_T end")
+FARM.Close(); lua.execute("OroborosDB.farm = nil")
+def _loot(*slots):               # slots: (itemID o None si es dinero, [(guid, cantidad), …])
+    rows = []
+    for item, srcs in slots:
+        link = f'link = "|Hitem:{item}::|h[x]|h", ' if item else ""
+        rows.append("{ type = %d, %sqty = 1, sources = { %s } }" % (1 if item else 2, link, ", ".join(f'"{g}", {q}' for g, q in srcs)))
+    lua.execute("LOOT = { " + ", ".join(rows) + " }")
+_cr = lambda npc, spawn: f"Creature-0-1-0-1-{npc}-{spawn}"
+_go = lambda spawn: f"GameObject-0-1-0-1-1617-{spawn}"
+def _at(t): lua.execute(f"FARM_T = {t}")
+_visits = lambda: list(G.OroborosDB.farm.visits.values())
+# entras a las 100000, vas a otra subzona a los 400 s y sales a los 1000 s: el tiempo es de la entrada a la salida
+fire("ZONE_CHANGED_NEW_AREA")
+_at(100200); _loot((None, [(_cr(1234, 1), 57)]), (2589, [(_cr(1234, 1), 2)])); fire("LOOT_READY"); fire("LOOT_OPENED")
+_v = _visits()[0]
+_b = _v.subs["Bosque X"]
+check(len(_visits()) == 1 and _v.zone == "Elwynn" and _v.map == 1429 and _v.t0 == 100000 and _v.secs == 200 and _v.kills == 1
+      and _b.mobs[1234].copper == 57 and _b.copper == 57 and _b.mobs[1234]["items"][2589] == 2,
+      "farmeo: la visita empieza al entrar, y LOOT_READY + LOOT_OPENED cuentan el botín una sola vez")
+fire("LOOT_OPENED")
+check(_v.kills == 1 and _b.mobs[1234]["items"][2589] == 2, "farmeo: reabrir el mismo cadáver no suma")
+_at(100400); lua.execute('SUBZONE = "Lago"'); fire("ZONE_CHANGED")
+# botín rápido: en LOOT_READY está todo y en LOOT_OPENED ya no queda nada; el Loto negro viene en dos huecos
+_at(100700); _loot((2447, [(_go(5), 1)]), (13468, [(_go(5), 1)]), (13468, [(_go(5), 1)])); fire("LOOT_READY")
+lua.execute("LOOT = {}"); fire("LOOT_OPENED")
+_l = _v.subs["Lago"]
+check(_l.nodes == 1 and _l["items"][13468] == 2 and _l["items"][2447] == 1,
+      f"farmeo: dos Lotos negros del mismo nodo en dos huecos son dos, aunque otro addon vacíe el botín ({_l['items'][13468]})")
+_at(101000); lua.execute('ZONE, SUBZONE = "Ventormenta", "Distrito"'); fire("ZONE_CHANGED_NEW_AREA")
+check(_v.t1 == 101000 and _v.secs == 1000 and _b.secs == 400 and _l.secs == 600,
+      f"farmeo: entrada y salida de la zona, con el tiempo repartido por subzona ({_v.secs}, {_b.secs}, {_l.secs})")
+_at(101100); lua.execute('ZONE, SUBZONE = "Elwynn", "Lago"'); fire("ZONE_CHANGED_NEW_AREA")
+_at(101200); fire("PLAYER_LEAVING_WORLD"); fire("PLAYER_LOGOUT"); _at(101210); fire("PLAYER_ENTERING_WORLD"); _at(101310); FARM.Touch()
+check(len(_visits()) == 1 and _v.secs == 1200 and _l.secs == 800,
+      f"farmeo: la ciudad sin botín no se guarda; volver antes de 5 min o un /reload sigue la misma visita ({_v.secs})")
+lua.execute("AFK = true; UnitIsAFK = function() return AFK end"); fire("PLAYER_FLAGS_CHANGED", "player")
+_at(103310); lua.execute("AFK = false"); fire("PLAYER_FLAGS_CHANGED", "player"); _at(103320); FARM.Touch()
+check(_v.secs == 1210, f"farmeo: el rato ausente no cuenta ({_v.secs})")
+FARM.Close(); _at(110000); fire("ZONE_CHANGED")
+_loot((2589, [(_cr(1234, 10), 2), (_cr(5678, 20), 1)]), (None, [(_cr(1234, 10), 57), (_cr(5678, 20), 12)])); fire("LOOT_OPENED")
+_v2 = _visits()[-1]
+_l2 = _v2.subs["Lago"]
+check(len(_visits()) == 2 and _l2.kills == 2 and _l2.copper == 69 and _l2.mobs[1234]["items"][2589] == 2
+      and _l2.mobs[5678]["items"][2589] == 1 and _l2.mobs[5678].copper == 12,
+      "farmeo: más tarde es otra visita, y el botín de varios cadáveres se reparte por criatura")
 check(not any('"COMBAT_LOG_EVENT_UNFILTERED"' in open(os.path.join(ADDON, f), encoding="utf-8").read()
               for f in os.listdir(ADDON) if f.endswith(".lua") and f not in ("Resumen.lua", "Farmeo.lua")),
       "ningún archivo del addon se registra en el registro de combate (en Midnight es una acción prohibida)")
@@ -387,40 +420,12 @@ fire("ADDON_ACTION_FORBIDDEN", "Oroboros", "RegisterEvent()")
 fire("ADDON_ACTION_FORBIDDEN", "OtroAddon", "CastSpellByName()")
 check(G.OroborosDB.blocked.func == "RegisterEvent()" and G.OroborosDB.blocked.kind == "prohibida"
       and sum("bloqueado" in l for l in G.LOG.values()) == 1, "si el juego bloquea una acción de Oroboros, se apunta cuál y se avisa")
-lua.execute("""LOOT = {
-  { type = 1, link = "|Hitem:2589::|h[Linen]|h", qty = 3, sources = { "Creature-0-1-0-1-1234-10", 2, "Creature-0-1-0-1-5678-20", 1 } },
-  { type = 2, qty = 0, sources = { "Creature-0-1-0-1-1234-10", 57, "Creature-0-1-0-1-5678-20", 12 } },
-}""")
-fire("LOOT_OPENED"); fire("LOOT_OPENED")
-_m2 = lua.eval('OroborosDB.farm.mobs["5678@Bosque X"]')
-check(_m["items"][2589] == 2 and _m.copper == 57 and _m2["items"][2589] == 1 and _m2.copper == 12,
-      "farmeo: el botín de varios cadáveres se reparte por criatura, y reabrirlo no suma")
-lua.execute("""LOOT = { { type = 1, link = "|Hitem:2447::|h[Peacebloom]|h", qty = 2, sources = { "GameObject-0-1-0-1-1617-55", 2 } } }""")
-fire("LOOT_OPENED")
-_g = lua.eval('OroborosDB.farm.gather["Bosque X"]')
-check(_g.nodes == 1 and _g["items"][2447] == 2, "farmeo: recolección (nodo) aparte")
-lua.execute("FARM_T = FARM_T + 90")
-lua.execute("""LOOT = { { type = 1, link = "|Hitem:2447::|h[Peacebloom]|h", qty = 1, sources = { "GameObject-0-1-0-1-1617-56", 1 } } }""")
-fire("LOOT_OPENED")
-lua.execute("FARM_T = FARM_T + 600")
-lua.execute("""LOOT = { { type = 1, link = "|Hitem:2447::|h[Peacebloom]|h", qty = 1, sources = { "GameObject-0-1-0-1-1617-57", 1 } } }""")
-fire("LOOT_OPENED")
-_g = lua.eval('OroborosDB.farm.gather["Bosque X"]')
-check(_g.nodes == 3 and _g.secs == 90, f"farmeo: el tiempo entre nodos cuenta para la recolección, salvo las pausas largas ({_g.secs})")
-check(_g.span == 90 and lua.eval('OroborosDB.farm.mobs["1234@Bosque X"]').span >= 20,
-      f"farmeo: la sesión cuenta también los huecos de hasta 10 min (descansos), no las pausas largas ({_g.span})")
-lua.execute("FARM_T = FARM_T + 300")
-lua.execute("""LOOT = { { type = 1, link = "|Hitem:2447::|h[Peacebloom]|h", qty = 1, sources = { "GameObject-0-1-0-1-1617-58", 1 } } }""")
-fire("LOOT_OPENED")
-_g = lua.eval('OroborosDB.farm.gather["Bosque X"]')
-check(_g.secs == 90 and _g.span == 390, f"farmeo: un descanso de 5 min es sesión pero no tiempo activo ({_g.secs}, {_g.span})")
 lua.execute('TARGET = { guid = "Creature-0-1-0-1-1234-10", name = "Lobo", lvl = 12, cls = "normal", attack = true }')
 fire("PLAYER_TARGET_CHANGED")
 _n = lua.eval("OroborosDB.farm.npcs[1234]")
 check(_n.name == "Lobo" and _n.lvl == 12 and _n.cls == "normal", "farmeo: nivel y clasificación de la criatura objetivo")
-lua.execute('SUBZONE = ""')
-_kill(4321, 1, 200000)
-check(lua.eval('OroborosDB.farm.mobs["4321@Elwynn"]') is not None, "farmeo: sin subzona se usa la zona")
+lua.execute('SUBZONE = ""'); _loot((None, [(_cr(4321, 1), 5)])); fire("LOOT_OPENED")
+check(_v2.subs["Elwynn"].kills == 1, "farmeo: sin subzona se usa la zona")
 # Mazmorras (Midnight): valores secretos. No se toca nada dentro de una instancia ni ningún valor secreto
 lua.execute("LOG = {}")
 lua.execute('SECRETS = { ["Creature-0-1-0-1-7778-1"] = true }')
@@ -430,7 +435,7 @@ lua.execute('IN_INSTANCE = true; TARGET = { guid = "Creature-0-1-0-1-7777-1", na
 fire("PLAYER_TARGET_CHANGED")
 lua.execute('LOOT = { { type = 2, qty = 0, sources = { "Creature-0-1-0-1-7777-1", 500 } } }')
 fire("LOOT_OPENED")
-check(lua.eval("OroborosDB.farm.npcs[7777]") is None and lua.eval('OroborosDB.farm.mobs["7777@Bosque X"]') is None,
+check(lua.eval("OroborosDB.farm.npcs[7777]") is None and len(_visits()) == 2 and _v2.kills == 3,
       "farmeo: dentro de una mazmorra no mide nada")
 lua.execute('IN_INSTANCE = false; TARGET = { guid = "Creature-0-1-0-1-7778-1", name = "X", lvl = 20, cls = "normal", attack = true }')
 fire("PLAYER_TARGET_CHANGED")
@@ -438,6 +443,7 @@ lua.execute('LOOT = { { type = 2, qty = 0, sources = { "Creature-0-1-0-1-7778-1"
 fire("LOOT_OPENED")
 check(lua.eval("OroborosDB.farm.npcs[7778]") is None and not any("error" in l for l in G.LOG.values()),
       "farmeo: con valores secretos no da error en el chat")
+FARM.Close()
 lua.execute('SECRETS = {}; SUBZONE = "Bosque X"; TARGET = nil; LOOT = {}; CLEU = {}; time = os.time')
 
 # Reino vacío (pasó en Forever el 20/11): se usa el último bueno y se arreglan los datos guardados sin reino
@@ -989,6 +995,11 @@ _fdb = {"chars": {"Zartch-R": {"market": "M"}}, "farm": {
     "mobs": {"1234@Bosque X": {"npc": 1234, "zone": "Elwynn", "sub": "Bosque X", "map": 1429, "kills": 4, "copper": 57,
                                "secs": 20, "items": {2589: 2}}},
     "gather": {"Bosque X": {"zone": "Elwynn", "sub": "Bosque X", "map": 1429, "nodes": 1, "secs": 45, "items": {2447: 2}}},
+    "visits": [{"c": "Zartch-R", "mk": "M", "zone": "Hyjal", "map": 2482, "t0": 1000, "t1": 4600, "secs": 3600, "kills": 2, "nodes": 3,
+                "subs": {"Claro": {"secs": 1200, "kills": 2, "nodes": 0, "copper": 100, "items": {},
+                                   "mobs": {1234: {"kills": 2, "copper": 100, "items": {2589: 3}}}},
+                         "Lago": {"secs": 2400, "kills": 0, "nodes": 3, "copper": 0, "items": {13468: 2, 2447: 4}, "mobs": []}}},
+               {"c": "Zartch-R", "mk": "M", "zone": "Vacía", "t0": 9000, "t1": 9100, "secs": 100, "kills": 0, "nodes": 0, "subs": []}],
     "npcs": {1234: {"name": "Lobo", "lvl": 12, "cls": "normal"}}}}
 arch_f = os.path.join(_tf.mkdtemp(), "f.sqlite")
 _cf = open_archive(arch_f)
@@ -999,6 +1010,8 @@ check(len(_row) == 1 and _row[0][:7] == (1234, "Bosque X", "Elwynn", 1429, 4, 57
 check(_cf.execute("SELECT nodes, secs FROM farm_gather").fetchone() == (1, 45) and
       _cf.execute("SELECT name, lvl, cls FROM farm_npcs WHERE npc=1234").fetchone() == ("Lobo", 12, "normal"),
       "farmeo al archivo: recolección y datos de la criatura")
+check(_cf.execute("SELECT char, zone, t0, t1, secs FROM farm_visits").fetchall() == [("Zartch-R", "Hyjal", 1000, 4600, 3600)],
+      "farmeo al archivo: cada visita una vez, con su entrada y su salida; sin botín no se guarda")
 _cf.close()
 
 # Farmeo: estimación inicial con AzerothCore (solo materiales; el equipo no se estima)
@@ -1110,29 +1123,32 @@ check(abs(_c30["gph"] - 21000) < 1e-6 and _c30["source"] == "medido" and _c30["c
       f"farmeo: 30 muertes (sumando subzonas) sustituyen a la estimación ({_c30['gph']}, {_c30['confidence']})")
 _c0 = OF.combine(_est, {}, _ac, _prices)[0]
 check(_c0["gph"] == 27525 and _c0["source"] == "estimado" and _c0["confidence"] == "baja", "farmeo: sin medir, solo la estimación (confianza baja)")
-_mp = OF.measured_places([_m(1, "Bosque X", 10, 300, 5000), _m(4242, "Cueva", 5, 600, 3000, {2589: 4})],
-                         {4242: {"name": "Kobold", "lvl": 9, "cls": "normal"}}, _ac, _prices)
-_cueva = [r for r in _mp if r["sub"] == "Cueva"]
-check(len(_mp) == 2 and _cueva and abs(_cueva[0]["gph"] - 20400) < 1e-6 and _cueva[0]["mobs"][0]["name"] == "Kobold"
-      and _cueva[0]["confidence"] == "baja" and _mp[0]["sub"] == "Bosque X" and _mp[0]["confidence"] == "media",
-      "farmeo: una criatura solo medida (no está en AzerothCore) aparece con su oro por hora real; con 5 muertes, confianza baja")
+check([v["zone"] for v in _meas["visits"]] == ["Hyjal"] and _meas["visits"][0]["subs"]["Lago"]["items"] == {13468: 2, 2447: 4},
+      "farmeo: lee las visitas del archivo")
+check(OF.per_npc(OF.mob_rows(_meas))[1234]["kills"] == 6, "farmeo: la estimación se corrige con las visitas y con lo anterior")
+check(OF.unit_value(99, None, {99: {"value": None, "vendor": 40}}) == 40
+      and OF.unit_value(98, None, {98: {"value": 500, "vendor": 7, "quality": 0}}) == 7,
+      "farmeo: lo que no tiene precio en la subasta, y lo gris, vale lo que da el vendedor")
 _fp = OF.farm_plan(_ac, _gm, _prices, {"Zartch-R": {"level": 11, "professions": {"Herboristería": {}}}},
                    {"mobs": [_m(1, "Bosque X", 10, 300, 5000)], "npcs": {}})
 _fz = _fp["chars"]["Zartch-R"]
-check(_fz["explore"][0]["source"] == "mixto" and [g["kind"] for g in _fz["gather"]] == ["herb"] and len(_fp["measured"]) == 1,
+check(_fz["explore"][0]["source"] == "mixto" and [g["kind"] for g in _fz["gather"]] == ["herb"] and len(_fp["zones"]) == 1,
       "farmeo: plan por personaje (nivel y profesiones de recolección)")
 check(OF.gather_kinds({"Botánica": {"skill": 192}, "Minería": {}, "Cocina": {}}) == {"herb": 192, "mine": None}
       and OF.gather_kinds({"Pesca": {}}) == {},
       "farmeo: «Botánica» (Forever en español) y Minería cuentan como recolección")
 
 # Farmeo.lua (juego): Lua válido y pequeño; panel, aviso al entrar y nombres resueltos en el juego
-_fd = OF.farmeo_data(_ac, _gm, _prices, {"mobs": [_m(1, "Bosque X", 10, 300, 5000)], "npcs": {}})
+_fmeas = {"mobs": [_m(1, "Bosque X", 10, 300, 5000)], "npcs": {}, "visits": _meas["visits"]}
+_mockchar = ns.CharKey()
+_fpage = OF.farm_plan(_ac, _gm, _prices, {_mockchar: {"level": 11, "professions": {"Botánica": {"skill": 0}}}}, _fmeas)
+_fd = OF.farmeo_data(_ac, _gm, _prices, _fmeas, _fpage)
 _fpath = os.path.join(_tf.mkdtemp(), "Farmeo.lua")
 _fbytes = OF.write_farmeo(_fpath, _fd, now=1795000000)
 _fl = LuaRuntime(unpack_returned_tuples=True); _fl.execute(open(_fpath, encoding="utf-8").read())
 _F = _fl.globals().OroborosFarmeo
 check(_fbytes < 50 * 1024 and _F.bands[10][1].m == 0 and _F.bands[10][1].cx == 0 and _F.bands[10][1].src == "mixto"
-      and _F.bands[10][1].it[1] == 4306 and _F.bands[50] is not None and _F.measured[1].sub == "Bosque X" and _F.gather.herb[0][1].map == 1411,
+      and _F.bands[10][1].it[1] == 4306 and _F.bands[50] is not None and _F.zones[2].subs[1].sub == "Bosque X" and _F.upto == 4600 and _F.gather.herb[0][1].map == 1411,
       f"Farmeo.lua: Lua válido, menos de 50 KB, por tramos de 5 niveles, recolección y lo medido ({_fbytes} bytes)")
 lua.execute(open(_fpath, encoding="utf-8").read())
 lua.execute("""_UL = UnitLevel; UnitLevel = function(u) if u == 'player' then return 11 end return _UL(u) end
@@ -1155,9 +1171,36 @@ G.SlashCmdList.OROBOROS("farmear")
 _ent = [e for e in FP.entries.values()]
 _heads = [e.head for e in _ent if e.head]
 check(FP.frame is not None and FP.frame.shown and any("DONDE YA HAS FARMEADO" in h for h in _heads)
-      and any("POR EXPLORAR" in h and "10" in h for h in _heads) and any("RECOLECCIÓN" in h for h in _heads)
+      and any("POR EXPLORAR" in h and "nivel 11" in h for h in _heads) and any("RECOLECCIÓN" in h for h in _heads)
       and any(e.t1 and "Bosque del Mock" in e.t1 for e in _ent) and any(e.t1 == "Durotar" for e in _ent),
-      f"/oro farmear abre el panel: lo medido, por explorar (tramo 10–14, con el nombre resuelto) y recolección {_heads}")
+      f"/oro farmear abre el panel: lo medido, por explorar (las de su nivel, con el nombre resuelto) y recolección {_heads}")
+# La página y /oro farmear: las mismas filas con las mismas cifras
+_r = lambda x: int(round(x))
+def _block(head):
+    i = next(k for k, e in enumerate(_ent) if e.head and head in e.head) + 1
+    out = []
+    while i < len(_ent) and not _ent[i].head:
+        out.append(_ent[i]); i += 1
+    return out
+_zr = [e for e in _block("DONDE YA HAS FARMEADO") if not e.t1.startswith("    ")]
+check([(e.t1.split("  ")[0], e.g) for e in _zr] == [(z["zone"], _r(z["gph"])) for z in _fpage["zones"]]
+      and [_r(r["gph"]) for r in _fpage["chars"][_mockchar]["explore"]] == [e.g for e in _block("POR EXPLORAR")]
+      and [_r(r["gph"]) for r in _fpage["chars"][_mockchar]["gather"]] == [e.g for e in _block("RECOLECCIÓN")]
+      and [_r(v["gph"]) for v in _fpage["visits"]] == [e.g for e in _block("ÚLTIMAS VISITAS")],
+      "farmeo: la página y /oro farmear enseñan las mismas filas y el mismo oro por hora")
+# lo que aún no ha llegado a la página sale en el juego, valorado con la misma regla
+lua.execute("""OroborosFarmeo.upto = 4600
+OroborosDB.items[13468] = { n = "Loto negro", q = 2, s = 1000 }; OroborosDB.items[2447] = { n = "Flor de paz", q = 1, s = 10 }
+OroborosDB.farm.visits = { { c = "x", mk = "MX", zone = "Monte Hyjal", t0 = 5000, t1 = 8600, secs = 3600, kills = 0, nodes = 2,
+    subs = { Lago = { secs = 3600, kills = 0, nodes = 2, copper = 0, mobs = {}, items = { [13468] = 2, [2447] = 3 } } } },
+  { c = "x", mk = "MX", zone = "Vieja", t0 = 1, t1 = 4600, secs = 900, kills = 1, nodes = 0, subs = {} } }
+OroborosDB.markets.MX = nil""")
+ns.DB.Market("MX").prices[13468] = lua.eval("{ min = 160000, mv = 166007, qty = 922 }")
+FP.Refresh(); _ent = list(FP.entries.values())
+_pd = _block("DE ESTA SESIÓN")
+check(len(_pd) == 1 and _pd[0].g == 2 * 166007 + 30 and "Loto negro ×2" in _pd[0].t2 and "Monte Hyjal" in _pd[0].t1,
+      f"farmeo: dos Lotos negros recién cogidos se ven en /oro farmear sin esperar a la página ({[e.t2 for e in _pd]})")
+lua.execute("OroborosDB.markets.MX = nil; OroborosDB.farm.visits = {}")
 ns.DB.Char().professions["Botánica"] = None
 lua.execute("WORLD = { X = 105, Y = 300, inst = 0 }; UnitLevel = _UL; LOG = {}")
 # El exportador lleva los nombres resueltos al archivo y el plan los usa
@@ -1309,7 +1352,7 @@ check(p4["items"][str(X)]["hours"][5]["ok"] is True, "plan: las franjas del obje
 check('["horas", "Horas"]' in open(os.path.join(tmp, "p4.html"), encoding="utf-8").read(), "página: pestaña Horas")
 _p4html = open(os.path.join(tmp, "p4.html"), encoding="utf-8").read()
 check('["farmear", "Farmear"]' in _p4html and all(b in _p4html for b in ("Donde ya has farmeado", "Por explorar", "Recolección"))
-      and p4["farm"]["measured"] == [] and p4["farm"]["has_ac"] is False,
+      and p4["farm"]["zones"] == [] and p4["farm"]["has_ac"] is False,
       "página: pestaña Farmear con sus tres bloques; sin AzerothCore, solo lo medido")
 _fl_out = os.path.join(tmp, "Farmeo.lua")
 r5 = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "oroboros_plan.py"), "--db", os.path.join(tmp, "a.sqlite"),
@@ -1529,7 +1572,14 @@ check(_watch_case([100, 200, 300, 400, 500, 600, 700]) == (0, 0), "vigilante: mi
 check(_watch_case([100]) == (0, 0), "vigilante: sin cambios no hace nada")
 check(_watch_case([100, 200, 200, 300, 300, 300], fail_first=True) == (1, 2), "vigilante: un fallo se registra y sigue vigilando")
 # Lanzador: espera a que se cierre el juego y procesa una vez (sin vigilar todo el rato)
-from oroboros_launch import run_session, bnet_command
+from oroboros_launch import run_session, bnet_command, is_stale
+_sd = _tf.mkdtemp(); _sv1, _pl1 = os.path.join(_sd, "Oroboros.lua"), os.path.join(_sd, "plan.json")
+_none = is_stale(_sv1, _pl1)
+for _f, _t in ((_sv1, 2000), (_pl1, 1000)):
+    open(_f, "w").close(); os.utime(_f, (_t, _t))
+_late = is_stale(_sv1, _pl1); os.utime(_pl1, (3000, 3000))
+check(_none is False and _late is True and is_stale(_sv1, _pl1) is False,
+      "lanzador: sabe si la última sesión del juego quedó sin procesar")
 if os.name == "nt":
     from oroboros_launch import single_instance
     _mx = r"Local\OroborosLanzadorPrueba%d" % os.getpid()
@@ -2281,57 +2331,47 @@ _r9c = _OP.find_neutral(_n9(), 48, _ch7, 0)
 check(not any(f["included"] for f in _r9c["items"]) and _r9c["curve"] and _r9c["curve"][-1]["gross"] > 0 and _r9c["profit"] == 0,
       "Aguasnegras: sin oro libre no entra nada, pero la curva dice cuánto ganarías llevando oro")
 import oroboros_farm as _OFR
-_mz = {"mobs": [{"copper": 3000, "secs": 300, "kills": 10, "items": {1: 2}}],
-       "gather": [{"secs": 200, "nodes": 8, "items": {2: 10}}]}
-_rz = _OFR.farm_rate(_mz, None, {1: {"value": 500}, 2: {"value": 100}})
-_tot = lambda act, share=0.6: act / share * (1 + 10 / 60)       # descansos y movimientos, y 10 min por hora a vender
-check(_rz and abs(_rz["gph"] - 5000 / _tot(500) * 3600) < 1e-6 and abs(_rz["gph_active"] - 5000 / 500 * 3600) < 1e-6
-      and _rz["conf"] == "baja" and _rz["active_share"] == 0.6 and _rz["active_measured"] is None
-      and abs(_rz["gather"]["gph"] - 1000 / 200 * 3600) < 1e-6 and _rz["gather"]["n"] == 8 and _rz["mobs"]["n"] == 10,
-      f"farmeo: el ritmo suma criaturas y plantas y amortiza descansos y viajes a vender; con poco tiempo, confianza baja ({_rz})")
-_mz["mobs"][0]["secs"] = 7200
-check(_OFR.farm_rate(_mz, None, {})["conf"] == "alta" and _OFR.farm_rate({"mobs": [], "gather": []}, None, {}) is None,
-      "farmeo: con dos horas medidas, confianza alta; sin nada medido, no hay ritmo (vale el supuesto)")
-_mz["mobs"][0]["secs"], _mz["gather"][0]["secs"] = 300, 0
-check(abs(_OFR.farm_rate(_mz, None, {1: {"value": 500}, 2: {"value": 100}})["gph"] - 4000 / _tot(300) * 3600) < 1e-6,
-      "farmeo: lo recogido sin tiempo medido no sube el ritmo")
-# con sesión medida, la parte activa se acerca a lo medido según cuánto hay: 1 h medida al 80 % → mitad y mitad
-_ms = {"mobs": [{"copper": 36000, "secs": 2880, "span": 3600, "kills": 50, "items": {}}], "gather": []}
-_rs = _OFR.farm_rate(_ms, None, {})
-check(abs(_rs["active_measured"] - 0.8) < 1e-9 and abs(_rs["active_share"] - 0.7) < 1e-9
-      and abs(_rs["gph"] - 36000 / _tot(2880, 0.7) * 3600) < 1e-6,
-      f"farmeo: los descansos medidos se mezclan con el supuesto según el tiempo de sesión ({_rs['active_share']})")
-_ro = _OFR.farm_rate(_ms, None, {}, {"active": 0.5, "prior_secs": 0, "town_min_per_h": 0})
-check(abs(_ro["active_share"] - 0.8) < 1e-9 and abs(_ro["gph"] - 36000 / 3600 * 3600) < 1e-6,
-      "farmeo: los supuestos se cambian en catalog.json (farm_overhead)")
-# por zona: cada criatura con todas sus subzonas, y lo recogido aparte
-_mzz = {"npcs": {7: {"name": "Raptor", "lvl": 35, "cls": "normal"}},
-        "mobs": [{"npc": 7, "zone": "Vega", "sub": "Costa", "kills": 4, "secs": 120, "span": 200, "copper": 400, "items": {1: 2}},
-                 {"npc": 7, "zone": "Vega", "sub": "Selva", "kills": 6, "secs": 180, "span": 240, "copper": 600, "items": {}},
-                 {"npc": 8, "zone": "Desolace", "sub": "Kolkar", "kills": 2, "secs": 60, "span": 60, "copper": 50, "items": {}}],
-        "gather": [{"zone": "Vega", "sub": "Costa", "nodes": 3, "secs": 90, "span": 90, "items": {2: 3}},
-                   {"zone": "Vega", "sub": "Selva", "nodes": 1, "secs": 0, "span": 0, "items": {2: 1}}]}
-_pz = {1: {"value": 500}, 2: {"value": 100}}
-_zz = _OFR.measured_zones(_mzz, None, _pz, _OFR.farm_rate(_mzz, None, _pz))
-_vz = _zz[0] if _zz else {}
-_rp = (_vz.get("mobs") or [{}])[0]
-check([z["zone"] for z in _zz] == ["Vega", "Desolace"] and _vz["kills"] == 10 and _vz["nodes"] == 4
-      and abs(_vz["value"] - (2000 + 300 + 100)) < 1e-6 and _vz["secs"] == 120 + 180 + 90 + 30
-      and _rp.get("name") == "Raptor" and _rp.get("kills") == 10 and _rp.get("subs") == ["Costa", "Selva"]
-      and abs(_rp.get("per_kill", 0) - 200) < 1e-6 and _vz["gather"][0]["nodes"] == 4 and abs(_vz["gather"][0]["value"] - 400) < 1e-6,
-      f"farmeo por zona: cada criatura junta sus subzonas y lo recogido va aparte; un nodo sin tiempo cuenta lo que suele costar un nodo ({_vz})")
-_mfk = {"mobs": [{"copper": 6000, "secs": 600, "kills": 10, "items": {}}, {"copper": 9000, "secs": 0, "kills": 1, "items": {}}],
-        "gather": []}
-_rk = _OFR.farm_rate(_mfk, None, {}, {"active": 1, "prior_secs": 0, "town_min_per_h": 0})
-check(abs(_rk["gph"] - 15000 / 660 * 3600) < 1e-6 and _rk["mobs"]["measured_secs"] == 600,
-      f"farmeo: la primera muerte de una sesión (sin tiempo) cuenta lo que suele costar una muerte ({_rk['gph']})")
-check(_vz["gph"] < _vz["value"] / _vz["secs"] * 3600 and _zz[1]["gph"] is not None,
-      "farmeo por zona: el oro por hora cuenta descansos y viajes a vender")
+_pz = {1: {"value": 500}, 2: {"value": 100}, 13468: {"value": 160000}}
+_sub = lambda secs, kills=0, nodes=0, copper=0, mobs=None, items=None: {
+    "secs": secs, "kills": kills, "nodes": nodes, "copper": copper, "mobs": mobs or {}, "items": items or {}}
+_vis = lambda zone, t0, subs: {"char": "Z", "t0": t0, "t1": t0 + sum(b["secs"] for b in subs.values()), "zone": zone, "map": 1, "subs": subs,
+                               "secs": sum(b["secs"] for b in subs.values()), "kills": sum(b["kills"] for b in subs.values()),
+                               "nodes": sum(b["nodes"] for b in subs.values())}
+_mz = {"npcs": {7: {"name": "Raptor", "lvl": 35, "cls": "normal"}}, "visits": [
+    _vis("Hyjal", 1000, {"Claro": _sub(600, 10, 0, 3000, {7: {"kills": 10, "copper": 3000, "items": {1: 2}}}),
+                         "Lago": _sub(1200, 0, 8, 0, None, {13468: 2, 2: 10}), "Camino": _sub(600)}),
+    _vis("Hyjal", 9000, {"Lago": _sub(1200, 0, 1, 0, None, {2: 1})})]}
+_rz = _OFR.farm_rate(_mz, None, _pz)
+_val = 3000 + 1000 + 320000 + 1000 + 100
+check(abs(_rz["gph_zone"] - _val / 3600 * 3600) < 1e-6 and abs(_rz["gph"] - _val / (1 + 10 / 60)) < 1e-6 and _rz["conf"] == "media"
+      and _rz["mobs"] == {"value": 4000.0, "n": 10} and _rz["gather"] == {"value": 321100.0, "n": 9},
+      f"farmeo: el ritmo es todo lo que cayó (criaturas y plantas) entre el tiempo de entrada a salida, menos los viajes a vender ({_rz})")
+check(abs(_OFR.farm_rate(_mz, None, _pz, {"town_min_per_h": 0})["gph"] - _val) < 1e-6 and _OFR.farm_rate({}, None, {}) is None,
+      "farmeo: los viajes a vender se cambian en catalog.json; sin nada medido, no hay ritmo (vale el supuesto)")
+_zz = _OFR.measured_zones(_mz, None, _pz)
+_hy = _zz[0]
+check(len(_zz) == 1 and _hy["visits"] == 2 and _hy["secs"] == 3600 and abs(_hy["gph"] - _val) < 1e-6 and _hy["confidence"] == "media"
+      and [(x["sub"], x["secs"]) for x in _hy["subs"]] == [("Lago", 2400), ("Claro", 600)]
+      and abs(_hy["subs"][0]["gph"] - 321100 / 2400 * 3600) < 1e-6 and _hy["gather"]["items"][0] == (13468, 2, 320000)
+      and _hy["mobs"][0]["name"] == "Raptor" and _hy["mobs"][0]["per_kill"] == 400,
+      f"farmeo por zona y subzona: oro por hora con su propio tiempo, y las plantas con su cantidad y su valor ({_hy})")
+_lv = _OFR.last_visits(_mz, None, _pz)
+check([(v["t0"], v["t1"], v["value"]) for v in _lv] == [(9000, 10200, 100), (1000, 3400, 325000)], "farmeo: últimas visitas con su entrada y su salida")
+# lo del método anterior: aparte, aproximado y con el tiempo que se midió (nunca inventado)
+_mo = {"mobs": [{"npc": 7, "zone": "Hyjal", "sub": "Claro", "kills": 4, "secs": 51, "span": 1200, "copper": 400, "items": {}},
+                {"npc": 8, "zone": "Hyjal", "sub": "Claro", "kills": 1, "secs": 0, "span": 0, "copper": 9000, "items": {}}],
+       "gather": [{"zone": "Hyjal", "sub": "Lago", "nodes": 2, "secs": 0, "span": 600, "items": {13468: 1}}],
+       "visits": [_vis("Hyjal", 1000, {"Lago": _sub(60, 0, 1, 0, None, {2: 1})})]}
+_zo = _OFR.measured_zones(_mo, None, _pz)
+check([(z["old"], z["confidence"], z["secs"]) for z in _zo] == [(False, "baja", 60), (True, "baja", 1800)] and _zo[0]["gph"] is None
+      and _zo[1]["value"] == 169400 and abs(_zo[1]["gph"] - 160400 / 1800 * 3600) < 1e-6,
+      f"farmeo: lo anterior al 16/12 va aparte; sin tiempo medido se ve lo ganado pero no sube el oro por hora ({[(z['value'], z['gph']) for z in _zo]})")
+check(_OFR.farm_rate(_mo, None, _pz)["old_secs"] == 1800, "farmeo: el ritmo dice cuánto tiempo es del método anterior")
 _dz = _f5()
 _OP.set_farm(_dz, _rz)
 _sz = _OP.farm_summary(_dz)
-check(not _sz["est"] and _sz["conf"] == "baja" and abs(_sz["gph"] - _rz["gph"]) < 1e-6 and _sz["gather"]["n"] == 8,
-      "plan: usa el ritmo medido aunque sea de confianza baja, y la página dice cuánto viene de cada cosa")
+check(not _sz["est"] and _sz["conf"] == "media" and abs(_sz["gph"] - _rz["gph"]) < 1e-6 and _sz["gather"]["n"] == 9,
+      "plan: usa el ritmo medido, y la página dice cuánto viene de cada cosa")
 
 # enfriamiento compartido y renta diaria
 class _DC:
@@ -2763,12 +2803,11 @@ def _poor9():
 _lp9 = [l for l in _poor9() if l.get("gold_cap")]
 check(_lp9 and all(not l["per_day"] and not l["daily_profit"] and "No te llega el oro" in l["verdict"][0] for l in _lp9),
       "aprender: si no te llega el oro ni para una fabricación, lo dice y no promete nada")
-# farmeo: una cifra alta con cinco muertes no va delante de una medida de verdad
-_m9 = lambda sub, kills, secs, copper: {"npc": 1, "zone": "Zona", "sub": sub, "map": 1, "kills": kills, "secs": secs, "copper": copper, "items": {}}
-_mp9 = OF.measured_places([_m9("Mucho rato", 40, 1500, 20000), _m9("Golpe de suerte", 5, 74, 100000)], {}, _ac, _prices)
-check([r["sub"] for r in _mp9] == ["Mucho rato", "Golpe de suerte"] and _mp9[0]["confidence"] == "alta"
-      and _mp9[1]["confidence"] == "baja" and _mp9[1]["gph"] > _mp9[0]["gph"],
-      "farmeo: cinco muertes con un botín de suerte: confianza baja y por detrás de lo medido con muestra")
+# farmeo: una cifra alta con pocos minutos no va delante de una medida de verdad
+_zs = OF.measured_zones({"visits": [_vis("Golpe de suerte", 1, {"a": _sub(400, 5, 0, 100000, {1: {"kills": 5, "copper": 100000, "items": {}}})}),
+                                    _vis("Mucho rato", 5000, {"b": _sub(7300, 40, 0, 20000, {1: {"kills": 40, "copper": 20000, "items": {}}})})]}, _ac, _prices)
+check([z["zone"] for z in _zs] == ["Mucho rato", "Golpe de suerte"] and [z["confidence"] for z in _zs] == ["alta", "baja"]
+      and _zs[1]["gph"] > _zs[0]["gph"], "farmeo: pocos minutos con un botín de suerte: confianza baja y por detrás de lo medido con muestra")
 
 # ---- Iconos de objetos con la API (26/11) ----
 _ic_dir = _tf.mkdtemp()

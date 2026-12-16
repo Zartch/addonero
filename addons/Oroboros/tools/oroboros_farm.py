@@ -253,25 +253,29 @@ def estimate(ac, prices, level, skinning=False):
 # ----------------------------------------------------------------------
 CONF_KILLS = 30             # con 30 muertes, lo medido sustituye a la estimación
 CONF_SECS = 1200            # y con 20 minutos activos, confianza alta
-MIN_SECS = 60               # menos tiempo activo que esto no da oro por hora
-MID_KILLS, MID_SECS = 10, 300   # por debajo, la muestra es demasiado pequeña: confianza baja
+MIN_SECS = 300              # con menos de 5 minutos en la zona no se da oro por hora
+SUBS_MAX = 8                # subzonas que se enseñan de cada zona (en la página y en el juego)
+VISITS_SHOWN = 8            # últimas visitas que se enseñan
 HERB_WORDS = ("herbor", "herbal", "botán", "botan")    # en Forever en español: «Botánica»
 MINE_WORDS = ("miner", "mining")
 
 
 def unit_value(item, ac, prices):
-    """Valor de una unidad: subasta, o vendedor para grises y lo que no tiene precio."""
+    """Valor de una unidad a precio de hoy: subasta, o vendedor para grises y lo que no tiene precio en la subasta."""
+    p = prices.get(item) or {}
     info = ac["items"].get(item) if ac else None
-    if info:
-        return _unit(item, info, prices)
-    return (prices.get(item) or {}).get("value") or 0
+    vendor = p.get("vendor") or (info and info["sell"]) or 0
+    if p.get("quality") == 0 or (info and info["quality"] == 0):
+        return vendor
+    return p.get("value") or vendor
 
 
 def read_measured(archive, market):
-    """{"mobs": [{npc, sub, zone, map, kills, secs, copper, items}], "npcs": {npc: {name, lvl, cls}}} del archivo."""
+    """Lo medido, del archivo: {"visits": [{char, t0, t1, zone, map, secs, kills, nodes, subs}], "npcs": {npc: {name, lvl,
+    cls}}, …} y los totales del método anterior al 16/12, sin entrada ni salida: "mobs" y "gather"."""
     import json
     import sqlite3
-    out = {"mobs": [], "npcs": {}, "places": {}, "maps": {}, "gather": []}
+    out = {"mobs": [], "npcs": {}, "places": {}, "maps": {}, "gather": [], "visits": []}
     if not archive or not os.path.exists(archive):
         return out
     con = sqlite3.connect(archive)
@@ -292,6 +296,11 @@ def read_measured(archive, market):
                               "JOIN markets m ON m.market_id = g.market_id WHERE m.key = ?", (market,)).fetchall()
         except sqlite3.OperationalError:    # archivo sin el tiempo de recolección
             gat = []
+        try:
+            vis = con.execute("SELECT v.char, v.t0, v.t1, v.zone, v.map, v.secs, v.kills, v.nodes, v.subs FROM farm_visits v "
+                              "JOIN markets m ON m.market_id = v.market_id WHERE m.key = ? ORDER BY v.t0", (market,)).fetchall()
+        except sqlite3.OperationalError:    # archivo anterior a las visitas
+            vis = []
     except sqlite3.OperationalError:        # archivo anterior al farmeo
         return out
     finally:
@@ -304,137 +313,158 @@ def read_measured(archive, market):
     for sub, zone, mapid, nodes, secs, items, sp in gat:
         out["gather"].append({"sub": sub, "zone": zone, "map": mapid, "nodes": nodes or 0, "secs": secs or 0,
                               "items": {int(k): v for k, v in json.loads(items or "{}").items()}, "span": sp or 0})
+    ints = lambda d: {int(k): v for k, v in (d or {}).items()}
+    for char, t0, t1, zone, mapid, secs, kills, nodes, subs in vis:
+        subs = {name: dict(b, items=ints(b["items"]), mobs={int(n): dict(m, items=ints(m["items"])) for n, m in b["mobs"].items()})
+                for name, b in json.loads(subs or "{}").items()}
+        out["visits"].append({"char": char, "t0": t0, "t1": t1, "zone": zone, "map": mapid, "secs": secs or 0,
+                              "kills": kills or 0, "nodes": nodes or 0, "subs": subs})
     return out
 
 
 RATE_MIN_SECS = 60              # con menos de un minuto medido no hay ritmo
 RATE_LOW_SECS = 30 * 60         # menos de media hora: confianza baja
 RATE_HIGH_SECS = 2 * 3600       # dos horas o más: confianza alta
-# Farmear no es solo matar y recoger: descansar, moverse entre grupos y volver a vender también es tiempo.
-DOWN_ACTIVE = 0.6               # supuesto: el 60 % de la sesión es matar y recoger (40 % descansos y movimientos)
-DOWN_PRIOR_SECS = 3600          # peso del supuesto: con una hora de sesión medida, mitad medido y mitad supuesto
-TOWN_MIN_PER_H = 10             # viajes a vender, reparar y vaciar bolsas: minutos por cada hora de sesión
+TOWN_MIN_PER_H = 10             # viajes a vender, reparar y vaciar bolsas: minutos por cada hora de farmeo
 
 
-def unit_secs(rows, count):
-    """Segundos activos por muerte (o por nodo) en lo que sí tiene tiempo; None si nada lo tiene."""
-    timed = [r for r in rows if r.get("secs")]
-    n = sum(r.get(count) or 0 for r in timed)
-    return sum(r["secs"] for r in timed) / n if n else None
+def chunks(meas):
+    """Todo lo medido en trozos iguales: {zone, map, sub, old, secs, kills, nodes, mobs: {npc: {kills, copper, items}},
+    copper (total), items (lo recogido)}. Uno por subzona de cada visita y uno por fila del método anterior (old),
+    cuyo tiempo son los huecos de hasta 10 minutos entre botines: es aproximado y a veces falta (secs = 0)."""
+    out = []
+    for v in meas.get("visits") or []:
+        for name, b in v["subs"].items():
+            out.append({"zone": v["zone"], "map": v["map"], "sub": name, "old": False, "secs": b["secs"], "kills": b["kills"],
+                        "nodes": b["nodes"], "mobs": b["mobs"], "copper": b["copper"], "items": b["items"]})
+    for m in meas.get("mobs") or []:
+        out.append({"zone": m["zone"], "map": m.get("map"), "sub": m["sub"], "old": True, "kills": m["kills"], "nodes": 0,
+                    "secs": max(m.get("secs") or 0, m.get("span") or 0), "copper": m["copper"] or 0, "items": {},
+                    "mobs": {m["npc"]: {"kills": m["kills"], "copper": m["copper"] or 0, "items": m["items"]}}})
+    for g in meas.get("gather") or []:
+        out.append({"zone": g["zone"], "map": g.get("map"), "sub": g["sub"], "old": True, "kills": 0, "nodes": g["nodes"],
+                    "secs": max(g.get("secs") or 0, g.get("span") or 0), "copper": 0, "items": g["items"], "mobs": {}})
+    return out
 
 
-def eff_secs(r, count, spu):
-    """Tiempo de una fila: el medido o, si no tiene (la primera muerte de cada sesión, nodos de antes del 28/11),
-    lo que suele costar cada muerte o nodo. Así su botín no sube el ritmo de balde."""
-    if r.get("secs"):
-        return r["secs"]
-    return (r.get(count) or 0) * spu if spu else 0
+def chunk_value(c, ac, prices):
+    """(lo que dejaron las criaturas, lo recogido), en cobre, a precio de hoy."""
+    val = lambda items: sum(q * unit_value(it, ac, prices) for it, q in items.items())
+    mobs = sum(m["copper"] + val(m["items"]) for m in c["mobs"].values())
+    return mobs, c["copper"] - sum(m["copper"] for m in c["mobs"].values()) + val(c["items"])
 
 
 def farm_rate(meas, ac, prices, overhead=None):
-    """Oro por hora farmeando, con todo lo medido: criaturas (oro + botín) y plantas/minerales (botín). Es el mínimo
-    que el plan pide a cualquier propuesta. None con menos de un minuto medido.
-    El tiempo no es solo el activo: se amortizan los descansos y movimientos (la parte activa de la sesión, medida con
-    `span` y mezclada con el supuesto DOWN_ACTIVE según cuánto hay medido) y los viajes a vender (TOWN_MIN_PER_H).
-    overhead: catalog.json["farm_overhead"] ({"active", "prior_secs", "town_min_per_h"}) para cambiar los supuestos."""
-    ov = overhead or {}
-    a0 = ov.get("active", DOWN_ACTIVE)
-    w0 = ov.get("prior_secs", DOWN_PRIOR_SECS)
-    town = ov.get("town_min_per_h", TOWN_MIN_PER_H)
-    def part(rows, count):
-        spu = unit_secs(rows, count)
-        val = lambda r: (r.get("copper") or 0) + sum(q * unit_value(it, ac, prices) for it, q in r["items"].items())
-        timed = [r for r in rows if eff_secs(r, count, spu)]          # sin ningún tiempo medido, no cuenta
-        value = sum(val(r) for r in timed)
-        secs = sum(eff_secs(r, count, spu) for r in timed)
-        return {"value": value, "secs": secs, "measured_secs": sum(r.get("secs") or 0 for r in rows),
-                "n": sum(r.get(count) or 0 for r in rows), "untimed": sum(val(r) for r in rows) - value,
-                "gph": value / secs * 3600 if secs >= RATE_MIN_SECS else None}
-    mobs, gather = part(meas.get("mobs") or [], "kills"), part(meas.get("gather") or [], "nodes")
-    secs = mobs["secs"] + gather["secs"]
+    """Oro por hora farmeando: todo lo que cayó (criaturas y plantas) entre todo el tiempo en las zonas, de la entrada
+    a la salida. Es el mínimo que el plan pide a cualquier propuesta. None con menos de un minuto medido.
+    Los descansos y movimientos ya están dentro del tiempo de la visita; se suman los viajes a vender (TOWN_MIN_PER_H,
+    o catalog.json["farm_overhead"]["town_min_per_h"]). Lo del método anterior sin tiempo no cuenta."""
+    town = (overhead or {}).get("town_min_per_h", TOWN_MIN_PER_H)
+    mobs, gather = {"value": 0.0, "n": 0}, {"value": 0.0, "n": 0}
+    secs = old_secs = 0
+    for c in chunks(meas):
+        if c["old"] and not c["secs"]:
+            continue
+        vm, vg = chunk_value(c, ac, prices)
+        mobs["value"] += vm; mobs["n"] += c["kills"]
+        gather["value"] += vg; gather["n"] += c["nodes"]
+        secs += c["secs"]
+        old_secs += c["secs"] if c["old"] else 0
     if secs < RATE_MIN_SECS:
         return None
-    measured = mobs["measured_secs"] + gather["measured_secs"]      # la confianza, con lo medido de verdad
-    conf = "baja" if measured < RATE_LOW_SECS else "media" if measured < RATE_HIGH_SECS else "alta"
-    value = mobs["value"] + gather["value"]
-    # parte activa de la sesión: lo medido (solo filas con sesión) mezclado con el supuesto; con poco medido, el supuesto
-    rows = [r for r in (meas.get("mobs") or []) + (meas.get("gather") or []) if r.get("span")]
-    act_m, span_m = sum(r["secs"] or 0 for r in rows), sum(r["span"] for r in rows)
-    active = min(1.0, (act_m + a0 * w0) / (span_m + w0)) if span_m + w0 > 0 else a0
-    session = secs / active
-    total = session * (1 + town / 60)
-    return {"gph": value / total * 3600, "gph_active": value / secs * 3600, "secs": secs, "conf": conf,
-            "active_share": active, "active_measured": act_m / span_m if span_m else None, "span_secs": span_m,
-            "town_min_per_h": town, "mobs": mobs, "gather": gather}
+    real = secs - old_secs          # la confianza alta, solo con visitas de verdad
+    conf = "alta" if real >= RATE_HIGH_SECS else "media" if secs >= RATE_LOW_SECS else "baja"
+    zone_gph = (mobs["value"] + gather["value"]) / secs * 3600
+    return {"gph": zone_gph / (1 + town / 60), "gph_zone": zone_gph, "secs": secs, "old_secs": old_secs, "conf": conf,
+            "visits": len(meas.get("visits") or []), "town_min_per_h": town, "mobs": mobs, "gather": gather}
 
 
-def amortized_gph(value, secs, rate):
-    """Oro por hora de `value` ganado en `secs` activos, con los descansos, movimientos y viajes a vender del ritmo
-    general (farm_rate). None con menos de un minuto."""
-    if not secs or secs < RATE_MIN_SECS:
-        return None
-    share = (rate or {}).get("active_share") or DOWN_ACTIVE
-    town = (rate or {}).get("town_min_per_h", TOWN_MIN_PER_H)
-    return value / (secs / share * (1 + town / 60)) * 3600
+def _gph(value, secs):
+    return value / secs * 3600 if secs >= MIN_SECS else None
 
 
-def measured_zones(meas, ac, prices, rate):
-    """«Cuando pasaste por aquí ganaste…»: lo medido agrupado por zona y, dentro, cada criatura (todas sus subzonas
-    juntas) y lo recogido. El oro por hora cuenta descansos y viajes a vender, como el ritmo del plan."""
-    zones = {}
-    zone = lambda name: zones.setdefault(name or "?", {"zone": name or "?", "value": 0.0, "secs": 0, "span": 0,
-                                                       "kills": 0, "nodes": 0, "mobs": {}, "gather": {}})
-    npcs = meas.get("npcs") or {}
-    spk = unit_secs(meas.get("mobs") or [], "kills")
-    spn = unit_secs(meas.get("gather") or [], "nodes")
-    for m in meas.get("mobs") or []:
-        z = zone(m["zone"])
-        secs = eff_secs(m, "kills", spk)
-        v = (m["copper"] or 0) + sum(q * unit_value(it, ac, prices) for it, q in m["items"].items())
-        c = z["mobs"].setdefault(m["npc"], {"npc": m["npc"], "kills": 0, "secs": 0, "value": 0.0, "copper": 0,
-                                            "qty": {}, "subs": []})
-        c["kills"] += m["kills"]; c["secs"] += secs; c["value"] += v; c["copper"] += m["copper"] or 0
-        c["measured"] = c.get("measured", 0) + (m["secs"] or 0)
-        if m["sub"] and m["sub"] not in c["subs"]:
-            c["subs"].append(m["sub"])
-        for it, q in m["items"].items():
-            c["qty"][it] = c["qty"].get(it, 0) + q
-        z["value"] += v; z["secs"] += secs; z["span"] += m.get("span") or 0; z["kills"] += m["kills"]
-        z["measured"] = z.get("measured", 0) + (m["secs"] or 0)
-    for g in meas.get("gather") or []:
-        z = zone(g["zone"])
-        v = sum(q * unit_value(it, ac, prices) for it, q in g["items"].items())
-        h = z["gather"].setdefault("all", {"nodes": 0, "secs": 0, "value": 0.0, "qty": {}, "subs": []})
-        secs = eff_secs(g, "nodes", spn)
-        h["nodes"] += g["nodes"]; h["secs"] += secs; h["value"] += v
-        if g["sub"] and g["sub"] not in h["subs"]:
-            h["subs"].append(g["sub"])
-        for it, q in g["items"].items():
-            h["qty"][it] = h["qty"].get(it, 0) + q
-        z["nodes"] += g["nodes"]; z["span"] += g.get("span") or 0
-        z["measured"] = z.get("measured", 0) + (g["secs"] or 0)
-        if secs:                            # sin ningún nodo con tiempo, lo recogido no entra en el oro por hora
-            z["value"] += v; z["secs"] += secs
-    top = lambda qty: sorted(((it, q, q * unit_value(it, ac, prices)) for it, q in qty.items()), key=lambda x: -x[2])[:3]
+def _top(qty, ac, prices, n=3):
+    rows = [(it, q, q * unit_value(it, ac, prices)) for it, q in qty.items()]
+    return sorted(rows, key=lambda x: -x[2])[:n]
+
+
+def measured_zones(meas, ac, prices):
+    """«Donde ya has farmeado»: por zona y, dentro, por subzona, criatura y lo recogido. Oro por hora = lo que cayó entre
+    el tiempo desde que entras hasta que sales. Lo del método anterior va en filas aparte (old), siempre de confianza baja.
+    Es la misma lista en la página y en /oro farmear."""
+    npcs, zones = meas.get("npcs") or {}, {}
+    for c in chunks(meas):
+        z = zones.setdefault((c["zone"] or "?", c["old"]), {
+            "zone": c["zone"] or "?", "old": c["old"], "map": c["map"], "value": 0.0, "timed": 0.0, "secs": 0, "kills": 0,
+            "nodes": 0, "gathered": 0.0, "qty": {}, "gqty": {}, "subs": {}, "mobs": {}})
+        vm, vg = chunk_value(c, ac, prices)
+        s = z["subs"].setdefault(c["sub"] or z["zone"], {"sub": c["sub"] or z["zone"], "value": 0.0, "timed": 0.0, "secs": 0,
+                                                       "kills": 0, "nodes": 0, "qty": {}})
+        for o in (z, s):
+            o["value"] += vm + vg
+            o["timed"] += vm + vg if c["secs"] or not c["old"] else 0      # sin tiempo, no sube el oro por hora
+            for k in ("secs", "kills", "nodes"):
+                o[k] += c[k]
+        z["gathered"] += vg
+        for it, q in c["items"].items():
+            for d in (z["qty"], z["gqty"], s["qty"]):
+                d[it] = d.get(it, 0) + q
+        for npc, m in c["mobs"].items():
+            r = z["mobs"].setdefault(npc, {"kills": 0, "copper": 0, "qty": {}})
+            r["kills"] += m["kills"]; r["copper"] += m["copper"]
+            for it, q in m["items"].items():
+                for d in (z["qty"], s["qty"], r["qty"]):
+                    d[it] = d.get(it, 0) + q
     out = []
     for z in zones.values():
         mobs = []
-        for c in z["mobs"].values():
-            t = (ac or {}).get("templates", {}).get(c["npc"]) if ac else None
-            n = npcs.get(c["npc"]) or {}
-            mobs.append({"npc": c["npc"], "name": n.get("name") or (t and t["name"]) or f"npc:{c['npc']}",
-                         "level": n.get("lvl") or (t and t["maxlevel"]), "cls": n.get("cls"), "kills": c["kills"],
-                         "secs": c["secs"], "value": c["value"], "per_kill": c["value"] / c["kills"] if c["kills"] else None,
-                         "gph": amortized_gph(c["value"], c["secs"], rate), "subs": c["subs"], "top_items": top(c["qty"]),
-                         "confidence": _confidence(c["kills"], c.get("measured", 0))})
+        for npc, r in z["mobs"].items():
+            t = ((ac or {}).get("templates") or {}).get(npc)
+            n = npcs.get(npc) or {}
+            value = r["copper"] + sum(q * unit_value(it, ac, prices) for it, q in r["qty"].items())
+            mobs.append({"npc": npc, "name": n.get("name") or (t and t["name"]) or f"npc:{npc}",
+                         "level": n.get("lvl") or (t and t["maxlevel"]), "cls": n.get("cls"), "kills": r["kills"], "value": value,
+                         "per_kill": value / r["kills"] if r["kills"] else None, "top_items": _top(r["qty"], ac, prices)})
         mobs.sort(key=lambda x: -x["value"])
-        gather = [{"nodes": h["nodes"], "secs": h["secs"], "value": h["value"], "subs": h["subs"],
-                   "gph": amortized_gph(h["value"], h["secs"], rate), "top_items": top(h["qty"])}
-                  for h in z["gather"].values()]
-        out.append({"zone": z["zone"], "value": z["value"], "secs": z["secs"], "span": z["span"], "kills": z["kills"],
-                    "nodes": z["nodes"], "gph": amortized_gph(z["value"], z["secs"], rate),
-                    "confidence": _confidence(z["kills"], z.get("measured", 0)), "mobs": mobs, "gather": gather})
-    out.sort(key=lambda x: -x["value"])
+        subs = [{"sub": s["sub"], "value": s["value"], "secs": s["secs"], "kills": s["kills"], "nodes": s["nodes"],
+                 "gph": _gph(s["timed"], s["secs"]), "top_items": _top(s["qty"], ac, prices)}
+                for s in z["subs"].values() if s["kills"] or s["nodes"]]
+        subs.sort(key=lambda x: -x["value"])
+        conf = "baja" if z["old"] or z["secs"] < RATE_LOW_SECS else "media" if z["secs"] < RATE_HIGH_SECS else "alta"
+        out.append({"zone": z["zone"], "old": z["old"], "map": z["map"], "value": z["value"], "secs": z["secs"],
+                    "kills": z["kills"], "nodes": z["nodes"], "gph": _gph(z["timed"], z["secs"]), "confidence": conf,
+                    "visits": sum(1 for v in meas.get("visits") or [] if v["zone"] == z["zone"]) if not z["old"] else 0,
+                    "top_items": _top(z["qty"], ac, prices), "subs": subs[:SUBS_MAX], "mobs": mobs,
+                    "gather": {"nodes": z["nodes"], "value": z["gathered"], "items": _top(z["gqty"], ac, prices, 20)}})
+    # primero las visitas, luego lo antiguo; dentro, lo que tiene muestra y, a igualdad, lo que más deja por hora
+    out.sort(key=lambda x: (x["old"], x["confidence"] == "baja", -(x["gph"] if x["gph"] is not None else -1), -x["value"]))
+    return out
+
+
+def last_visits(meas, ac, prices, n=VISITS_SHOWN):
+    """Las últimas visitas, de la más reciente a la más antigua: entrada, salida y lo que dejaron."""
+    out = []
+    for v in sorted(meas.get("visits") or [], key=lambda v: -v["t0"])[:n]:
+        value, qty = 0.0, {}
+        for c in chunks({"visits": [v]}):
+            value += sum(chunk_value(c, ac, prices))
+            for items in [c["items"]] + [m["items"] for m in c["mobs"].values()]:
+                for it, q in items.items():
+                    qty[it] = qty.get(it, 0) + q
+        out.append({"char": v["char"], "zone": v["zone"], "t0": v["t0"], "t1": v["t1"], "secs": v["secs"], "kills": v["kills"],
+                    "nodes": v["nodes"], "value": value, "gph": _gph(value, v["secs"]), "top_items": _top(qty, ac, prices)})
+    return out
+
+
+def mob_rows(meas):
+    """Muertes y botín por criatura de las visitas y del método anterior, para corregir la estimación. El tiempo de cada
+    subzona se reparte según sus muertes y nodos."""
+    out = list(meas.get("mobs") or [])
+    for c in chunks({"visits": meas.get("visits")}):
+        n = c["kills"] + c["nodes"]
+        for npc, m in c["mobs"].items():
+            out.append({"npc": npc, "sub": c["sub"], "zone": c["zone"], "map": c["map"], "kills": m["kills"], "copper": m["copper"],
+                        "items": m["items"], "secs": c["secs"] * m["kills"] / n if n else 0})
     return out
 
 
@@ -448,14 +478,6 @@ def per_npc(mobs):
         for it, q in m["items"].items():
             o["items"][it] = o["items"].get(it, 0) + q
     return out
-
-
-def _confidence(kills, secs):
-    """Alta con 30 muertes y 20 minutos; media con 10 muertes y 5 minutos; con menos, un botín con suerte
-    lo decide todo (5 muertes en un minuto y un objeto verde daban 48 oro a la hora)."""
-    if kills >= CONF_KILLS and secs >= CONF_SECS:
-        return "alta"
-    return "media" if kills >= MID_KILLS and secs >= MID_SECS else "baja"
 
 
 def combine(est_rows, by_npc, ac, prices):
@@ -504,37 +526,6 @@ def combine(est_rows, by_npc, ac, prices):
     return out
 
 
-def measured_places(mobs, npcs, ac, prices):
-    """«Donde ya has farmeado»: lo medido por subzona, con su oro por hora real."""
-    places = {}
-    for m in mobs:
-        p = places.setdefault((m["zone"], m["sub"]), {"zone": m["zone"], "sub": m["sub"], "map": m["map"], "kills": 0,
-                                                      "secs": 0, "value": 0.0, "qty": {}, "mobs": []})
-        p["kills"] += m["kills"]
-        p["secs"] += m["secs"]
-        p["value"] += m["copper"]
-        for it, q in m["items"].items():
-            p["qty"][it] = p["qty"].get(it, 0) + q
-            p["value"] += q * unit_value(it, ac, prices)
-        t = (ac or {}).get("templates", {}).get(m["npc"]) if ac else None
-        n = npcs.get(m["npc"]) or {}
-        p["mobs"].append({"npc": m["npc"], "name": n.get("name") or (t and t["name"]) or f"npc:{m['npc']}",
-                          "kills": m["kills"], "level": n.get("lvl") or (t and t["maxlevel"]), "cls": n.get("cls")})
-    out = []
-    for p in places.values():
-        enough = p["secs"] >= MIN_SECS
-        top = sorted(((it, q, q * unit_value(it, ac, prices)) for it, q in p["qty"].items()), key=lambda x: -x[2])[:3]
-        out.append({"zone": p["zone"], "sub": p["sub"], "map": p["map"], "kills": p["kills"], "secs": p["secs"],
-                    "kph": p["kills"] / p["secs"] * 3600 if enough else None,
-                    "gph": p["value"] / p["secs"] * 3600 if enough else None,
-                    "per_kill": p["value"] / p["kills"] if p["kills"] else None, "top_items": top,
-                    "mobs": sorted(p["mobs"], key=lambda x: -x["kills"]), "source": "medido",
-                    "confidence": _confidence(p["kills"], p["secs"])})
-    # primero lo que tiene muestra: una cifra alta con cinco muertes no va delante de una medida de verdad
-    out.sort(key=lambda x: (x["confidence"] == "baja", -(x["gph"] if x["gph"] is not None else -1)))
-    return out
-
-
 def gather_kinds(professions):
     """Profesiones de recolección del personaje ({nombre: {skill, …}}, en español o inglés) → {"herb": nivel, "mine": nivel}."""
     out = {}
@@ -550,8 +541,8 @@ def gather_kinds(professions):
 
 def farm_plan(ac, gm, prices, chars, meas, explore_n=10, gather_n=5):
     """Bloque «farm» del plan: lo medido (común) y, por personaje, «por explorar» y «recolección»."""
-    by = per_npc(meas["mobs"])
-    out = {"measured": measured_places(meas["mobs"], meas["npcs"], ac, prices),
+    by = per_npc(mob_rows(meas))
+    out = {"zones": measured_zones(meas, ac, prices), "visits": last_visits(meas, ac, prices),
            "has_ac": ac is not None, "has_gm": gm is not None, "chars": {}}
     for ck, c in chars.items():
         level = c.get("level")
@@ -567,16 +558,17 @@ def farm_plan(ac, gm, prices, chars, meas, explore_n=10, gather_n=5):
 # ----------------------------------------------------------------------
 BAND = 5                    # tramos de 5 niveles
 MAX_LEVEL = 60
-FARMEO_ROWS = 15            # sitios por tramo
+FARMEO_ROWS = 10            # sitios por tramo (los mismos que enseña la página)
 SKILL_BAND = 25             # tramos de nivel de profesión para la recolección
 MAX_SKILL = 300
 GATHER_ROWS = 5
-MEASURED_ROWS = 15
 
 
-def farmeo_data(ac, gm, prices, meas):
-    """Lo que va a Farmeo.lua: {"bands": {nivel: filas}, "gather": {kind: {skill: filas}}, "measured": filas}."""
-    by = per_npc(meas["mobs"])
+def farmeo_data(ac, gm, prices, meas, farm=None):
+    """Lo que va a Farmeo.lua. Con `farm` (el bloque del plan) lleva las mismas filas que la página: zonas, visitas y, por
+    personaje, «por explorar» y «recolección». Los tramos de nivel son para un personaje que el plan aún no conoce."""
+    farm = farm or farm_plan(ac, gm, prices, {}, meas)
+    by = per_npc(mob_rows(meas))
     bands, gather = {}, {}
     if ac:
         for b in range(0, MAX_LEVEL + 1, BAND):
@@ -586,8 +578,8 @@ def farmeo_data(ac, gm, prices, meas):
             for kind in ("herb", "mine"):
                 gather[kind] = {s: gathering(gm, ac, prices, {kind: s})[:GATHER_ROWS]
                                 for s in range(0, MAX_SKILL + 1, SKILL_BAND)}
-    measured = measured_places(meas["mobs"], meas["npcs"], ac, prices)[:MEASURED_ROWS]
-    return {"bands": bands, "gather": gather, "measured": measured}
+    return {"bands": bands, "gather": gather, "chars": farm["chars"], "zones": farm["zones"], "visits": farm["visits"],
+            "upto": max([v["t1"] for v in meas.get("visits") or []], default=0)}
 
 
 def write_farmeo(path, fd, now=None):
@@ -596,33 +588,42 @@ def write_farmeo(path, fd, now=None):
     from oroboros_summary import lua_str
     n = lambda x: "nil" if x is None else str(int(round(x)))
     ids = lambda items: "{" + ",".join(str(it) for it, _, _ in items) + "}"
+    def place(r):
+        mobs = ", ".join(m["name"] for m in r["mobs"][:3])
+        return (f'{{m={r["map"]},cx={r["cell"][0]},cy={r["cell"][1]},x={n(r["x"])},y={n(r["y"])},'
+                f'lv="{r["levels"][0]}-{r["levels"][1]}",g={n(r["gph"])},src="{r["source"]}",'
+                f'conf="{r["confidence"]}",sat={"true" if r["saturated"] else "false"},'
+                f'mobs={lua_str(mobs)},it={ids(r["top_items"])}}},')
+    node = lambda g: f"{{map={g['map']},g={n(g['gph'])},nph={n(g['nph'])},it={ids(g['top_items'])}}},"
+    amounts = lambda r: f'g={n(r["gph"])},v={n(r["value"])},secs={n(r["secs"])},kills={r["kills"]},nodes={r["nodes"]}'
+    # objetos con su cantidad: {id, cantidad, id, cantidad, …}
+    qtys = lambda items: "{" + ",".join(f"{it},{n(q)}" for it, q, _ in items) + "}"
     lines = ["-- Generado por tools/oroboros_farm.py (docs/farmeo.md). No editar.",
-             f"OroborosFarmeo = {{ v = 1, t = {int(now or time.time())}, cell = {CELL},", "bands = {"]
+             f"OroborosFarmeo = {{ v = 2, t = {int(now or time.time())}, upto = {int(fd['upto'])}, cell = {CELL},", "bands = {"]
     for b, rows in sorted(fd["bands"].items()):
-        lines.append(f"[{b}] = {{")
-        for r in rows:
-            mobs = ", ".join(m["name"] for m in r["mobs"][:3])
-            lines.append(f'{{m={r["map"]},cx={r["cell"][0]},cy={r["cell"][1]},x={n(r["x"])},y={n(r["y"])},'
-                         f'lv="{r["levels"][0]}-{r["levels"][1]}",'
-                         f'g={n(r["gph"])},lo={n(r["gph_range"][0])},hi={n(r["gph_range"][1])},src="{r["source"]}",'
-                         f'conf="{r["confidence"]}",sat={"true" if r["saturated"] else "false"},'
-                         f'mobs={lua_str(mobs)},it={ids(r["top_items"])}}},')
-        lines.append("},")
-    lines.append("},")
-    lines.append("gather = {")
+        lines += [f"[{b}] = {{"] + [place(r) for r in rows] + ["},"]
+    lines += ["},", "gather = {"]
     for kind, by_skill in sorted(fd["gather"].items()):
         lines.append(f"{kind} = {{")
-        for s, rows in sorted(by_skill.items()):
-            lines.append(f"[{s}] = {{" + "".join(f"{{map={g['map']},g={n(g['gph'])},nph={n(g['nph'])},it={ids(g['top_items'])}}},"
-                                                   for g in rows) + "},")
+        lines += [f"[{s}] = {{" + "".join(node(g) for g in rows) + "}," for s, rows in sorted(by_skill.items())]
         lines.append("},")
-    lines.append("},")
-    lines.append("measured = {")
-    for r in fd["measured"]:
-        lines.append(f'{{sub={lua_str(r["sub"])},zone={lua_str(r["zone"])},g={n(r["gph"])},kills={r["kills"]},'
-                     f'secs={r["secs"]},conf="{r["confidence"]}",it={ids(r["top_items"])}}},')
-    lines.append("},")
-    lines.append("}")
+    lines += ["},", "chars = {"]
+    for ck, c in sorted(fd["chars"].items()):
+        if not c["level"]:
+            continue
+        lines += [f'[{lua_str(ck)}] = {{ level = {c["level"]}, explore = {{'] + [place(r) for r in c["explore"]] + ["}, gather = {"]
+        for kind in c["kinds"]:
+            lines.append(f"{kind} = {{" + "".join(node(g) for g in c["gather"] if g["kind"] == kind) + "},")
+        lines.append("} },")
+    lines += ["},", "zones = {"]
+    for z in fd["zones"]:
+        subs = "".join(f'{{sub={lua_str(s["sub"])},{amounts(s)}}},' for s in z["subs"])
+        lines.append(f'{{zone={lua_str(z["zone"])},old={"true" if z["old"] else "false"},{amounts(z)},vis={z["visits"]},'
+                     f'conf="{z["confidence"]}",it={qtys(z["top_items"])},subs={{{subs}}}}},')
+    lines += ["},", "visits = {"]
+    for v in fd["visits"]:
+        lines.append(f'{{zone={lua_str(v["zone"])},t0={v["t0"]},t1={v["t1"]},{amounts(v)},it={qtys(v["top_items"])}}},')
+    lines += ["},", "}"]
     text = "\n".join(lines) + "\n"
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
@@ -632,9 +633,9 @@ def write_farmeo(path, fd, now=None):
 def item_ids(farm):
     """Objetos que aparecen en el bloque del plan (para ponerles nombre)."""
     ids = set()
-    rows = list(farm["measured"])
-    for z in farm.get("zones") or []:
-        rows += z["mobs"] + z["gather"]
+    rows = list(farm["visits"])
+    for z in farm["zones"]:
+        rows += [z, {"top_items": z["gather"]["items"]}] + z["mobs"] + z["subs"]
     for c in farm["chars"].values():
         rows += c["explore"] + c["gather"]
     for r in rows:
@@ -654,14 +655,15 @@ def for_plan(data, archive, ac_dir=None, wow_path=None, farmeo_path=None):
     for i in data.prices:
         st = data.stats(i)
         prices[i] = {"value": st["mv"], "vol": st["vol"]}
+    for i, it in data.items.items():        # lo que el juego sabe del objeto: precio de vendedor y calidad
+        prices.setdefault(i, {"value": None, "vol": None}).update(vendor=it.get("vendor_sell"), quality=it.get("quality"))
     meas = read_measured(archive, data.market)
     farm = farm_plan(ac, gm, prices, {k: {"level": c["level"], "professions": data.professions.get(k, {})}
                                       for k, c in data.chars.items()}, meas)
     farm["places"], farm["maps"] = meas["places"], meas["maps"]
     farm["rate"] = farm_rate(meas, ac, prices, (getattr(data, "catalog", None) or {}).get("farm_overhead"))
-    farm["zones"] = measured_zones(meas, ac, prices, farm["rate"])
     if farmeo_path and ac:
-        farm["farmeo_bytes"] = write_farmeo(farmeo_path, farmeo_data(ac, gm, prices, meas))
+        farm["farmeo_bytes"] = write_farmeo(farmeo_path, farmeo_data(ac, gm, prices, meas, farm))
     names = {}
     for i in item_ids(farm):
         n = data.name(i)
