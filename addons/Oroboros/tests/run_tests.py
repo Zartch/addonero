@@ -3483,6 +3483,19 @@ check(ns.CebosPanel.SourceText(_mk) == "Sin datos: hace falta el resumen del pan
 ns.CebosPanel.frame.shown = False
 
 
+# Panel: al regenerar cada hora usa AzerothCore igual que el lanzador (si no, la página pierde «Por explorar»)
+import azerothcore as _AZ, oroboros_watch as _OWP
+_keep_p, _keep_a, _seen_ac = _OWP.pipeline, _AZ.available, []
+_OWP.pipeline = lambda *a, **k: _seen_ac.append(k.get("ac_dir"))
+_wk = PNL.Worker(_tf.mkdtemp(), None, [], "r", sv_path=os.path.abspath(__file__), log=lambda *a: None)
+for _have in (True, False):
+    _AZ.available = lambda d, h=_have: h
+    _wk.regenerate()
+_OWP.pipeline, _AZ.available = _keep_p, _keep_a
+check(len(_seen_ac) == 2 and _seen_ac[0] and _seen_ac[0].endswith("azerothcore") and _seen_ac[1] is None,
+      f"panel: regenera el plan con AzerothCore si está descargado ({_seen_ac})")
+
+
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:
     print("   ", line)
