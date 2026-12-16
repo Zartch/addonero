@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS farm_gather (
     secs INTEGER,               -- tiempo activo recogiendo (desde el 28/11)
     span INTEGER,               -- tiempo de sesión (desde el 28/11)
     PRIMARY KEY (market_id, sub)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS farm_visits (        -- visitas a una zona, con entrada y salida (desde el 16/12)
+    market_id INTEGER, char TEXT, t0 INTEGER, zone TEXT, t1 INTEGER, map INTEGER,
+    secs INTEGER, kills INTEGER, nodes INTEGER,
+    subs TEXT,                  -- JSON {subzona: {secs, kills, nodes, copper, mobs: {npc: {kills, copper, items}}, items}}
+    PRIMARY KEY (market_id, char, t0, zone)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS farm_npcs (npc INTEGER PRIMARY KEY, name TEXT, lvl INTEGER, cls TEXT);
 CREATE TABLE IF NOT EXISTS weekly_band (
     market_id INTEGER, item_id INTEGER, week TEXT, band INTEGER,
@@ -460,7 +465,8 @@ def plan_from_archive(con, plan_path):
 
 
 # ----------------------------------------------------------------------
-# Farmeo medido (docs/farmeo.md, sección 5): el juego guarda totales acumulados → se sustituyen
+# Farmeo medido (docs/farmeo.md, sección 5): visitas (cada una se sustituye por su versión más reciente) y los totales
+# del método anterior
 # ----------------------------------------------------------------------
 def append_farm(con, db, market):
     """Copia OroborosDB.farm al archivo, en el mercado `market`. Devuelve (criaturas, subzonas de recolección)."""
@@ -486,6 +492,19 @@ def append_farm(con, db, market):
                     "VALUES (?,?,?,?,?,?,?,?)", (mid, g.get("sub") or "", g.get("zone"), g.get("map"), g.get("nodes") or 0,
                                                  items(g.get("items")), g.get("secs") or 0, g.get("span") or 0))
         n_g += 1
+    for v in _as_dict(farm.get("visits")).values():
+        if not isinstance(v, dict) or not v.get("t0") or not v.get("zone") or not ((v.get("kills") or 0) + (v.get("nodes") or 0)):
+            continue
+        subs = {}
+        for name, b in _as_dict(v.get("subs")).items():
+            subs[str(name)] = {"secs": b.get("secs") or 0, "kills": b.get("kills") or 0, "nodes": b.get("nodes") or 0,
+                               "copper": b.get("copper") or 0, "items": _as_dict(b.get("items")),
+                               "mobs": {str(n): {"kills": m.get("kills") or 0, "copper": m.get("copper") or 0,
+                                                 "items": _as_dict(m.get("items"))} for n, m in _as_dict(b.get("mobs")).items()}}
+        con.execute("INSERT OR REPLACE INTO farm_visits (market_id, char, t0, zone, t1, map, secs, kills, nodes, subs) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (market_id(con, v.get("mk") or market), v.get("c") or "?", int(v["t0"]), v["zone"], int(v.get("t1") or v["t0"]),
+                     v.get("map"), v.get("secs") or 0, v.get("kills") or 0, v.get("nodes") or 0, json.dumps(subs, ensure_ascii=False)))
     for npc, n in _as_dict(farm.get("npcs")).items():
         if isinstance(n, dict):
             con.execute("INSERT OR REPLACE INTO farm_npcs VALUES (?,?,?,?)", (int(npc), n.get("name"), n.get("lvl"), n.get("cls")))

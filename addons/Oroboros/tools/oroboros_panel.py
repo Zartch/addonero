@@ -460,9 +460,13 @@ class Worker(threading.Thread):
 
     def regenerate(self):
         if self.sv_path and os.path.exists(self.sv_path):
+            import azerothcore
             import oroboros_watch
+            # con AzerothCore, como el lanzador: sin ella la página pierde «Por explorar» y Farmeo.lua se queda viejo
+            ac_dir = os.path.join(HERE, "..", "work", "fuentes", "azerothcore")
             try:
-                oroboros_watch.pipeline(self.sv_path, self.work_dir, self.resumen, log=self.log)
+                oroboros_watch.pipeline(self.sv_path, self.work_dir, self.resumen, log=self.log,
+                                        ac_dir=ac_dir if azerothcore.available(ac_dir) else None)
                 return
             except RuntimeError as e:
                 self.log(str(e))
