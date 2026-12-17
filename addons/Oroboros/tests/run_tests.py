@@ -1469,8 +1469,12 @@ check(_cat_real.get("facts") and all(f.get("text") and f.get("source") and isins
 _caps_real = {k: v for k, v in _cat_real.get("price_caps", {}).items() if not k.startswith("_")}
 check(_caps_real and all(k.isdigit() and v.get("cap", 0) > 0 and v.get("source") and isinstance(v.get("verified"), bool)
                          for k, v in _caps_real.items()), "catálogo: cada techo de precio lleva fuente y marca de comprobado")
-check(all(_tm.strptime(e["date"], "%Y-%m-%d") and e["items"] and all(isinstance(i, int) for i in e["items"])
-          for e in _cat_real["events"]), "catálogo: los eventos tienen fecha válida y objetos")
+import oroboros_eventos as _EV
+_names = {e["name"] for e in _cat_real["events"]}
+check(all((_EV.dates(e) or e.get("when")) and all(_tm.strptime(d, "%Y-%m-%d") for s_, f_ in _EV.dates(e) for d in (s_, f_ or s_))
+          and all((f_ or s_) >= s_ for s_, f_ in _EV.dates(e)) and all(isinstance(i, int) for i in e["items"])
+          and set(e.get("like", [])) <= _names for e in _cat_real["events"]) and len(_names) == len(_cat_real["events"]),
+      "catálogo: los eventos tienen fecha válida (o dicen cuándo), números de objeto y nombre único")
 _evi = [i for e in _cat_real["events"] for i in e["items"]]
 check(len(_evi) == len(set(_evi)), "catálogo: ningún objeto está en dos eventos (daría dos ideas del mismo objeto)")
 
@@ -1491,6 +1495,7 @@ class _FD:
         return f"objeto {item}"
 
 
+_FDIdeas = _FD
 _wk = {1: 125, 2: 130, 6: 90}                                  # martes y miércoles caros, domingo barato
 _w = lambda cat: _OI.detect_weekly(_FD(cat, _wk, 90))
 _w0, _w2, _w5 = _w({}), _w({"server": {"raid_reset_weekday": 2}}), _w({"server": {"raid_reset_weekday": 5}})
@@ -3722,6 +3727,116 @@ _c = open_archive(arch_e)
 check(_c.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == sqlite3.connect(os.path.join(tmp, "e.sqlite")).execute("SELECT COUNT(*) FROM ledger").fetchone()[0] > 0,
       "auditoría: el exportador copia el libro al archivo")
 _c.close()
+
+
+# --- Eventos: lo que subió la última vez, lo que viene y lo que sube sin saber por qué (tools/oroboros_eventos.py) ---
+from oroboros_archive import market_id
+_cev = open_archive(os.path.join(tmp, "ev.sqlite"))
+_mA, _mH = [market_id(_cev, "R-" + f) for f in ("Alliance", "Horde")]
+def _price(mid, item, day, p, q=500):
+    _cev.execute("INSERT OR REPLACE INTO daily (market_id, item_id, day, min_low, mv, qty_max, src) VALUES (?,?,?,?,?,?,'api')", (mid, item, day, p, p, q))
+def _d(n): return _EV._shift("2026-12-07", n)
+for _m in (_mA, _mH):
+    for _n in range(-21, 8):
+        for _i in range(100, 160):
+            _price(_m, _i, _d(_n), 1000 if _n < -3 else 1100)              # el mercado entero sube un 10 %
+        _price(_m, 1, _d(_n), 1000 if _n < -3 else 2200)                   # el doble que el mercado
+        _price(_m, 2, _d(_n), 1000 if _n < -3 else 1100)                   # lo mismo que el mercado
+        _price(_m, 3, _d(_n), 1000) if _n in (-20, 0, 1, 2) else None      # sin días bastantes de antes
+_cev.commit()
+_evF = {"name": "Feria", "dates": [["2027-01-04", "2027-01-11"], ["2026-12-07", "2026-12-14"]], "items": [1, 2, 3], "uplift": 1.3}
+_cevt = {"events": [_evF, {"name": "Nuevo", "dates": [["2027-01-05"]], "items": [4]}, {"name": "Lejos", "date": "2027-12-01", "items": [5]},
+                    {"name": "Bandas", "when": "primavera", "items": [], "like": ["Feria"]}]}
+_mem = _EV.learn(_cev, "R-Alliance", _cevt, "2026-12-14")
+_m1 = _mem["Feria"][0]
+check(list(_mem) == ["Feria"] and abs(_m1["ctrl"] - 1.1) < 1e-9 and abs(_m1["items"][1]["rise"] - 2) < 1e-9 and abs(_m1["items"][2]["rise"] - 1) < 1e-9
+      and 3 not in _m1["items"], f"eventos: lo que subió cada objeto, quitado lo que subió el mercado ({_m1['ctrl']}, {_m1['items']})")
+check(_EV.learn(_cev, "R-Alliance", _cevt, "2026-12-08") == {} and _EV.learn(_cev, "Otro", _cevt, "2026-12-14") == {},
+      "eventos: recién empezado no hay medida, ni en un mercado que no está")
+check([_EV.uplift(_mem, _evF, i) for i in (1, 2, 3)] == [(1.5, 1), None, (1.3, 0)] and _EV.uplift({}, _cevt["events"][1], 4) is None,
+      "eventos: cuenta con la mitad de lo medido; lo medido manda sobre lo supuesto; sin nada, no se propone")
+_mem2 = {"Feria": [_m1, {"items": {1: {"rise": 1.2}}}]}
+check(_EV.rise(_mem2, "Feria", 1) == (1.6, 2), "eventos: con varias veces, la mediana")
+import time as _tm
+class _FDE(_FDIdeas):
+    def __init__(self, now, mv=100):
+        super().__init__(_cevt, {}, mv)
+        self.history = {i: self.history[1] for i in (1, 2, 3, 4, 5)}
+        self.now = _tm.mktime(_tm.strptime(now, "%Y-%m-%d")); self.today = now
+        self.event_memory = _mem
+_de = _OI.detect_event(_FDE("2026-12-17"))
+check([c["item"] for c in _de] == [1, 3] and abs(_de[0]["target"] - 150) < 1e-6 and any("100 % más que el mercado" in w and "la mitad" in w for w in _de[0]["why"])
+      and any("suposición" in w for w in _de[1]["why"]) and "07/01" in _de[0]["why"][-1],
+      f"eventos: propone lo que ya subió y dice de dónde sale la cifra ({[(c['item'], c['target'], c['why']) for c in _de]})")
+_dm = _FDE("2026-12-17"); _dm.event_memory = {"Feria": [{"items": {1: {"base": 60, "open": 120, "rise": 2}, 2: {"base": 60, "open": 90, "rise": 1.5}}}]}
+_dm = [c for c in _OI.detect_event(_dm) if c["item"] < 3]
+_dk = _FDE("2026-12-17", mv=70); _dk.event_memory = {"Feria": [{"items": {1: {"base": 60, "open": 120, "rise": 2}}}]}
+_dk = _OI.detect_event(_dk)[0]
+check([(c["item"], c["target"]) for c in _dm] == [(1, 120)] and abs(_dk["target"] - 105) < 1e-6,
+      f"eventos: el objetivo parte del precio de hoy y no pasa de lo que valió la otra vez ({[(c['item'], c['target']) for c in _dm]}, {_dk['target']})")
+check(not _OI.detect_event(_FDE("2026-10-15")) and not _OI.detect_event(_FDE("2027-01-02")) and not _OI.detect_event(_FDE("2026-12-17", mv=120)),
+      "eventos: ni demasiado pronto, ni a última hora, ni si el precio ya ha subido")
+_cl = _EV.calendar(_FDE("2026-12-17"), [{"item": 1, "included": True, "event": "Feria"}])
+check([(e["name"], e["days"]) for e in _cl["next"]] == [("Feria", 18), ("Nuevo", 19), ("Bandas", None)] and _cl["next"][0]["items"][0]["in_plan"]
+      and [x["id"] for x in _cl["next"][2]["items"]] == [1, 2, 3] and _cl["next"][1]["items"][0]["rise"] is None
+      and _cl["past"][0]["start"] == "2026-12-07" and _cl["past"][0]["up"] == 1,
+      f"eventos: calendario en orden, sin lo lejano, con lo que pasó otras veces ({_cl['next']})")
+check([e["days"] for e in _EV.calendar(_FDE("2027-01-06"))["next"] if e["name"] == "Feria"] == [-2], "eventos: uno en marcha sigue en el calendario")
+# movimientos: en las dos casas a la vez, subiendo todavía y con unidades en venta
+for _n in range(-21, 8):
+    for _m in (_mA, _mH):
+        _up = {10: 3000, 11: 3000 if _m == _mA else 1000, 12: 3000, 13: 3000 if _n < 7 else 900, 14: 3000}
+        for _i, _p in _up.items():
+            _price(_m, _i, _d(_n), 1000 if _n < 5 else _p, 20 if _i == 12 else 500)
+_cev.commit()
+_mv = _EV.moves(_cev, "R-Alliance", _d(7), skip={14}, catalog={"events": [{"name": "Feria", "items": [10]}]})
+check([(r["id"], r["up"], r["other_up"], r["events"]) for r in _mv["rows"]] == [(10, 3, 3, ["Feria"])],
+      f"movimientos: solo lo que sube en las dos casas, se vende, no tiene variantes y no ha vuelto a caer ({_mv['rows']})")
+check(not _EV.moves(_cev, "R-Alliance", _d(20))["rows"] and not _EV.moves(_cev, "R-Neutral", _d(7))["rows"], "movimientos: con fotos viejas o sin la otra casa, nada")
+_cev.close()
+
+# --- Noticias: el canal de avisos de Blizzard, sin red (tools/oroboros_noticias.py) ---
+import calendar, oroboros_noticias as _ON
+def _item(title, link, when="Thu, 17 Dec 2026 06:47:28 GMT", region="eu", guid="g", text="Hola"):
+    return f"<item><title>{title}</title><link>{link}</link><description>{text}</description><guid>{guid}</guid><category>{region}</category><pubDate>{when}</pubDate></item>"
+_BT = "https://www.warcrafttavern.com/blue-tracker/"
+def _rss(*items): return ("<?xml version='1.0' encoding='UTF-8'?><rss version='2.0'><channel>" + "".join(items) + "</channel></rss>").encode("utf-8")
+_feed = _rss(_item("WoW: Forever Hotfixes - December 16", _BT + "forever/post/us/1", region="us", guid="a", text="&lt;b&gt;Flask&lt;/b&gt; costs &amp;amp; more"),
+             _item("WoW: Forever Hotfixes - 16 December", _BT + "forever/post/eu/2", guid="b", when="Thu, 17 Dec 2026 06:40:00 GMT"),
+             _item("Midnight Hotfixes", _BT + "retail/post/eu/3", guid="c", text="Not Forever"),
+             _item("PTR Notes", _BT + "ptr/post/eu/7", guid="p", text="the WoW Forever PTR", when="Tue, 15 Dec 2026 08:00:00 GMT"), _item("PTR Notes", _BT + "ptr/post/eu/8", guid="q"), _item("Hello there", _BT + "forever/post/eu/4", guid="d", when="Wed, 16 Dec 2026 08:00:00 +0100"),
+             _item("Forever malo", "javascript:alert(1)", guid="e"), _item("Forever malo", "https://blizzard.com.malo.es/x", guid="f"),
+             _item("Forever sin fecha", _BT + "forever/post/eu/5", guid="h", when="ayer"))
+_pn = _ON.parse(_feed)
+check([r["guid"] for r in _pn] == ["a", "b", "p", "d"] and _pn[0]["text"] == "Flask costs & more" and [r["mark"] for r in _pn] == [True, True, False, False]
+      and _pn[3]["t"] == calendar.timegm((2026, 12, 16, 7, 0, 0)), f"noticias: solo Forever, con enlaces de sitios conocidos y fecha ({_pn})")
+def _bad(raw):
+    try: _ON.parse(raw)
+    except ValueError: return True
+check(all(_bad(x) for x in (b"<html>", b"", b"<!DOCTYPE rss [<!ENTITY a 'b'>]><rss/>", b" " * (_ON.MAX_BYTES + 1))), "noticias: lo que no es un RSS normal se rechaza")
+_na = os.path.join(tmp, "news.sqlite"); _calls, _nl = [], []
+def _nf(url): _calls.append(url); return _feed
+_t0n = 1797500000
+check([_ON.update(_na, _nf, _t0n + s_) for s_ in (0, 600, 3600)] == [4, None, 0] and len(_calls) == 2, "noticias: una lectura por hora como mucho, sin duplicar")
+def _nboom(url): raise OSError("sin red")
+check(_ON.update(_na, _nboom, _t0n + 7200, log=_nl.append) is None and "sin red" in _nl[0], "noticias: si falla la red, avisa y no rompe nada")
+_cn = open_archive(_na)
+_ns = _ON.status(_cn)
+check([x["link"][-1] for x in _ns["items"]] == ["2", "4", "7"] and _ns["ok_t"] == _t0n + 3600, f"noticias: el aviso de las dos regiones sale una vez, el europeo ({_ns})")
+check(_ON.save(_cn, [], _t0n + 200 * 86400) == 0 and not _ON.latest(_cn), "noticias: se borran a los 90 días")
+_cn.close()
+_nw, _order = _tf.mkdtemp(), []
+_k_run, _k_main = API.run_once, API.maintenance
+API.run_once, API.maintenance = lambda *a, **k: _order.append("subasta") or [], lambda *a, **k: None
+PNL.Worker(_nw, object(), [], "r", log=lambda *a: None, news=lambda arch, log: _order.append("noticias")).step()
+PNL.Worker(_nw, object(), [], "r", log=lambda *a: None).step()
+API.run_once, API.maintenance = _k_run, _k_main
+check(_order == ["noticias", "subasta", "subasta"], "noticias: las lee el panel en cada vuelta; sin lector, como antes")
+check("news" in _ii and _pj["eventos"]["next"] is not None and all(x in open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read()
+      for x in ("renderEventos", "Avisos de Blizzard sobre Forever")), "eventos: en el plan, en Inicio y en la página")
+
+_top = _re.findall(r"^(?:async )?(?:const|let|function) (\w+)", open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read(), _re.M)
+check(len(_top) > 50 and len(_top) == len(set(_top)), f"página: ningún nombre declarado dos veces, que la dejaría en blanco ({sorted({x for x in _top if _top.count(x) > 1})})")
 
 
 

@@ -534,6 +534,7 @@ python tools/make_synthetic.py --out Oroboros.lua --seed 7
 | **Transformaciones** | Para cada cosa que sabes fabricar: coste de fabricarla frente a comprarla, ahorro, valor añadido y consejo. |
 | **Qué aprender** | Recetas que no sabes: beneficio por día, coste de aprender, días en pagarse y puntos que te faltan. Incluye recetas de profesiones que no tienes. |
 | **Ideas** | Apuestas a varios días, con su ruta aparte. |
+| **Eventos** | Qué eventos vienen, qué subió la última vez y qué está subiendo en las dos facciones a la vez. |
 | **Cartera** | Planes hechos con su ganancia real, apuestas abiertas y últimas compras y ventas. |
 | **Qué tienes** | Bolsas, banco y banco de banda de cada personaje: valor, huecos, valor por hueco y qué hacer con cada objeto. |
 | **Mercado** | Precio y cantidad publicada de cada objeto en 14 días. |
@@ -576,6 +577,20 @@ La ruta de ideas va aparte (`ideas_todo.txt`). Pégala con **Añadir a la ruta**
 
 Con `--brief mercado.md` el planificador escribe una tabla del mercado y las ideas ya encontradas, con una petición lista para pegar en un LLM y pedirle ideas que estas reglas no ven.
 
+## Eventos
+
+La pestaña **Eventos** enseña tres cosas:
+
+- **Sube en las dos facciones a la vez:** algo pasa con ese objeto. Es una lista para investigar, no para comprar: probada con el archivo, de 69 avisos 23 habrían ganado más de un 10 % a los 5 días y 30 lo habrían perdido.
+- **Lo que viene:** Feria de la Luna Negra, fiestas, bandas… con los objetos que piden y lo que subió cada uno la última vez, quitado lo que subió el mercado entero.
+- **Lo que pasó otras veces:** el precio de antes y el de la apertura.
+
+El plan propone comprar (en **Ideas**) entre 35 y 3 días antes, solo lo que ya subió la última vez. Cuenta con la mitad de aquella subida y no pasa del precio que alcanzó.
+
+En el panel, **Inicio** lleva además los avisos de Blizzard sobre Forever. Se leen una vez por hora mientras el panel está abierto; el canal guarda unos 3 días. Qué objetos mueve cada noticia hay que investigarlo y apuntarlo en `events`, en `tools/catalog.json`.
+
+Los eventos nuevos se añaden ahí: `name`, `dates` (`[["2027-01-04", "2027-01-11"]]`, una pareja por cada vez), `items` (números de objeto), `note`, `source` y `verified`.
+
 ## Cartera
 
 Cada línea `HOLD` que ejecutas en el juego abre una apuesta. En la siguiente pasada, el planificador la cruza con el libro de compras y con el inventario.
@@ -615,7 +630,7 @@ Completa lo que el juego no da al addon, con **datos reales de Forever** (revisa
 | `server` | `raid_reset_weekday`: día del reinicio semanal de las bandas (lunes = 0; trae 2, miércoles, sin comprobar). `launch`: apertura del servidor, el 4/11/2026. `low_level_max_ilvl`: nivel de objeto hasta el que un material cuenta como de nivel bajo (40). `progression_horizon_days`: plazo de las apuestas de progresión (21). |
 | `recipes` | Enfriamiento de recetas en horas (`cooldown_h`), con `source` y `verified`. Trae las transmutaciones: arcanita y legionita 47 h, esencias 23 h, hierro a oro y mitril a veraplata 1 h, y la tela lunar, 95 h (sin comprobar). Vale también para recetas de profesiones que no tienes. También admite `skill`, `learn_cost` y `learn_note`, que mandan sobre ProfessionDB. |
 | `cooldown_groups` | Recetas que comparten enfriamiento, por grupo. Trae `transmutar` (sin confirmar en Forever). |
-| `events` | Fechas que mueven la demanda: `name`, `date`, `items`, `uplift` (multiplicador supuesto) y `note`. Trae la apertura del 9/12/2026 (Barrow Deeps 10, Hyjal Summit 20 y Onyxia's Lair 40) en tres eventos: pociones y hierbas, elixires (con los 13 nuevos de nivel 55) y frascos (con los cuatro naturales); y aparte la protección contra el fuego para Onyxia. Un objeto va en un solo evento. Las dos tandas de 2027 se añadirán cuando tengan fecha. |
+| `events` | Fechas que mueven la demanda: `name`, `dates` o `date` (sin fecha, `when`), `items`, `note`, `source`, `verified`, `uplift` (multiplicador supuesto, solo si no hay nada medido) y `like` (eventos pasados a los que se parece). Trae la apertura del 9/12/2026 (Barrow Deeps 10, Hyjal Summit 20 y Onyxia's Lair 40) en tres eventos: pociones y hierbas, elixires (con los 13 nuevos de nivel 55) y frascos (con los cuatro naturales); y aparte la protección contra el fuego para Onyxia. Un objeto va en un solo evento. También la Feria, las fiestas, Hardcore y las bandas de primavera (ver «Eventos»). |
 | `progression` | Por itemID de nivel bajo: `note` (para qué se sigue usando a nivel 60) y `scenario` (multiplicador supuesto). |
 | `professions` | Opcional. Recetas de profesiones que no tienes; se usa solo si ProfessionDB no está instalada. |
 

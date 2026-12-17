@@ -19,6 +19,7 @@ import time
 from collections import defaultdict
 
 import oroboros_auditoria
+import oroboros_eventos
 
 AH_CUT = 0.05
 RISK_FACTOR = {"bajo": 1.0, "medio": 0.7, "alto": 0.45}
@@ -157,11 +158,13 @@ def outlook(data, uses):
     else:
         out["text"].append("Aún no hay histórico suficiente (10 días) para leer la fase del servidor en los precios.")
     for ev in data.catalog.get("events", []):
-        ts = time.mktime(time.strptime(ev["date"], "%Y-%m-%d"))
-        days = math.ceil((ts - data.now) / 86400)
-        if 0 <= days <= 60:
-            out["events"].append({"name": ev["name"], "date": _date(ts), "days": days, "note": ev.get("note")})
-            out["text"].append(f"{ev['name']}: {_date(ts)} (faltan {days} días).")
+        for start, _ in oroboros_eventos.dates(ev):
+            ts = time.mktime(time.strptime(start, "%Y-%m-%d"))
+            days = math.ceil((ts - data.now) / 86400)
+            if 0 <= days <= 60:
+                out["events"].append({"name": ev["name"], "date": _date(ts), "days": days, "note": ev.get("note")})
+                out["text"].append(f"{ev['name']}: {_date(ts)} (faltan {days} días).")
+                break                                  # de los que se repiten, solo la próxima vez
     out["facts"] = [{"text": f["text"], "verified": bool(f.get("verified")), "how": f.get("how"), "source": f.get("source")}
                     for f in data.catalog.get("facts", []) if f.get("text")]
     return out
@@ -337,16 +340,27 @@ def detect_drought(data, uses):
 
 
 def detect_event(data):
-    out = []
+    """Compras para un evento que está por llegar. Cuánto puede subir sale de lo medido la última vez
+    (oroboros_eventos.learn, en data.event_memory); sin medir, de la suposición del catálogo si la hay."""
+    out, memory = [], getattr(data, "event_memory", None) or {}
     for ev in data.catalog.get("events", []):
-        ts = time.mktime(time.strptime(ev["date"], "%Y-%m-%d"))
-        days = math.ceil((ts - data.now) / 86400)
-        if not 3 <= days <= 35:
+        for start, end in oroboros_eventos.dates(ev):
+            ts = time.mktime(time.strptime(start, "%Y-%m-%d"))
+            days = math.ceil((ts - data.now) / 86400)
+            if 3 <= days <= 35:
+                break
+        else:
             continue
-        up = ev.get("uplift", 1.25)
-        nr = next_reset(data, ts)
-        until = f"el primer reinicio ({WEEKDAYS[time.localtime(nr).tm_wday]} {_date(nr)})" if nr else "el primer reinicio"
+        if end:
+            until = f"el {_date(ts + 3 * 86400)}"
+        else:
+            nr = next_reset(data, ts)
+            until = f"el primer reinicio ({WEEKDAYS[time.localtime(nr).tm_wday]} {_date(nr)})" if nr else "el primer reinicio"
         for item in ev.get("items", []):
+            up = oroboros_eventos.uplift(memory, ev, item)
+            if not up:
+                continue                               # la última vez no subió, o no se sabe nada
+            up, times = up
             st, med = data.stats(item), _med14(data, item)
             if not med or not st["mv"] or (st["vol"] or 0) < 2:
                 continue
@@ -354,17 +368,32 @@ def detect_event(data):
                 continue                               # ya ha subido: la apuesta llega tarde
             # hundido (un 15 % o más bajo su mediana): nada dice que vuelva a ella antes del evento,
             # así que el escenario parte del punto medio entre hoy y la mediana
-            sunk = st["mv"] < med * SUNK
+            sunk = st["mv"] < med * SUNK and not times
             base = (st["mv"] + med) / 2 if sunk else med
+            target = base * up
+            if times:
+                # la mediana de 14 días puede llevar dentro la subida de la vez anterior (la Feria es cada mes):
+                # se parte del precio de hoy y no se pasa de lo que llegó a valer
+                r, _ = oroboros_eventos.rise(memory, ev["name"], item)
+                was, opened = oroboros_eventos.seen(memory, ev["name"], item)
+                target = min(min(st["mv"], med) * up, opened)
+                if target <= st["mv"]:
+                    continue
+                how = (f"La última vez subió un {(r - 1) * 100:.0f} % más que el mercado" if times == 1 else
+                       f"Las {times} veces medidas subió un {(r - 1) * 100:.0f} % más que el mercado (mediana)")
+                how += (f" (de {_money(was)} a {_money(opened)}). Cuento solo con la mitad, desde el precio de hoy y "
+                        f"sin pasar de lo que valió: hasta {_money(target)}.")
+            else:
+                how = (f"Escenario: sube un {(up - 1) * 100:.0f} % la semana del evento, hasta {_money(target)}. "
+                       "Ese porcentaje es una suposición del catálogo, no un dato.")
             out.append(_cand(
-                data, "evento", item, base * up, max(3, days - 1), "medio",
-                f"{data.name(item)} antes de: {ev['name'].lower()}",
+                data, "evento", item, target, max(3, days - 1), "medio",
+                f"{data.name(item)} antes de: {ev['name'] if times else ev['name'].lower()}",
                 [f"{ev['name']} el {_date(ts)} (faltan {days} días).",
                  (f"Hoy está a {_money(st['mv'])}, bastante por debajo de su mediana ({_money(med)}): el escenario "
                   f"parte del punto medio, {_money(base)}, no de la mediana." if sunk else
-                  f"Hoy está a {_money(st['mv'])}, sin subida previa respecto a su mediana ({_money(med)})."),
-                 f"Escenario: sube un {(up - 1) * 100:.0f} % la semana del evento, hasta {_money(base * up)}. "
-                 "Ese porcentaje es una suposición del catálogo, no un dato.",
+                  f"Hoy está a {_money(st['mv'])}, sin pasar de su mediana de 14 días ({_money(med)})."),
+                 how,
                  f"Vende desde uno o dos días antes hasta {until}: después la oferta se pone al día."],
                 event=ev["name"]))
     return out

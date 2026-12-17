@@ -300,7 +300,9 @@ Una cada vez, en este orden: la auditoría va antes que los eventos porque dirá
   - Por comprobar en el juego: que la línea se ve bien en el panel, y si el talento vale para las hogueras y el Horno de hierro.
 - **Fase 11: auditoría de planes.** ✅ Hecha (17/12); por ver con la primera compra real. Diseño en `docs/planes/2026-12-17-auditoria-de-planes.md`. Hecho cuando lo que se compra porque lo pedía el plan quede apuntado solo, con lo pagado, y la Cartera enseñe la ganancia real de cada propuesta al venderla. No es un registro de todas las compras.
   - Comprobado con el libro real y planes inventados para esas fechas: las seis arcanitas del 4 al 17/12 salen con su ganancia exacta (la del 13/12, 14g 50s). El registro de verdad empieza vacío.
-- **Fase 12: eventos.** Sin diseñar. Hecho cuando haya un calendario de eventos de Forever con los objetos que pide cada uno y el plan avise de qué comprar semanas antes. Caso medido (Festival de Invierno, Alianza, precio más bajo): el Huevo pequeño pasó de 0,3 platas a finales de noviembre a 4,5 el 15/12, día de apertura, y a 1,2 el 17/12. Recoge el punto 5 de «Inversión en materiales».
+- **Fase 12: eventos.** ✅ Hecha fuera del juego (17/12). Diseño en `docs/planes/2026-12-17-eventos.md`. Calendario con lo que subió cada objeto la última vez (puede proponer compras), avisos de Blizzard en Inicio y lista de lo que sube en las dos facciones a la vez (los dos últimos solo avisan). Recoge el punto 5 de «Inversión en materiales».
+  - Con los datos del 17/12 propone una compra para la Feria del 4/1: 20 Piedras de pulir densas a 16 platas, con objetivo de 26,6.
+  - Por comprobar: si acierta en la Feria de enero, cuánto suben los materiales del Festival Lunar (2/2) y qué pide el Jardín Noble (29/3).
 
 ## Ideas para después (fuera de estas fases)
 

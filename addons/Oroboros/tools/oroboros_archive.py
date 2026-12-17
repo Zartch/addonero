@@ -72,6 +72,9 @@ CREATE INDEX IF NOT EXISTS trades_t ON trades (t);
 CREATE TABLE IF NOT EXISTS plans (             -- lo que pedía cada plan (oroboros_auditoria.py)
     t INTEGER PRIMARY KEY, known_t INTEGER,    -- known_t: hasta cuándo conocía tus compras
     asks TEXT);                                -- JSON {items, props}
+CREATE TABLE IF NOT EXISTS news (              -- avisos de Blizzard sobre Forever (oroboros_noticias.py)
+    guid TEXT, title TEXT, t INTEGER, link TEXT, text TEXT, region TEXT, mark INTEGER,
+    PRIMARY KEY (guid, title)) WITHOUT ROWID;
 """
 
 
