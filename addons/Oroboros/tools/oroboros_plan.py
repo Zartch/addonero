@@ -22,6 +22,7 @@ import statistics
 import time
 from collections import defaultdict
 
+import oroboros_auditoria
 import oroboros_cocina
 import oroboros_ideas
 import oroboros_hours
@@ -2079,6 +2080,7 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         "neutral": neutral,
         "farm_rate": farm_summary(data),
         "portfolio": portfolio,
+        "pedido": oroboros_auditoria.asks(chosen, plan.chars, ideas, neutral),
         "inventory": views,
         "routes": routes,
         "route_all": route_all,
@@ -2220,6 +2222,17 @@ def main():
     if a.recetas:
         n = write_recetas(game, a.recetas, data.market, data.now)
         print(f"Recetas.lua: {len(game)} recetas, {n / 1024:.0f} KB → {a.recetas}")
+    asked = plan.pop("pedido")               # va al archivo: es la memoria de la auditoría
+    if a.archive:
+        import oroboros_archive
+        con = oroboros_archive.open_archive(a.archive)
+        if not a.synthetic:
+            known = oroboros_auditoria.known_until(data)
+            oroboros_auditoria.record(con, data.now, known, asked)
+            oroboros_auditoria.prune(con, known)
+        others = {ck for ck, c in data.chars.items() if c["market"] != data.market}
+        plan["auditoria"] = oroboros_auditoria.audit(con, data.name, others)
+        con.close()
     if a.brief:
         with open(a.brief, "w", encoding="utf-8") as fh:
             fh.write(oroboros_ideas.brief(data, plan))

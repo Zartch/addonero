@@ -21,6 +21,7 @@ Lee `README.md` (uso y funciones) y `docs/arquitectura.md` (decisiones y reglas)
 - `tools/oroboros_plan.py` — planificador: rutas, transformaciones, qué aprender, inventario → `plan.html`.
 - `tools/oroboros_farm.py` — dónde farmear (`docs/farmeo.md`): combina lo medido (`Oroboros/Farm.lua`) con la estimación de AzerothCore (`tools/azerothcore.py`, en `work/fuentes/`) y la recolección de GatherMate2 (`tools/gathermate.py`, `tools/gather_skill.json`); escribe la pestaña Farmear y `Oroboros/Farmeo.lua` (ignorado en git), que lee `Oroboros/FarmPanel.lua` (`/oro farmear`).
 - `tools/oroboros_cocina.py` — Maestro cocinero: lo que deja la cocina con 0 a 5 puntos del talento de legado; lo usan el plan (`plan["cocina"]`, con los puntos de `/oro cocinero`) y `Recetas.lua` (`cook`).
+- `tools/oroboros_auditoria.py` — auditoría de planes: lo que se compra porque lo pedía el plan y lo que deja al venderlo (`plan["auditoria"]`, bloque «Planes hechos» de la Cartera). Tablas `trades` y `plans` del archivo.
 - `tools/oroboros_ideas.py` — ideas de especulación y cartera.
 - `tools/planner_ui.html` — plantilla de la página (el plan se incrusta en `/*__PLAN__*/null`).
 - `tools/make_synthetic.py` — datos inventados para probar.

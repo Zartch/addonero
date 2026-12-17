@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS weekly_band (
     PRIMARY KEY (market_id, item_id, week, band)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS misfiled (          -- escaneos que el juego guardó en otro mercado (29/11)
     market TEXT, t INTEGER, moved_to TEXT, score REAL, PRIMARY KEY (market, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS trades (            -- copia del libro del juego, para siempre (oroboros_auditoria.py)
+    t INTEGER, char TEXT, op TEXT, item_id INTEGER, qty REAL, unit REAL, total REAL, src TEXT);
+CREATE INDEX IF NOT EXISTS trades_t ON trades (t);
+CREATE TABLE IF NOT EXISTS plans (             -- lo que pedía cada plan (oroboros_auditoria.py)
+    t INTEGER PRIMARY KEY, known_t INTEGER,    -- known_t: hasta cuándo conocía tus compras
+    asks TEXT);                                -- JSON {items, props}
 """
 
 
