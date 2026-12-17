@@ -25,8 +25,23 @@ local function signed(c)
     return S.Hex("good", "+" .. ns.Coin(c))
 end
 
--- Texto de un lado (tu casa o Aguasnegras), una línea por material y luego producir, vender y ventas
-function RP.SideText(c)
+-- Maestro cocinero (talento de legado): lo que ganaría la receta con otros puntos. cook viene de Recetas.lua.
+local function cookLine(cook)
+    if type(cook) ~= "table" then return nil end
+    local now, L = cook.now or 0, {}
+    if now == 0 then
+        L[1] = "1 punto " .. signed(cook.p1)
+    else
+        L[1] = "sin él " .. signed(cook.p0)
+    end
+    if now < 5 then L[#L + 1] = "5 puntos " .. signed(cook.p5) end
+    return (now == 0 and "Con Maestro cocinero: " or ("Maestro cocinero (tienes " .. now .. "): ")) .. table.concat(L, " · ")
+        .. (cook.sure and "" or ns.Style.Hex("muted", " (sin confirmar: no es comida)"))
+end
+
+-- Texto de un lado (tu casa o Aguasnegras), una línea por material y luego producir, vender y ventas.
+-- cook, solo en tu casa y en recetas de cocina: la línea de Maestro cocinero
+function RP.SideText(c, cook)
     local S = ns.Style
     if not c then return nil end
     if not c.cost then
@@ -54,6 +69,7 @@ function RP.SideText(c)
     L[#L + 1] = S.Hex("label", v)
     -- solo el resultado: el total de la tanda va entre paréntesis en la cabecera y el depósito perdido, en Vender
     L[#L + 1] = "Ganancia: " .. signed(c.profit) .. S.Hex("muted", " por fabricación")
+    L[#L + 1] = cookLine(cook)
     return table.concat(L, "\n")
 end
 
@@ -128,7 +144,7 @@ function RP.Show(recipeID)
     local cols = d.an and width >= RP.COLUMNS_MIN
     local colW = cols and (inner - PAD) / 2 or inner
     local y = put(f, f.homeTitle, PAD, top, colW, title(homeName, d.home), 4)
-    y = put(f, f.home, PAD, y, colW, RP.SideText(d.home) or "", 10)
+    y = put(f, f.home, PAD, y, colW, RP.SideText(d.home, d.cook) or "", 10)
     if d.an then
         local x, y2 = PAD, y
         if cols then x, y2 = PAD * 2 + colW, top end

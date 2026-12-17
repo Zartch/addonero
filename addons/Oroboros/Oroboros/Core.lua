@@ -221,6 +221,7 @@ SlashCmdList.OROBOROS = function(msg)
         ns.Print("  /oro farmear  – dónde farmear para vender en la subasta (a tu nivel)")
         ns.Print("  /oro cebos    – cebos y muros de la subasta, con tus listas blanca y negra")
         ns.Print("  /oro banquero – marcar este personaje como el que compra y vende")
+        ns.Print("  /oro cocinero <0-5> – puntos de este personaje en el talento Maestro cocinero")
         ns.Print("  /oro import   – pegar una ruta generada fuera del juego")
         ns.Print("  /oro compras  – últimas compras y ventas registradas")
         ns.Print("  /oro stats    – tamaño de la base de datos")
@@ -274,6 +275,16 @@ SlashCmdList.OROBOROS = function(msg)
         else
             OroborosDB.config.banker = ns.CharKey()
             ns.Print("banquero: " .. ns.CharKey() .. ". El planificador le dará todas las compras y ventas.")
+        end
+    elseif cmd == "cocinero" then
+        -- una clave por personaje dentro de config: el exportador ya copia esa tabla
+        local key, n = "cocinero:" .. ns.CharKey(), tonumber(rest)
+        if n and n >= 0 and n <= 5 and n == math.floor(n) then
+            OroborosDB.config[key] = n
+            ns.Print("Maestro cocinero: " .. n .. " de 5 puntos en este personaje. El plan los usará tras /reload.")
+        else
+            ns.Print("Maestro cocinero: " .. (OroborosDB.config[key] or 0) .. " de 5 puntos en este personaje. "
+                .. "Para cambiarlos: /oro cocinero <0-5>")
         end
     elseif cmd == "prof" then
         ns.Professions.PrintSummary()

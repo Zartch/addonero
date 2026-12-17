@@ -3495,6 +3495,100 @@ _OWP.pipeline, _AZ.available = _keep_p, _keep_a
 check(len(_seen_ac) == 2 and _seen_ac[0] and _seen_ac[0].endswith("azerothcore") and _seen_ac[1] is None,
       f"panel: regenera el plan con AzerothCore si está descargado ({_seen_ac})")
 
+# --- Maestro cocinero: un 10 % por punto de sacar una comida extra (tools/oroboros_cocina.py)
+import oroboros_cocina as _OC
+from types import SimpleNamespace as _NS
+check([_OC.points({"cocinero:A-R": v}, "A-R") for v in ("3", "9", "-2", "x", None, "2.0")] == [3, 5, 0, 0, 0, 2]
+      and _OC.points({"cocinero:A-R": "3"}, "B-R") == 0,
+      "cocinero: los puntos son de cada personaje, entre 0 y 5; lo que no se entiende es 0")
+_rc = {"id": 9001, "prof": "Cocina", "yield": 2}
+check(_OC.with_points(_rc, 5)["yield"] == 3.0 and _OC.with_points(_OC.with_points(_rc, 5), 0)["yield"] == 2 and _rc["yield"] == 2,
+      "cocinero: con 5 puntos sale la mitad más; los puntos no se acumulan ni tocan la receta original")
+check(_OC.is_cooking(_NS(pdb={9001: {"prof_id": 185}}), {"id": 9001, "prof": "Cuisine"})
+      and not _OC.is_cooking(_NS(pdb={9001: {"prof_id": 171}}), {"id": 9001, "prof": "Cocina"})
+      and _OC.is_cooking(_NS(pdb={}), {"id": 9001, "prof": "Cocina"}) and not _OC.is_cooking(_NS(pdb={}), {"id": 1, "prof": "Alquimia"}),
+      "cocinero: la profesión sale de ProfessionDB y, si falta, del nombre")
+
+def _cook_db(points=None):
+    """Copia de los datos sintéticos con un cocinero: una comida que pierde sin el talento y una alquimia igual."""
+    import shutil
+    path = os.path.join(tempfile.mkdtemp(), "c.sqlite")
+    shutil.copy(os.path.join(tmp, "a.sqlite"), path)
+    con = sqlite3.connect(path)
+    ck, mk = con.execute("SELECT char, market FROM characters WHERE char LIKE 'Zartch-%'").fetchone()
+    day = [time.strftime("%Y-%m-%d", time.localtime(_now_c - i * 86400)) for i in range(14)]
+    for item, name, price in ((990001, "Carne de prueba", 1000), (990002, "Guiso de prueba", 1000), (990003, "Poción de prueba", 1000),
+                              (990005, "Horno de prueba", 1000)):
+        con.execute("INSERT INTO items (item_id, name, quality, vendor_sell, stack, is_commodity) VALUES (?,?,1,0,20,1)", (item, name))
+        con.execute("INSERT INTO prices (market, item_id, min, mv, qty, auctions, t, d110, d125, d150, d200) VALUES (?,?,?,?,5000,50,?,5000,5000,5000,5000)",
+                    (mk, item, price, price, _now_c))
+        for i, d in enumerate(day):
+            con.execute("INSERT OR REPLACE INTO history (market, item_id, day, min, mv, qty, t) VALUES (?,?,?,?,?,?,?)",
+                        (mk, item, d, price, price, 5000 + 300 * (i % 2), _now_c - i * 86400))
+    con.execute("INSERT INTO professions VALUES (?,?,?,?,?)", (ck, "Cocina", 300, 300, _now_c))
+    for rid, prof, name, learned, out in ((9001, "Cocina", "Guiso de prueba", 1, 990002), (9002, "Alquimia", "Poción de prueba", 1, 990003),
+                                          (9003, "Cocina", "Sin precio", 1, 990004), (1263067, "Cocina", "Horno de prueba", 0, 990005)):
+        con.execute("INSERT INTO recipes (char, profession, recipe_id, name, learned, output_item, qmin, qmax, enchant) VALUES (?,?,?,?,?,?,1,1,0)",
+                    (ck, prof, rid, name, learned, out))
+        con.execute("INSERT INTO reagents VALUES (?,990001,1,NULL)", (rid,))
+    if points is not None:
+        con.execute("INSERT INTO config VALUES (?,?)", ("cocinero:" + ck, str(points)))
+    con.commit(); con.close()
+    return _OP.Data(path, CAT_TEST, now=_now_c), ck
+import time
+from make_synthetic import parse_now as _pn
+_now_c = _pn(NOW)
+_dc0, _ck = _cook_db()
+_dc1, _ = _cook_db(1)
+_dc5, _ = _cook_db(5)
+_rec = lambda d, rid: next(r for r in d.recipes if r["id"] == rid and r["char"] == _ck)
+check(_rec(_dc0, 9001)["yield"] == 1 and _rec(_dc5, 9001)["yield"] == 1.5 and _rec(_dc5, 9002)["yield"] == 1,
+      "cocinero: con 5 puntos una receta de cocina da 1,5 y una de alquimia sigue igual")
+_cc = _OC.compare(_dc0, 48)
+_g1 = {g["recipe"]: g for g in _cc["gains"]}
+check(_cc["char"] == _ck and _cc["now"] == 0 and [r["points"] for r in _cc["rows"]] == [0, 1, 2, 3, 4, 5]
+      and _cc["rows"][0]["known"]["n"] == 0 and _cc["rows"][5]["known"]["n"] == 1 and _cc["rows"][5]["known"]["profit"] > 0
+      and _cc["rows"][5]["all"]["n"] == 2,
+      f"cocinero: una fila por punto, con las que sabes y con todas; lo que no tiene precio no suma ({_cc['rows']})")
+_pp = _OC.profits(_dc0, _rec(_dc0, 9001), 48)
+check(_g1[9001]["from"] == next(i for i, e in enumerate(_pp) if not e.get("reason")) and _g1[9001]["from"] >= 1
+      and _g1[9001]["learned"] and _g1[9001]["sure"] and not _g1[1263067]["learned"] and not _g1[1263067]["sure"] and 9002 not in _g1,
+      f"cocinero: la lista dice desde cuántos puntos gana cada receta y marca lo que no es comida ({_g1})")
+check(_OC.compare(_dc5, 48)["now"] == 5 and [r["known"] for r in _OC.compare(_dc5, 48)["rows"]] == [r["known"] for r in _cc["rows"]],
+      "cocinero: la comparación no depende de los puntos que ya tienes")
+check(_OC.compare(_NS(recipes=[], pdb={}, professions={}, config={}), 48) is None, "cocinero: si nadie cocina, no hay comparación")
+_e1, _e5 = _OP.evaluate(_dc1, _rec(_dc1, 9001), 48, crafts_override=5), _OP.evaluate(_dc5, _rec(_dc5, 9001), 48, crafts_override=5)
+check((_e1["units"], _e5["units"]) == (5, 7) and all(isinstance(e["units"], int) for e in (_e1, _e5)),
+      f"cocinero: la ruta solo lleva unidades enteras ({_e1['units']}, {_e5['units']})")
+_pc0, _pc5 = _OP.build_plan(_dc0), _OP.build_plan(_dc5)
+check(_pc0["cocina"]["rows"] == _cc["rows"] and plan["cocina"] is None, "cocinero: el plan lleva la comparación (o nada si nadie cocina)")
+_k0, _k5 = _pc0["game_recipes"][9001]["cook"], _pc5["game_recipes"][9001]["cook"]
+check((_k0["now"], _k5["now"]) == (0, 5) and abs(_k0["p5"] - _pp[5]["profit"]) < 1e-9 and _k0["p0"] < _k0["p1"] < _k0["p5"]
+      and _k0["sure"] is True and "cook" not in _pc0["game_recipes"][9002],
+      f"cocinero: Recetas.lua lleva lo que gana con 0, 1 y 5 puntos, solo en cocina ({_k0})")
+# en el juego: la línea del panel y el comando que apunta los puntos
+_side = lua.eval("""function(now, sure) return OROTEST_RP.SideText({ parts = {}, cost = 10, sell = 20, net = 19, profit = -166 },
+    { now = now, p0 = -166, p1 = -67, p5 = 327, sure = sure }) end""")
+lua.globals().OROTEST_RP = ns.RecipePanel
+_l0, _l1, _l5, _lh = _side(0, True), _side(1, True), _side(5, True), _side(0, False)
+check("Con Maestro cocinero: 1 punto" in _l0 and "5 puntos" in _l0 and "sin confirmar" not in _l0 and "sin confirmar" in _lh,
+      f"cocinero en el juego: sin puntos, lo que ganarías con 1 y con 5 ({_l0!r})")
+check("Maestro cocinero (tienes 1)" in _l1 and "sin él" in _l1 and "5 puntos" in _l1 and "sin él" in _l5 and "5 puntos" not in _l5,
+      f"cocinero en el juego: con puntos, compara con no tenerlos ({_l1!r})")
+check("cocinero" not in lua.eval("OROTEST_RP.SideText({ parts = {}, cost = 10, sell = 20, net = 19, profit = 9 })"),
+      "cocinero en el juego: con un Recetas.lua antiguo o sin ser cocina, el panel sale como siempre")
+lua.execute("OROTEST_RP = nil")
+_key = "cocinero:" + ns.CharKey()
+G.SlashCmdList.OROBOROS("cocinero 3")
+check(G.OroborosDB.config[_key] == 3, "cocinero: /oro cocinero 3 apunta los puntos de este personaje")
+for _bad in ("cocinero 6", "cocinero -1", "cocinero 2.5", "cocinero hola", "cocinero"):
+    G.SlashCmdList.OROBOROS(_bad)
+check(G.OroborosDB.config[_key] == 3, "cocinero: fuera de 0 a 5 no cambia nada; sin número solo los dice")
+G.SlashCmdList.OROBOROS("cocinero 0")
+check(G.OroborosDB.config[_key] == 0, "cocinero: se puede volver a 0")
+check("PLAN.cocina" in _ui11 and "Maestro cocinero" in _ui11, "cocinero: la página tiene su bloque")
+
+
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

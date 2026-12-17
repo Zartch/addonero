@@ -22,6 +22,7 @@ import statistics
 import time
 from collections import defaultdict
 
+import oroboros_cocina
 import oroboros_ideas
 import oroboros_hours
 from oroboros_cebos import FLOOR_SHARE, depth_floor   # el precio con volumen vive con la regla de cebos
@@ -267,6 +268,11 @@ class Data:
                 self.pdb_reagents[r["recipe_id"]].append((r["item_id"], num(r["qty"])))
         except sqlite3.OperationalError:
             pass                                    # SQLite sin ProfessionDB
+        # Maestro cocinero: con puntos en el talento, las recetas de cocina de ese personaje dan más de media
+        for i, r in enumerate(self.recipes):
+            pts = oroboros_cocina.points(self.config, r["char"])
+            if pts and oroboros_cocina.is_cooking(self, r):
+                self.recipes[i] = oroboros_cocina.with_points(r, pts)
         # recetas aprendidas sin enfriamiento → fuentes para fabricar intermedios
         self.craft_sources = defaultdict(list)
         for r in self.recipes:
@@ -564,6 +570,8 @@ def evaluate(data, r, horizon_h, crafts_override=None):
     margin = profit / cost if cost else 0
     breakeven = (cost + deposit) / y / (1 - AH_CUT)
     units = num(crafts * y)
+    if r.get("cook_points"):
+        units = int(crafts * y + 1e-9)      # la media no es entera (1,1…) y la ruta solo lleva unidades enteras
     out.update({
         "crafts": crafts, "units": units, "yield": y, "cost": cost, "sell": st["sell"], "net": net,
         "profit": profit, "profit_total": profit * crafts, "margin": margin, "breakeven": breakeven,
@@ -2050,7 +2058,7 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         if o.get("kind") != "flip":
             o["an"] = neutral_recipe(data, o)
 
-    game = game_recipes(data, good + bad)
+    game = game_recipes(data, good + bad, horizon_h)
     profit = sum(o["profit_total"] for o in chosen)
     invest = sum(o["investment"] or 0 for o in chosen)
     return {
@@ -2066,6 +2074,7 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         "not_profitable": sorted(bad, key=lambda o: -(o.get("profit") or -1e12)),
         "transformations": transformations(data),
         "learn": learn,
+        "cocina": oroboros_cocina.compare(data, horizon_h),
         "ideas": ideas,
         "neutral": neutral,
         "farm_rate": farm_summary(data),
@@ -2097,7 +2106,7 @@ def _side(parts, cost, sell, net, deposit, profit, profit_total, crafts, units, 
             "band": band, "missing": ", ".join(missing) if missing else None}
 
 
-def game_recipes(data, evaluated):
+def game_recipes(data, evaluated, horizon_h=48):
     """{receta: {"name", "char", "home", "an"}} con el desglose de tu casa y de Aguasnegras, los mismos números
     que la página (pestaña Recetas). Si varios personajes saben la receta, la que más gana."""
     HOW = {"vendedor": "del vendedor", "subasta": "", "fabricar": "lo fabricas"}
@@ -2127,9 +2136,12 @@ def game_recipes(data, evaluated):
         prev = out.get(o["recipe"])
         if prev is None or (o["profit"] or 0) > (prev["_p"] or 0):
             out[o["recipe"]] = {"name": o["name"], "char": short_char(o["char"]), "home": home, "an": an,
-                                "_p": o["profit"]}
-    for v in out.values():
+                                "_p": o["profit"], "_c": o["char"]}
+    for rid, v in out.items():
         v.pop("_p")
+        cook = oroboros_cocina.for_game(data, rid, v.pop("_c"), horizon_h)
+        if cook:
+            v["cook"] = cook
     return out
 
 

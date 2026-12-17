@@ -20,6 +20,7 @@ Lee `README.md` (uso y funciones) y `docs/arquitectura.md` (decisiones y reglas)
 - `tools/oroboros_summary.py` — resumen de precios por objeto → `Oroboros/Resumen.lua` (ignorado en git), que lee el panel `Oroboros/PriceHistory.lua`.
 - `tools/oroboros_plan.py` — planificador: rutas, transformaciones, qué aprender, inventario → `plan.html`.
 - `tools/oroboros_farm.py` — dónde farmear (`docs/farmeo.md`): combina lo medido (`Oroboros/Farm.lua`) con la estimación de AzerothCore (`tools/azerothcore.py`, en `work/fuentes/`) y la recolección de GatherMate2 (`tools/gathermate.py`, `tools/gather_skill.json`); escribe la pestaña Farmear y `Oroboros/Farmeo.lua` (ignorado en git), que lee `Oroboros/FarmPanel.lua` (`/oro farmear`).
+- `tools/oroboros_cocina.py` — Maestro cocinero: lo que deja la cocina con 0 a 5 puntos del talento de legado; lo usan el plan (`plan["cocina"]`, con los puntos de `/oro cocinero`) y `Recetas.lua` (`cook`).
 - `tools/oroboros_ideas.py` — ideas de especulación y cartera.
 - `tools/planner_ui.html` — plantilla de la página (el plan se incrusta en `/*__PLAN__*/null`).
 - `tools/make_synthetic.py` — datos inventados para probar.
@@ -63,6 +64,7 @@ Para probar el addon en el juego, enlaza la carpeta en vez de copiarla (así los
 - Lo siguiente que hay que validar en el juego: lectura del banco (¿pestañas o clásico?), libro de compras (compra de equipo, facturas del correo), tooltip.
 - Muros y cebos (12/12, `docs/cebos.md`), por validar en el juego: que la ventana se ve bien (la casilla `UICheckButtonTemplate` de «Este es mi banco» y los anchos de fila); que el aviso sale al entrar con el banco; que `C_Item.GetItemMaxStackSizeByID` existe en Forever (si no, todo se trata como apilable); que tras un escaneo completo la lista coincide con lo que se ve en la subasta; que la cola publica bajo el muro con un cebo delante; que no hay tirón al terminar el escaneo completo (`FromScan` recorre todo en un fotograma); el comportamiento en una subasta neutral (la ventana usa el mercado de la facción, el escaneo se guarda con el mercado neutral); y, en el panel de escritorio, que la pestaña Cebos se ve bien en la ventana de Edge. Solo probado con la simulación y con datos reales fuera del juego (la función del panel sobre el archivo real).
 - Farmeo por visitas (16/12, final de `docs/farmeo.md`), por validar en el juego: que las visitas se abren y cierran al cambiar de zona, que `LOOT_READY` trae el origen del botín, el aviso al entrar en un sitio, que los nombres resueltos (`OroborosDB.farmPlaces`) caen donde están las criaturas, y los niveles de `tools/gather_skill.json`.
+- Maestro cocinero (17/12), por validar en el juego: la línea nueva del panel de recetas y si el talento vale para lo que no es comida (`NOT_FOOD` en `oroboros_cocina.py`).
 
 ## Fuente de precios: Auctionator (hecho, sin probar en el juego)
 
