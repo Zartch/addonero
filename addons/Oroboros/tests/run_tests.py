@@ -3589,6 +3589,141 @@ check(G.OroborosDB.config[_key] == 0, "cocinero: se puede volver a 0")
 check("PLAN.cocina" in _ui11 and "Maestro cocinero" in _ui11, "cocinero: la página tiene su bloque")
 
 
+# --- Auditoría de planes: lo que se compra porque lo pedía el plan y lo que deja (tools/oroboros_auditoria.py)
+import oroboros_auditoria as _AU
+_H = 3600
+def _direct(item, units, cost, sell, kind="reventa", key=None, **kw):
+    return dict({"key": key or f"{kind}:{item}", "kind": kind, "name": f"Objeto {item}", "out": item, "units": units, "cost": cost,
+                 "sell": sell, "profit_u": sell * 0.95 - cost, "max": cost, "why": "porque sí",
+                 "per": {item: {"qty": 1, "unit": cost, "method": "subasta"}}}, **kw)
+def _made(rid, out, units, per, sell=1000):
+    """per: {material: (por unidad, precio, método)}"""
+    cost = sum(q * u for q, u, _ in per.values())
+    return {"key": f"receta:{rid}", "kind": "fabricar", "name": f"Receta {rid}", "out": out, "units": units, "cost": cost, "sell": sell,
+            "profit_u": sell * 0.95 - cost, "max": None, "why": "", "per": {i: {"qty": q, "unit": u, "method": m} for i, (q, u, m) in per.items()}}
+def _ask(props, **qty):
+    """Lo que pide un plan: por defecto, todo lo que necesitan sus propuestas; q<objeto>=n si tienes parte."""
+    items = {}
+    for p in props:
+        for i, v in p["per"].items():
+            if v["method"] == "subasta":
+                it = items.setdefault(i, {"qty": 0, "need": 0, "max": v["unit"]})
+                it["qty"] += v["qty"] * p["units"]; it["need"] += v["qty"] * p["units"]
+    for k, v in qty.items():
+        items[int(k[1:])]["qty"] = v
+    return {"items": items, "props": props}
+def _audit(plans, trades, **kw):
+    """plans: [(t, hasta cuándo conocía el libro, lo que pide)]; trades: [(t, op, objeto, cantidad, total)]"""
+    con = open_archive(os.path.join(tempfile.mkdtemp(), "au.sqlite"))
+    for t, known, a in plans:
+        _AU.record(con, t, known, a)
+    _AU.add_trades(con, [(t, "A-R", op, i, q, None if tot is None else tot / q, tot, "x") for t, op, i, q, tot in trades])
+    r = _AU.audit(con, str, **kw)
+    con.close()
+    return r
+_T = 1_800_000_000
+_egg = _ask([_direct(1, 600, 200, 450)])
+_a = _audit([(_T, _T, _egg)], [(_T + _H, "BUY", 1, 600, 114000), (_T + 2 * _H, "BUY", 2, 5, 500), (_T + 30 * _H, "SELL", 1, 400, 159600)])
+_r = _a["rows"][0]
+check(len(_a["rows"]) == 1 and _r["status"] == "a medias" and _r["sold"] == 400 and abs(_r["gain"] - 83600) < 1e-6 and abs(_r["stock"] - 38000) < 1e-6
+      and abs(_r["expected"] - 400 * 227.5) < 1e-6, f"auditoría: 600 huevos del plan, 400 vendidos; lo que no pedía el plan no entra ({_r})")
+check(_audit([(_T, _T, _egg)], [(_T + 49 * _H, "BUY", 1, 600, 114000)])["rows"] == []
+      and _audit([(_T, _T, _egg)], [(_T - 1, "BUY", 1, 600, 114000)])["rows"] == [],
+      "auditoría: lo pedido hace más de 48 h, o después de comprar, no cuenta")
+_a = _audit([(_T, _T, _egg), (_T + 5 * _H, _T, _ask([_direct(2, 1, 1, 9)]))], [(_T + _H, "BUY", 1, 600, 114000)])
+check(len(_a["rows"]) == 1 and _a["rows"][0]["status"] == "comprado" and _a["stock"] == 114000 and _a["gain"] == 0,
+      "auditoría: si el plan cambia después de comprar, manda el de la hora de la compra")
+_a = _audit([(_T, _T, _egg)], [(_T + _H, "BUY", 1, 800, 160000)])
+check(_a["stock"] == 120000, f"auditoría: 800 comprados con 600 pedidos cuentan 600 ({_a['stock']})")
+_a = _audit([(_T, _T, _egg), (_T + 2 * _H, _T, _egg)], [(_T + _H, "BUY", 1, 600, 120000), (_T + 3 * _H, "BUY", 1, 600, 120000)])
+check(_a["stock"] == 120000 and len(_a["rows"]) == 1, "auditoría: un plan regenerado sin conocer la compra no la vuelve a pedir")
+_a = _audit([(_T, _T, _egg), (_T + 2 * _H, _T + _H, _egg)], [(_T + _H, "BUY", 1, 600, 120000), (_T + 3 * _H, "BUY", 1, 600, 120000)])
+check(_a["stock"] == 240000 and len(_a["rows"]) == 1, "auditoría: si ya la conocía y pide más, lo nuevo cuenta, en la misma fila")
+_a = _audit([(_T, _T, _egg)], [(_T + _H, "BUY", 1, 600, 120000), (_T + 9 * _H, "SELL", 1, 1000, 400000)])
+check(_a["rows"][0]["status"] == "vendido" and _a["got"] == 240000 and _a["gain"] == 120000 and _a["stock"] == 0,
+      "auditoría: si vendes más de lo comprado, solo cuenta lo del plan")
+_a = _audit([(_T, _T, _egg), (_T + 20 * _H, _T + 10 * _H, _egg)], [(_T + _H, "BUY", 1, 600, 120000), (_T + 9 * _H, "SELL", 1, 600, 240000),
+                                                         (_T + 21 * _H, "BUY", 1, 600, 120000)])
+check([r["status"] for r in _a["rows"]] == ["comprado", "vendido"], "auditoría: terminada una propuesta, la siguiente compra abre otra fila")
+check(_audit([(_T, _T, _egg)], [(_T + _H, "BUY", 1, 600, None)])["stock"] == 120000, "auditoría: compra sin precio apuntado, al precio del plan")
+check(_audit([(_T, _T, _egg)], [(_T + _H, "BUY", 1, 600, 120000)], skip_chars={"A-R"})["rows"] == [],
+      "auditoría: las compras de personajes de otro mercado no son de este plan")
+# fabricar: 1 cristal y 1 lingote → arcanita; el vial sale del vendedor
+_arc = _made(7, 30, 2, {10: (1, 300, "subasta"), 11: (1, 50, "subasta"), 12: (1, 5, "vendedor")})
+_a = _audit([(_T, _T, _ask([_arc]))], [(_T + 1, "BUY", 10, 2, 600), (_T + 1, "BUY", 11, 2, 100), (_T + 9, "SELL", 30, 1, 900)])
+_r = _a["rows"][0]
+check(_r["status"] == "a medias" and _r["paid"] == 355 and _r["gain"] == 545 and _a["stock"] == 350 and _r["own"] == 0,
+      f"auditoría: al vender lo fabricado se descuentan sus materiales y el vial ({_r})")
+# material propio: pedía 10 de las 30 hierbas que hacen falta para 10 pociones
+_pot = _made(8, 31, 10, {20: (3, 10, "subasta")}, 100)
+_a = _audit([(_T, _T, _ask([_pot], q20=10))], [(_T + 1, "BUY", 20, 10, 100), (_T + 9, "SELL", 31, 10, 900)])
+_r = _a["rows"][0]
+check(_r["sold"] == 10 and abs(_r["paid"] - 100) < 1e-6 and abs(_r["own"] - 200) < 1e-6 and _r["status"] == "vendido",
+      f"auditoría: los materiales que ya tenías salen aparte ({_r})")
+# material compartido: se carga a la que se vende, y sin vender se reparte sin contarlo dos veces
+_p1, _p2 = _made(1, 41, 10, {20: (1, 10, "subasta")}, 100), _made(2, 42, 30, {20: (1, 10, "subasta")}, 100)
+_sh4 = [(_T + 1, "BUY", 20, 40, 400)]
+_a = _audit([(_T, _T, _ask([_p1, _p2]))], _sh4)
+check({r["key"]: r["stock"] for r in _a["rows"]} == {"receta:1": 100, "receta:2": 300} and _a["stock"] == 400,
+      "auditoría: un material de dos propuestas se reparte según lo que pide cada una")
+_a = _audit([(_T, _T, _ask([_p1, _p2]))], _sh4 + [(_T + 9, "SELL", 42, 40, 3600)])
+check([(r["key"], r["sold"], r["paid"]) for r in _a["rows"]] == [("receta:2", 40, 400)] and _a["stock"] == 0,
+      f"auditoría: y si todo va a una, todo se carga a esa ({_a['rows']})")
+# despensa: comprado para tus recetas; lo gasta la propuesta que lo usa
+_a = _audit([(_T, _T, _ask([_direct(20, 30, 8, 10, "idea", saving=True)])), (_T + 100, _T + 50, _ask([_made(3, 43, 10, {20: (3, 10, "subasta"), 21: (1, 5, "subasta")}, 100)], q20=0))],
+            [(_T + 1, "BUY", 20, 30, 240), (_T + 101, "BUY", 21, 10, 50), (_T + 200, "SELL", 43, 10, 900)])
+check([(r["key"], r["paid"], r["own"]) for r in _a["rows"]] == [("receta:3", 290, 0)], f"auditoría: lo de la despensa lo paga la receta que lo gasta ({_a['rows']})")
+# el libro: copiar dos veces no duplica, pero dos líneas iguales son dos
+_cau = open_archive(os.path.join(tmp, "au.sqlite"))
+_tw = [(_T, "A-R", "SELL", 1, 5, 10, 47, "correo")] * 2 + [(_T, "A-R", "BUY", 1, 5, None, None, "subasta")]
+check([_AU.add_trades(_cau, x) for x in (_tw, _tw, _tw + [(_T + 1, "A-R", "SELL", 1, 5, 10, 47, "correo")], [])] == [3, 0, 1, 0],
+      "auditoría: el libro se copia sin duplicar y sin perder líneas iguales")
+for _t, _k in ((_T - 100, _T - 100), (_T - 60 * _H, _T - 60 * _H), (_T + _H, _T)):
+    _AU.record(_cau, _t, _k, _egg)
+_AU.record(_cau, _T + 2 * _H, _T, {"items": {}, "props": []})
+_b = _AU.audit(_cau, str)
+check(_AU.prune(_cau, _T + 50 * _H) == 2 and _AU.audit(_cau, str) == _b and _AU.prune(_cau, _T + 50 * _H) == 0,
+      "auditoría: se borran los planes de los que no salió ninguna compra, y la cuenta no cambia")
+_cau.close()
+# de lo que propone el plan a lo que pide: sub-recetas hasta lo que se compra
+_tree = [{"item": 50, "per_craft": 2, "method": "fabricar", "unit": 30, "yield": 2, "children": [{"item": 51, "per_craft": 4, "method": "subasta", "unit": 15}]},
+         {"item": 12, "per_craft": 1, "method": "vendedor", "unit": 5}]
+_op = {"kind": "craft", "recipe": 5, "name": "X", "out_item": 60, "units": 6, "yield": 2, "cost": 65, "sell": 100, "profit": 125, "tree": _tree, "why": ["a", "b"]}
+_fp = {"kind": "flip", "name": "Reventa: Y", "out_item": 61, "units": 3, "yield": 1, "cost": 10, "sell": 20, "profit": 9, "max_buy": 11, "why": ["c"]}
+_id = {"included": True, "mode": "comprar", "item": 62, "name": "Z", "qty": 4, "entry": 5, "max_buy": 6, "target": 9, "profit_u": 3, "label": "Evento", "why": ["d"]}
+_nt = {"worth": False, "items": [{"included": True, "dir": "an_casa", "out_item": 63, "name": "W", "units": 1, "cost": 1, "max_buy": 1, "sell": 5, "profit": 3, "why": []}]}
+_as = _AU.asks([_op, _fp], {"A": {"buy": {51: {"qty": 7.5, "max": 15}}, "flip_buy": [(61, 3, 11)]}}, {"ideas": [_id, dict(_id, included=False, item=99)]}, _nt)
+check(_as["items"] == {51: {"qty": 8, "need": 12, "max": 15}, 61: {"qty": 3, "need": 3, "max": 11}, 62: {"qty": 4, "need": 4, "max": 6}}
+      and _as["props"][0]["per"] == {51: {"qty": 2, "unit": 15, "method": "subasta"}, 12: {"qty": 0.5, "unit": 5, "method": "vendedor"}}
+      and _as["props"][0]["profit_u"] == 62.5 and len(_as["props"]) == 3, f"auditoría: lo que pide el plan, sin lo descartado ni un viaje que no compensa ({_as})")
+check(len(_AU.asks([], {}, {"ideas": []}, dict(_nt, worth=True))["props"]) == 1, "auditoría: un viaje a Aguasnegras que compensa sí cuenta")
+# el proceso entero: el plan apunta lo que pide (no si es sintético) y la página lleva el bloque
+_adb, _aar = os.path.join(tmp, "a.sqlite"), os.path.join(tmp, "aud_arch.sqlite")
+def _plan_cli(*extra):
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "oroboros_plan.py"), "--db", _adb, "--json", os.path.join(tmp, "pau.json"),
+                        "--html", os.path.join(tmp, "pau.html"), "--now", NOW, "--archive", _aar, "--catalog", CAT_TEST, *extra],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    check(r.returncode == 0, "auditoría: el plan sale bien " + r.stderr[-300:])
+    c = open_archive(_aar); n = c.execute("SELECT COUNT(*) FROM plans").fetchone()[0]; c.close()
+    return n, json.load(open(os.path.join(tmp, "pau.json"), encoding="utf-8"))
+open_archive(_aar).close()
+_n0, _ = _plan_cli("--synthetic")
+_n1, _pj = _plan_cli()
+check((_n0, _n1) == (0, 1) and _pj["auditoria"]["rows"] == [] and "pedido" not in _pj, "auditoría: solo se apuntan los planes de verdad")
+_c = open_archive(_aar)
+_t0, _js = _c.execute("SELECT t, asks FROM plans").fetchone()
+_first = next(iter(json.loads(_js)["items"].items()))
+_AU.add_trades(_c, [(_t0 + 5, "Zartch-X", "BUY", int(_first[0]), 1, 100, 100, "subasta")]); _c.close()
+_n2, _pj = _plan_cli()
+check(_n2 == 1 and abs(_pj["auditoria"]["stock"] - 100) < 1e-6 and _pj["auditoria"]["rows"][0]["status"] == "comprado",
+      "auditoría: lo comprado de ese plan sale en el siguiente; repetir no duplica")
+check("Planes hechos" in open(os.path.join(tmp, "pau.html"), encoding="utf-8").read(), "auditoría: la Cartera tiene su bloque")
+_c = open_archive(arch_e)
+check(_c.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == sqlite3.connect(os.path.join(tmp, "e.sqlite")).execute("SELECT COUNT(*) FROM ledger").fetchone()[0] > 0,
+      "auditoría: el exportador copia el libro al archivo")
+_c.close()
+
+
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

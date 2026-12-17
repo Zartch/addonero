@@ -78,6 +78,12 @@ Objetivo: ganar oro en **WoW Forever** con un addon de subasta + un planificador
 - Estados: objetivo (precio ≥ objetivo), stop (precio ≤ stop), vencida (fecha pasada), espera, cerrada. Objetivo, stop y vencida-en-beneficio añaden un `SELL` a la ruta (mínimo: precio de hoy × 0,92; × 0,85 en stop).
 - No se propone una idea nueva sobre un objeto con apuesta abierta.
 
+## Auditoría de planes (`tools/oroboros_auditoria.py`)
+- Dos tablas en el archivo: `trades` (copia del libro, que en el juego solo guarda 2.000 líneas) y `plans` (lo que pedía cada plan, en JSON). El resultado no se guarda: se recalcula entero cada vez, así que repetirlo no duplica nada.
+- `known_t` es hasta cuándo conocía el plan tus compras. El panel regenera el plan cada hora sin saber lo de la sesión y vuelve a pedir lo mismo: lo comprado después de `known_t` descuenta de lo que pide.
+- Si ya tenías parte de un material, cada unidad fabricada gasta en proporción a lo que el plan mandó comprar (`bought_share`).
+- `prune` borra los planes de más de 48 h de los que no salió ninguna compra. Los sintéticos no se apuntan.
+
 ## Formato de ruta
 ```
 CHAR  <Nombre>

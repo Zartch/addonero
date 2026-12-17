@@ -185,6 +185,13 @@ def as_dict(x):
     return x or {}
 
 
+def ledger_rows(db):
+    """Libro de compras y ventas: [(t, char, op, objeto, cantidad, precio, total, origen)]."""
+    led = db.get("ledger") or []
+    return [tuple(e.get(k) for k in ("t", "char", "op", "item", "qty", "unit", "total", "src"))
+            for e in (led if isinstance(led, list) else led.values())]
+
+
 def write_sqlite(db, path):
     if os.path.exists(path):
         os.remove(path)
@@ -239,10 +246,7 @@ def write_sqlite(db, path):
                                 (rid, int(reg[0]), reg[1], json.dumps(alts) if alts else None))
     for k, v in as_dict(db.get("config")).items():
         con.execute("INSERT INTO config VALUES (?,?)", (str(k), str(v)))
-    led = db.get("ledger") or []
-    for e in (led if isinstance(led, list) else led.values()):
-        con.execute("INSERT INTO ledger VALUES (?,?,?,?,?,?,?,?)", (e.get("t"), e.get("char"), e.get("op"),
-                    e.get("item"), e.get("qty"), e.get("unit"), e.get("total"), e.get("src")))
+    con.executemany("INSERT INTO ledger VALUES (?,?,?,?,?,?,?,?)", ledger_rows(db))
     deps = db.get("deposits") or []
     for e in (deps if isinstance(deps, list) else deps.values()):
         con.execute("INSERT INTO deposits VALUES (?,?,?,?,?)", (e.get("t"), e.get("item"), e.get("hours"),
@@ -320,10 +324,12 @@ def update_archive(archive_path, db, atr_arg, oroboros_path):
     """Escaneos → histórico diario (+ Auctionator) → resumen de lo viejo, en el archivo permanente."""
     import time
     import oroboros_archive as A
+    import oroboros_auditoria
     res = A.append_scans(archive_path, db)
     con = A.open_archive(archive_path)
     A.update_daily(con, db)
     n_farm = A.append_farm(con, db, _main_market(db))
+    oroboros_auditoria.add_trades(con, ledger_rows(db))
     n_atr = 0
     if atr_arg:
         import auctionator_source

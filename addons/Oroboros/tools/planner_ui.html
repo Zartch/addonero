@@ -714,6 +714,34 @@ function renderIdeas() {
   };
 }
 
+const openAudit = new Set();
+function auditoriaHTML() {
+  const A = PLAN.auditoria;
+  if (!A) return "";
+  const KIND = { fabricar: "fabricar", reventa: "reventa", idea: "idea", aguasnegras: "Aguasnegras" };
+  const ST = { comprado: "info", "a medias": "warn", vendido: "good" };
+  const signed = v => money(v, { signed: true, color: true });
+  const rows = A.rows.map(r => {
+    const key = r.key + r.t, open = openAudit.has(key);
+    const day = new Date(r.t * 1000).toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit" });
+    const main = `<tr class="click" data-k="${esc(key)}" aria-expanded="${open}"><td><b>${esc(r.name)}</b><div class="sub">${KIND[r.kind]} · ${day}</div></td>
+      <td><span class="pill ${ST[r.status]}">${r.status}</span>${r.saving ? '<div class="sub">para tus recetas</div>' : ""}</td>
+      <td class="n">${fmtN(r.plan.units)}<div class="sub">${money(r.plan.cost)} → ${money(r.plan.sell)}</div></td>
+      <td class="n">${fmtN(r.sold)}${r.sold ? `<div class="sub">${money(r.paid / r.sold)} → ${money(r.got / r.sold)}</div>` : ""}</td>
+      <td class="n">${r.sold ? money(r.paid) : "—"}${r.own > 0 ? `<div class="sub">y tuyos por valor de ${money(r.own)}</div>` : ""}</td>
+      <td class="n">${r.sold ? money(r.got) : "—"}</td>
+      <td class="n">${r.sold ? `${signed(r.gain)}<div class="sub">el plan esperaba ${money(r.expected, { signed: true })}</div>` : "—"}</td>
+      <td class="n">${r.stock > 0 ? money(r.stock) : "—"}</td></tr>`;
+    const mv = r.moves.map(m => `<li>${esc(m.txt)} · ${m.op === "BUY" ? "compra" : "venta"} de ${fmtN(m.qty)}× ${esc(m.name)} por ${money(m.total)}${
+      m.op === "BUY" ? ` (máximo del plan: ${money(m.max)} cada una)${m.shared ? " · también lo piden otras propuestas" : ""}`
+        : ` · ${m.raw ? "vendido sin fabricar, te costó " : "te costó "}${money(m.paid)}`}</li>`).join("");
+    return main + (open ? `<tr class="detail"><td colspan="8">${r.why ? `<p class="sub">${esc(r.why)}</p>` : ""}<ul class="why">${mv}</ul></td></tr>` : "");
+  }).join("");
+  return `<div class="panel"><header><h2>Planes hechos</h2>${A.n ? `<span class="stats"><span>Pagado por lo vendido <b>${money(A.paid)}</b></span><span>Cobrado <b>${money(A.got)}</b></span><span>Ganancia <b>${signed(A.gain)}</b></span><span>Comprado sin vender <b>${money(A.stock)}</b></span></span>` : ""}</header>
+    <p class="lead">Si compras algo que el plan pedía en las 48 h anteriores, se apunta aquí solo. Al cobrar la venta por correo sale lo que has ganado de verdad. No cuenta los depósitos perdidos, que el juego no apunta: la ganancia real es algo menor.</p>
+    ${rows ? `<div class="tablewrap"><table><thead><tr><th>Propuesta</th><th>Estado</th><th class="n">Plan</th><th class="n">Vendido</th><th class="n">Pagaste</th><th class="n">Cobraste</th><th class="n">Ganancia</th><th class="n">Sin vender</th></tr></thead><tbody>${rows}</tbody></table></div>${A.n > A.rows.length ? `<p class="sub">Salen las ${A.rows.length} últimas de ${A.n}; los totales las cuentan todas.</p>` : ""}`
+      : '<p class="sub">Todavía nada. Se llena cuando compres algo que pida el plan y hagas /reload o salgas del juego.</p>'}</div>`;
+}
 function renderCartera() {
   const C = PLAN.portfolio;
   const ST = { stop: ["vende: stop", "bad"], objetivo: ["vende: objetivo", "good"], vencida: ["fecha pasada", "warn"], espera: ["espera", "mute"], cerrada: ["cerrada", "mute"] };
@@ -731,11 +759,15 @@ function renderCartera() {
       <div class="tile"><span class="k">Ya ganado</span><span class="v">${money(C.realized, { signed: true, color: true })}</span><span class="s">ventas cobradas por correo</span></div>
       <div class="tile"><span class="k">Piden que actúes</span><span class="v num">${C.alerts}</span><span class="s">ya están en la ruta</span></div>
     </div>
+    ${auditoriaHTML()}
     <div class="panel"><header><h2>Apuestas abiertas</h2></header>
       <p class="lead">Cada apuesta que importas en el addon queda anotada con su objetivo, su stop y su fecha. El precio de compra es el que pagaste de verdad si el addon registró la compra. Cuando una toca venderse, la venta aparece sola en la ruta del personaje que la tiene.</p>
       ${rows ? `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Tienes</th><th class="n">Pagaste/u</th><th class="n">Hoy/u</th><th class="n">Resultado</th><th class="n">Ya ganado</th><th class="n">Objetivo</th><th class="n">Fecha</th><th>Qué hacer</th><th>14 días</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">Aún no hay apuestas. Importa en el addon la ruta de la pestaña Ideas.</p>'}</div>
     <div class="panel"><header><h2>Últimas compras y ventas</h2><span class="sub">las registra el addon: compras en subasta y ventas cobradas en el correo</span></header>
       ${led ? `<div class="tablewrap"><table><thead><tr><th class="n">Cuándo</th><th>Quién</th><th>Tipo</th><th>Objeto</th><th class="n">Cant.</th><th class="n">Precio/u</th><th class="n">Total</th></tr></thead><tbody>${led}</tbody></table></div>` : '<p class="sub">Sin movimientos todavía.</p>'}</div>`;
+  $("#v-cartera").querySelectorAll("tr.click").forEach(tr => tr.onclick = () => {
+    const k = tr.dataset.k; openAudit.has(k) ? openAudit.delete(k) : openAudit.add(k); renderCartera();
+  });
 }
 
 let invLoc = "todo", invSort = "total";

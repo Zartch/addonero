@@ -534,7 +534,7 @@ python tools/make_synthetic.py --out Oroboros.lua --seed 7
 | **Transformaciones** | Para cada cosa que sabes fabricar: coste de fabricarla frente a comprarla, ahorro, valor añadido y consejo. |
 | **Qué aprender** | Recetas que no sabes: beneficio por día, coste de aprender, días en pagarse y puntos que te faltan. Incluye recetas de profesiones que no tienes. |
 | **Ideas** | Apuestas a varios días, con su ruta aparte. |
-| **Cartera** | Apuestas abiertas y últimas compras y ventas. |
+| **Cartera** | Planes hechos con su ganancia real, apuestas abiertas y últimas compras y ventas. |
 | **Qué tienes** | Bolsas, banco y banco de banda de cada personaje: valor, huecos, valor por hueco y qué hacer con cada objeto. |
 | **Mercado** | Precio y cantidad publicada de cada objeto en 14 días. |
 
@@ -591,6 +591,18 @@ Cada línea `HOLD` que ejecutas en el juego abre una apuesta. En la siguiente pa
 - **Precio de compra:** la media de lo que pagaste según el libro. Si no hay compras registradas (lo fabricaste o lo compraste sin el addon), el previsto en el plan.
 - **Cantidad:** lo planeado menos lo vendido, sin pasar de lo que tienes en bolsas y bancos.
 - No se propone una idea nueva sobre un objeto con apuesta abierta.
+
+### Planes hechos
+
+Si compras algo que el plan pedía en las 48 h anteriores, queda apuntado solo: ni botones ni rutas que pegar. Al cobrar la venta por correo, la página enseña lo que has ganado junto a lo que esperaba el plan. Pulsa una fila para ver sus compras y ventas.
+
+- **Cuánto cuenta:** hasta lo que pedía el plan. Si pedía 600 y compras 800, los otros 200 quedan fuera.
+- **Al vender:** cuenta primero lo del plan, empezando por la compra más antigua, aunque también farmees ese objeto.
+- **Lo fabricado:** la venta descuenta los materiales según la receta. Los del vendedor van a su precio; los que ya tenías salen aparte, con su valor.
+- **Material que piden varias propuestas:** lo paga la que se vende. Mientras tanto se reparte según lo que pide cada una.
+- **No cuenta** los depósitos perdidos (el juego no los apunta) ni las compras anteriores al 17/12/2026.
+
+Necesita `--archive`: lo que pide cada plan y una copia del libro se guardan en `work/archivo.sqlite`.
 
 ## catalog.json
 

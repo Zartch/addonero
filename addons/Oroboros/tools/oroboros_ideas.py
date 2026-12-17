@@ -18,6 +18,8 @@ import statistics
 import time
 from collections import defaultdict
 
+import oroboros_auditoria
+
 AH_CUT = 0.05
 RISK_FACTOR = {"bajo": 1.0, "medio": 0.7, "alto": 0.45}
 LABEL = {"despensa": "Despensa", "rebote": "Rebote", "semanal": "Ciclo semanal", "sequia": "Oferta que se seca",
@@ -589,7 +591,9 @@ def build_ideas(data, budget, buyer, storages, route_buys, skip_items, horizon_h
             lines.append(f"HOLD {c['item']} {qty} {int(c['target'])} {int(c['stop'])} {due} {int(round(c['entry']))}"
                          f"   # apuesta: {c['name']}")
     for c in ideas:
-        c.pop("tree", None)
+        tree = c.pop("tree", None)
+        if tree and c["included"]:          # lo que gasta cada unidad, para la auditoría
+            c["per"] = oroboros_auditoria.leaves([{**tree, "item": c["item"], "per_craft": 1}])
 
     gen = time.strftime("%d/%m %H:%M", time.localtime(data.now))
     for ck, tail in tails.items():
