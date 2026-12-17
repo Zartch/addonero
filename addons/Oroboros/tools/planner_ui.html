@@ -525,6 +525,21 @@ function compareHTML(o) {
   return `<h3>Comprando en ${esc(home)} o en Aguasnegras</h3><div class="cmp">${cmpBlock(home, h)}${cmpBlock("Aguasnegras", an)}</div>
     ${a ? '<p class="sub">Aguasnegras es solo para comparar: no cuenta el viaje (7:20 y 11s 34c) ni entra en la ruta. Comisión del 15 % y depósito ×5.</p>' : ""}`;
 }
+// Maestro cocinero: lo que deja la cocina con 0 a 5 puntos del talento (tools/oroboros_cocina.py)
+function cocinaHTML() {
+  const c = PLAN.cocina;
+  if (!c) return "";
+  const rows = c.rows.map(r => `<tr><td><b>${r.points}</b>${r.points === c.now ? ' <span class="pill good">los que tienes</span>' : ""}</td>
+      <td class="n">${money(r.known.profit)}</td><td class="n">${fmtN(r.known.n)}</td><td class="n">${money(r.all.profit)}</td><td class="n">${fmtN(r.all.n)}</td></tr>`).join("");
+  const gains = c.gains.map(g => `<tr><td><b>${esc(g.name)}</b>${g.sure ? "" : '<div class="sub">sin confirmar: no es comida</div>'}</td>
+      <td>${g.learned ? "sí" : "no"}</td><td class="n">${g.from}</td><td class="n">${money(g.p0, { color: true })}</td>
+      <td class="n">${money(g.p5, { color: true })}</td><td class="n">${money(g.total5, { color: true })}</td><td>${g.conf ? confPill(g.conf) : "—"}</td></tr>`).join("");
+  return `<div class="panel"><header><h2>Maestro cocinero: con y sin el talento</h2><span class="sub">Cocina de ${esc(short(c.char))} · cada punto, un 10 % de sacar un resultado extra</span></header>
+    <p class="sub">Ganancia en ${c.horizon_h} h. Es un techo: suma las recetas como si no compartieran materiales, y «todas» no descuenta lo que cuesta aprenderlas.</p>
+    <div class="tablewrap"><table><thead><tr><th>Puntos</th><th class="n">Con las que sabes</th><th class="n">Recetas</th><th class="n">Con todas</th><th class="n">Recetas</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${gains ? `<h3>Recetas que solo compensan con el talento</h3>
+    <div class="tablewrap"><table><thead><tr><th>Receta</th><th>La sabes</th><th class="n">Desde (puntos)</th><th class="n">Gana con 0</th><th class="n">Gana con 5</th><th class="n">Total con 5</th><th>Confianza</th></tr></thead><tbody>${gains}</tbody></table></div>` : ""}</div>`;
+}
 function renderRecetas() {
   const rows = PLAN.opportunities;
   const body = rows.map((o, i) => {
@@ -549,7 +564,7 @@ function renderRecetas() {
   $("#v-recetas").innerHTML = `<div class="panel"><header><h2>Recetas que dan dinero</h2><span class="sub">Pulsa una fila para ver el porqué y el árbol de materiales</span></header>
     <div class="tablewrap"><table><thead><tr><th>Receta</th><th>Estado</th><th class="n">Uds</th><th class="n">Coste/u</th><th class="n">Venta/u</th><th class="n">Gana/u</th><th class="n">Margen</th><th class="n">Total</th><th class="n" title="Materiales comprados en Aguasnegras, por fabricación">Coste AN</th><th class="n" title="Comprando y vendiendo en Aguasnegras (15 % de comisión y depósito ×5), por fabricación; sin el viaje">Gana AN</th><th>Confianza</th><th>14 días</th></tr></thead><tbody>${body}</tbody></table></div></div>
     <div class="panel"><header><h2>Recetas que sabes y no compensan</h2></header>
-    <div class="tablewrap"><table><thead><tr><th>Receta</th><th class="n">Coste/u</th><th class="n">Venta neta/u</th><th class="n">Resultado/u</th><th>Motivo</th></tr></thead><tbody>${bad}</tbody></table></div></div>`;
+    <div class="tablewrap"><table><thead><tr><th>Receta</th><th class="n">Coste/u</th><th class="n">Venta neta/u</th><th class="n">Resultado/u</th><th>Motivo</th></tr></thead><tbody>${bad}</tbody></table></div></div>${cocinaHTML()}`;
   $("#v-recetas").querySelectorAll("tr.click").forEach(tr => tr.onclick = () => {
     const k = tr.dataset.k; openRows.has(k) ? openRows.delete(k) : openRows.add(k); renderRecetas();
   });

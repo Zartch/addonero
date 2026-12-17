@@ -291,6 +291,14 @@ Diseño en `docs/planes/2026-11-28-ventas-y-aguasnegras.md` y plan en `docs/plan
 2. Con unos días de fotos, mirar en el Inicio del panel cuánto de lo que desaparece es reventa, y si la rotación de la casa baja de 1 al día. Si no baja, la reventa se queda corta (recolocaciones con otra cantidad) y habrá que afinarla.
 3. En el juego: la comisión (15 %) y el depósito (×5) de Aguasnegras, y que lo vendido allí llega por correo.
 
+## Fases 10 a 12: cocina, auditoría y eventos (17/12)
+
+Una cada vez, en este orden: la auditoría va antes que los eventos porque dirá si las compras para eventos aciertan.
+
+- **Fase 10: Maestro cocinero.** ⏳ Diseño en `docs/planes/2026-12-17-maestro-cocinero.md`. Hecho cuando la página y el panel de recetas del juego enseñen lo que deja la cocina con 0 a 5 puntos del talento.
+- **Fase 11: auditoría de compras.** Sin diseñar. Hecho cuando cada compra tenga su porqué y se vea la ganancia real, siguiendo los materiales hasta lo que se fabrica con ellos. Punto de partida (17/12): 83 compras y 147 ventas en el libro, pero solo 5 de los 43 objetos comprados salen también como vendidos.
+- **Fase 12: eventos.** Sin diseñar. Hecho cuando haya un calendario de eventos de Forever con los objetos que pide cada uno y el plan avise de qué comprar semanas antes. Caso medido (Festival de Invierno, Alianza, precio más bajo): el Huevo pequeño pasó de 0,3 platas a finales de noviembre a 4,5 el 15/12, día de apertura, y a 1,2 el 17/12. Recoge el punto 5 de «Inversión en materiales».
+
 ## Ideas para después (fuera de estas fases)
 
 - Apuntar en el libro las subastas propias que caducan o se cancelan (correo de «subasta caducada»), para medir cuántas da por vendidas la estimación de la API.
