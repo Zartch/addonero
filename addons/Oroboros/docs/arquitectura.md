@@ -78,6 +78,14 @@ Objetivo: ganar oro en **WoW Forever** con un addon de subasta + un planificador
 - Estados: objetivo (precio ≥ objetivo), stop (precio ≤ stop), vencida (fecha pasada), espera, cerrada. Objetivo, stop y vencida-en-beneficio añaden un `SELL` a la ruta (mínimo: precio de hoy × 0,92; × 0,85 en stop).
 - No se propone una idea nueva sobre un objeto con apuesta abierta.
 
+## Eventos (`tools/oroboros_eventos.py`, `tools/oroboros_noticias.py`)
+
+- Lo que sube un objeto en un evento se mide en `daily` cada vez que se hace el plan; no se guarda. Cada Feria que pasa afina la siguiente sin tocar nada.
+- Siempre se divide por la subida del mercado entero en los mismos días: sin eso, una semana de inflación parece un evento.
+- El objetivo parte del precio de hoy, no de la mediana de 14 días, porque un evento mensual la deja inflada.
+- Noticias y movimientos no entran en el plan. Los movimientos se probaron como señal de compra y no sirven.
+- El canal de noticias es texto de fuera: se rechaza si trae DOCTYPE o pesa más de 2 MB, y solo se guardan enlaces https de Blizzard y Warcraft Tavern.
+
 ## Auditoría de planes (`tools/oroboros_auditoria.py`)
 - Dos tablas en el archivo: `trades` (copia del libro, que en el juego solo guarda 2.000 líneas) y `plans` (lo que pedía cada plan, en JSON). El resultado no se guarda: se recalcula entero cada vez, así que repetirlo no duplica nada.
 - `known_t` es hasta cuándo conocía el plan tus compras. El panel regenera el plan cada hora sin saber lo de la sesión y vuelve a pedir lo mismo: lo comprado después de `known_t` descuenta de lo que pide.

@@ -24,6 +24,7 @@ from collections import defaultdict
 
 import oroboros_auditoria
 import oroboros_cocina
+import oroboros_eventos
 import oroboros_ideas
 import oroboros_hours
 from oroboros_cebos import FLOOR_SHARE, depth_floor   # el precio con volumen vive con la regla de cebos
@@ -295,6 +296,16 @@ class Data:
         self.today = time.strftime("%Y-%m-%d", time.localtime(self.now))
         self._stats = {}
         self._src = {}
+        # lo que subió cada objeto las veces que ya ha habido cada evento, y lo que sube ahora sin saber por qué
+        self.event_memory, self.moves = {}, {"rows": [], "day": None}
+        if archive and os.path.exists(archive) and self.market:
+            acon = sqlite3.connect(archive, timeout=30)
+            try:
+                self.event_memory = oroboros_eventos.learn(acon, self.market, self.catalog, self.today)
+                self.moves = oroboros_eventos.moves(acon, self.market, self.today, self.name, self.variants, self.catalog)
+            except sqlite3.OperationalError:
+                pass                                    # archivo de una versión anterior
+            acon.close()
 
     def name(self, item_id):
         it = self.items.get(item_id)
@@ -2047,6 +2058,9 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         items_used.add(c["item"])
     for p in portfolio["positions"]:
         items_used.add(p["item"])
+    eventos = {**oroboros_eventos.calendar(data, ideas["ideas"]), "moves": data.moves}
+    for e in eventos["next"] + eventos["past"] + [data.moves]:      # su ficha, en la pestaña Mercado
+        items_used |= {x["id"] for x in e.get("items", e.get("rows")) if data.history.get(x["id"])}
     items = {}
     for i in items_used:
         st = data.stats(i)
@@ -2077,6 +2091,7 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         "learn": learn,
         "cocina": oroboros_cocina.compare(data, horizon_h),
         "ideas": ideas,
+        "eventos": eventos,
         "neutral": neutral,
         "farm_rate": farm_summary(data),
         "portfolio": portfolio,
