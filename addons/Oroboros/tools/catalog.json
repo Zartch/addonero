@@ -286,9 +286,18 @@
         ]
       ],
       "items": [
-        7912
+        7912,
+        14048,
+        4625,
+        2604,
+        14341,
+        9060,
+        9061,
+        10560,
+        10561,
+        18631
       ],
-      "note": "La base de datos del cliente lista la Piedra sólida entre sus objetos, sin decir para qué. Falta investigar los trajes y los fuegos artificiales.",
+      "note": "Sin medir. Vestido de fiesta (Sastrería 205): madejas de paño rúnico, Flor de Fuego, tinte rojo e hilo rúnico. Lanzadores de fuegos artificiales (Ingeniería 225 y 275): cilindros y envolturas de mitril, combustible de cohete, disparadores y transformador. Las recetas salen de ProfessionDB y las da Fariel Starsong. Los cohetes de la misión los vende un vendedor del festival. La Piedra sólida la lista ForeverDB, sin decir para qué.",
       "source": "https://foreverdb.net/events/lunar-festival",
       "verified": false
     },

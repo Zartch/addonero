@@ -302,7 +302,7 @@ Una cada vez, en este orden: la auditoría va antes que los eventos porque dirá
   - Comprobado con el libro real y planes inventados para esas fechas: las seis arcanitas del 4 al 17/12 salen con su ganancia exacta (la del 13/12, 14g 50s). El registro de verdad empieza vacío.
 - **Fase 12: eventos.** ✅ Hecha fuera del juego (17/12). Diseño en `docs/planes/2026-12-17-eventos.md`. Calendario con lo que subió cada objeto la última vez (puede proponer compras), avisos de Blizzard en Inicio y lista de lo que sube en las dos facciones a la vez (los dos últimos solo avisan). Recoge el punto 5 de «Inversión en materiales».
   - Con los datos del 17/12 propone una compra para la Feria del 4/1: 20 Piedras de pulir densas a 16 platas, con objetivo de 26,6.
-  - Por comprobar: si acierta en la Feria de enero, y qué objetos piden el Festival Lunar (2/2) y el Jardín Noble (29/3).
+  - Por comprobar: si acierta en la Feria de enero, cuánto suben los materiales del Festival Lunar (2/2) y qué pide el Jardín Noble (29/3).
 
 ## Ideas para después (fuera de estas fases)
 
