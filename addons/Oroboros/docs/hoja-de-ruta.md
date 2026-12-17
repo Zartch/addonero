@@ -295,7 +295,9 @@ Diseño en `docs/planes/2026-11-28-ventas-y-aguasnegras.md` y plan en `docs/plan
 
 Una cada vez, en este orden: la auditoría va antes que los eventos porque dirá si las compras para eventos aciertan.
 
-- **Fase 10: Maestro cocinero.** ⏳ Diseño en `docs/planes/2026-12-17-maestro-cocinero.md`. Hecho cuando la página y el panel de recetas del juego enseñen lo que deja la cocina con 0 a 5 puntos del talento.
+- **Fase 10: Maestro cocinero.** ✅ Hecho fuera del juego (17/12). Diseño en `docs/planes/2026-12-17-maestro-cocinero.md`. La página («Qué ganas y por qué», al final) y el panel de recetas del juego enseñan lo que deja la cocina con 0 a 5 puntos del talento; `/oro cocinero <0-5>` apunta los que tienes.
+  - Con los datos del 17/12 (techo en 48 h, 0 → 5 puntos): de 1 a 23 oro con las recetas que sabe Zartch, y de 29 a 249 con todas. La mitad de esos 23 sale de una sola receta de confianza baja (Estofado de marisco salobre).
+  - Por comprobar en el juego: que la línea se ve bien en el panel, y si el talento vale para las hogueras y el Horno de hierro.
 - **Fase 11: auditoría de compras.** Sin diseñar. Hecho cuando cada compra tenga su porqué y se vea la ganancia real, siguiendo los materiales hasta lo que se fabrica con ellos. Punto de partida (17/12): 83 compras y 147 ventas en el libro, pero solo 5 de los 43 objetos comprados salen también como vendidos.
 - **Fase 12: eventos.** Sin diseñar. Hecho cuando haya un calendario de eventos de Forever con los objetos que pide cada uno y el plan avise de qué comprar semanas antes. Caso medido (Festival de Invierno, Alianza, precio más bajo): el Huevo pequeño pasó de 0,3 platas a finales de noviembre a 4,5 el 15/12, día de apertura, y a 1,2 el 17/12. Recoge el punto 5 de «Inversión en materiales».
 

@@ -3566,6 +3566,26 @@ _k0, _k5 = _pc0["game_recipes"][9001]["cook"], _pc5["game_recipes"][9001]["cook"
 check((_k0["now"], _k5["now"]) == (0, 5) and abs(_k0["p5"] - _pp[5]["profit"]) < 1e-9 and _k0["p0"] < _k0["p1"] < _k0["p5"]
       and _k0["sure"] is True and "cook" not in _pc0["game_recipes"][9002],
       f"cocinero: Recetas.lua lleva lo que gana con 0, 1 y 5 puntos, solo en cocina ({_k0})")
+# en el juego: la línea del panel y el comando que apunta los puntos
+_side = lua.eval("""function(now, sure) return OROTEST_RP.SideText({ parts = {}, cost = 10, sell = 20, net = 19, profit = -166 },
+    { now = now, p0 = -166, p1 = -67, p5 = 327, sure = sure }) end""")
+lua.globals().OROTEST_RP = ns.RecipePanel
+_l0, _l1, _l5, _lh = _side(0, True), _side(1, True), _side(5, True), _side(0, False)
+check("Con Maestro cocinero: 1 punto" in _l0 and "5 puntos" in _l0 and "sin confirmar" not in _l0 and "sin confirmar" in _lh,
+      f"cocinero en el juego: sin puntos, lo que ganarías con 1 y con 5 ({_l0!r})")
+check("Maestro cocinero (tienes 1)" in _l1 and "sin él" in _l1 and "5 puntos" in _l1 and "sin él" in _l5 and "5 puntos" not in _l5,
+      f"cocinero en el juego: con puntos, compara con no tenerlos ({_l1!r})")
+check("cocinero" not in lua.eval("OROTEST_RP.SideText({ parts = {}, cost = 10, sell = 20, net = 19, profit = 9 })"),
+      "cocinero en el juego: con un Recetas.lua antiguo o sin ser cocina, el panel sale como siempre")
+lua.execute("OROTEST_RP = nil")
+_key = "cocinero:" + ns.CharKey()
+G.SlashCmdList.OROBOROS("cocinero 3")
+check(G.OroborosDB.config[_key] == 3, "cocinero: /oro cocinero 3 apunta los puntos de este personaje")
+for _bad in ("cocinero 6", "cocinero -1", "cocinero 2.5", "cocinero hola", "cocinero"):
+    G.SlashCmdList.OROBOROS(_bad)
+check(G.OroborosDB.config[_key] == 3, "cocinero: fuera de 0 a 5 no cambia nada; sin número solo los dice")
+G.SlashCmdList.OROBOROS("cocinero 0")
+check(G.OroborosDB.config[_key] == 0, "cocinero: se puede volver a 0")
 check("PLAN.cocina" in _ui11 and "Maestro cocinero" in _ui11, "cocinero: la página tiene su bloque")
 
 

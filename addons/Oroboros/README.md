@@ -351,6 +351,7 @@ El tooltip de cada objeto muestra el precio guardado y qué personaje tuyo lo fa
 | `/oro prof` | Profesiones de todos tus personajes, con recetas aprendidas y vistas. |
 | `/oro quien <itemID o enlace>` | Qué personaje tuyo lo fabrica. |
 | `/oro banquero` | Marca o desmarca este personaje como banquero. |
+| `/oro cocinero <0-5>` | Apunta los puntos de este personaje en el talento de legado Maestro cocinero (10 % por punto de sacar un resultado extra). El plan los usa en las recetas de cocina. |
 | `/oro import` | Abre el cuadro para pegar una ruta. |
 | `/oro compras` | Últimas 10 compras y ventas registradas. |
 | `/oro stats` | Objetos conocidos y precios por mercado. |

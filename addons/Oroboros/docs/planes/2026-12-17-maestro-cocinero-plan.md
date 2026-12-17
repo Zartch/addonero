@@ -25,12 +25,12 @@ al cargar las recetas y al escribir el plan y `Recetas.lua`; `RecipePanel.lua` s
 
 ## Tareas
 
-- [ ] **1. Cálculo.** `tools/oroboros_cocina.py`: `BONUS = 0.10`, `MAX_POINTS = 5`, `NOT_FOOD` (ids de hogueras y horno),
+- [x] **1. Cálculo.** `tools/oroboros_cocina.py`: `BONUS = 0.10`, `MAX_POINTS = 5`, `NOT_FOOD` (ids de hogueras y horno),
   `is_cooking(data, r)`, `points(config, char)`, `with_points(r, n)`, `profits(data, r, horizon_h)` → 6 evaluaciones,
   `compare(data, horizon_h)` → `{"char", "now", "rows", "gains"}` o `None`. En `Data`: cada receta de cocina lleva
   `base_yield` y su `yield` con los puntos de su personaje. En `evaluate`: unidades enteras si hay puntos.
-- [ ] **2. Salida.** `plan["cocina"]`, bloque en la pestaña Recetas y `cook = {now, p0, p1, p5, sure}` en cada receta de
+- [x] **2. Salida.** `plan["cocina"]`, bloque en la pestaña Recetas y `cook = {now, p0, p1, p5, sure}` en cada receta de
   cocina de `Recetas.lua`.
-- [ ] **3. Juego.** Línea en `RP.SideText(c, cook)` solo en tu casa, y `/oro cocinero <0-5>`, que guarda
+- [x] **3. Juego.** Línea en `RP.SideText(c, cook)` solo en tu casa, y `/oro cocinero <0-5>`, que guarda
   `OroborosDB.config["cocinero:" .. ns.CharKey()]`.
-- [ ] **4. Cierre.** README, CLAUDE.md, hoja de ruta; prueba con los datos reales.
+- [x] **4. Cierre.** README, CLAUDE.md, hoja de ruta; prueba con los datos reales.
