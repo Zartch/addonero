@@ -173,7 +173,7 @@ Sustituye al reloj de la sección 5 (tiempo activo, `span`, huecos entre botines
 
 **Cómo se mide ahora** (`Oroboros/Farm.lua`, `OroborosDB.farm.visits`):
 - Al entrar en una zona se apunta la hora y al salir, otra. Entre medias, el tiempo se reparte por subzona. Cuenta todo: matar, recoger, descansar y moverse.
-- No cuenta el rato ausente (AFK), ni las mazmorras. Una visita sin botín (ciudad, de paso) no se guarda.
+- No cuenta el rato ausente (AFK). Una visita sin botín (ciudad, de paso) no se guarda. Las mazmorras se miden de otra forma (apartado siguiente).
 - Volver a la misma zona antes de 5 minutos, o un `/reload`, sigue la misma visita.
 - El botín se lee en `LOOT_READY` y en `LOOT_OPENED` (los addons de botín rápido vacían los huecos entre los dos), y solo se suma lo que no estaba contado. Si el mismo objeto viene en dos huecos, se juntan.
 - El juego guarda las últimas 150 visitas; el archivo, todas (`farm_visits`).
@@ -190,3 +190,32 @@ Sustituye al reloj de la sección 5 (tiempo activo, `span`, huecos entre botines
 **El lanzador** procesa al arrancar la sesión anterior si quedó pendiente (juego cerrado sin lanzador ni panel).
 
 Por validar en el juego: que `LOOT_READY` trae el origen del botín en Forever, que las visitas se abren y cierran bien al volar y con piedra de hogar, y que `UnitIsAFK` funciona.
+
+## Pasadas de mazmorra (19/12)
+
+Dentro de una instancia el juego oculta de qué criatura sale cada cosa (valores secretos), así que no se lee el botín. Una pasada es una visita con `inst = true` y zona «Nombre (mazmorra)»:
+- El tiempo va de la entrada a la salida. Un `/reload` dentro sigue la misma pasada.
+- El botín es lo que hay de más en bolsas y dinero al salir, respecto a la última foto tomada fuera. Lo gastado dentro (pociones, agua) no resta, y lo que vendas o compres fuera antes de entrar no cuenta.
+- Cada pasada es una visita. Reiniciar la mazmorra (`ResetInstances`, se apunta en `farm.instReset`) o tardar más de 30 minutos en volver empieza otra. Salir y volver a entrar sin reiniciarla (morir, vaciar bolsas) sigue la misma, y ese rato de fuera también cuenta.
+- Asomarse menos de un minuto sin botín no se guarda. Si al salir no se pueden leer las bolsas, queda solo el tiempo y se avisa en el chat.
+- Al salir, el chat dice los minutos de la pasada y lo que deja.
+
+En la página y en `/oro farmear` sale como una zona más. Como no hay muertes ni nodos, su valor va en la columna de lo recogido. El equipo se valora como el resto: precio de subasta si lo tiene y, si no, el del vendedor.
+
+Por validar en el juego: que `GetMoney` y la lectura de bolsas no son valores secretos al salir, que `GetInstanceInfo` da el nombre dentro, que la entrada y la salida llegan con `PLAYER_ENTERING_WORLD`, y que reiniciar desde el menú del retrato pasa por `ResetInstances`. No cuenta la reparación ni lo que gastes en agua.
+
+## Ruta de reaparición (21/12)
+
+Para sitios con competencia: en vez de dar la vuelta a ojo, ir a cada grupo de plantas y bichos cuando le toca volver a salir. Diseño en `docs/planes/2026-12-21-ruta-de-reaparicion.md`.
+
+- **Apuntes** (`Farm.lua`, `farm.picks`). Cada nodo recogido y cada criatura saqueada deja mapa, posición del jugador (de 0 a 1), hora, qué era y qué dio. Se guardan 14 días, 3.000 como mucho, y van a la tabla `farm_picks` del archivo. Sin posición no se apunta.
+- **Grupos** (`tools/oroboros_ruta.py`). Los nodos de GatherMate2 y los apuntes a menos de 80 yardas forman un grupo. Hierbas y minerales van en grupos aparte, y un apunte es de la profesión del nodo conocido más cercano. Los grupos de criaturas salen solo de los apuntes, y solo con las que por muerte dan lo que el ritmo de farmeo en un minuto.
+- **Valor de una pasada.** Con apuntes: lo recogido en el grupo entre el número de pasadas (recogidas a menos de 4 minutos son la misma). Sin apuntes: lo que da un nodo de ese tipo según AzerothCore, por los nodos que suele haber a la vez (el 30 %, o lo que salga de los grupos con datos).
+- **Reaparición.** Cada hueco entre dos pasadas propias con botín es un máximo; se propone el segundo más corto, con tres huecos como mínimo. Si no, la mediana del mapa, y si tampoco, 10 minutos los nodos y 6 las criaturas. En el mapa, un tiempo supuesto lleva «~» delante.
+- **Tamaño del mapa.** El addon guarda el del juego (`farm.mapSize`). Mientras no lo haya, se supone una zona de 3.500 por 2.333 yardas.
+- **En el juego** (`Ruta.lua`, `/oro ruta`). Cada grupo guarda la hora de la última recogida. Llegar a menos de 40 yardas del centro y alejarse más de 100 sin recoger nada lo marca como vacío; `/oro ruta vacio` y el botón «Vacío» hacen lo mismo a mano. Las marcas duran 2 horas y sobreviven a un `/reload`.
+- **Siguiente parada.** Cada grupo puntúa su valor por la probabilidad de que esté (sube de 0 a 1 hasta su reaparición; 0,6 si no se ha tocado) entre los segundos de viaje y de parada. Se encadenan 5. Se recalcula al recoger, al marcar vacío y cada 2 segundos.
+- **Viaje.** A pie (7 yardas por segundo) o montando (3 segundos más la distancia a la velocidad que el addon te ha visto montado; hasta entonces, 11,2), lo que sea más rápido.
+- **Dibujo.** Aviso movible con la parada, la distancia, el tiempo y la probabilidad. En el mapa grande: grupos en dorado si tienen datos tuyos y en gris si solo son de GatherMate2, borde verde si ya toca, el tiempo que falta, la vuelta base en línea fina y las paradas siguientes en línea gruesa. En el minimapa, una marca en la siguiente parada.
+
+Cambios al construirlo: el vacío automático al pasar por un grupo sin recoger (para no tener que tocar nada), hierbas y minerales en grupos aparte, y solo van al juego los mapas visitados o propuestos (con todos, `Farmeo.lua` pesaba medio mega; así, unos 350 KB). La vuelta base mezcla hierbas y minerales: a quien solo tiene una profesión se le dibuja saltando los grupos que no le sirven.

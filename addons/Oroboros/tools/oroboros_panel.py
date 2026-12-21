@@ -34,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import oroboros_api as API  # noqa: E402
+import oroboros_noticias  # noqa: E402
 
 DEFAULT_PORT = 8737
 DEFAULT_WORK = os.path.join(HERE, "..", "work")
@@ -161,7 +162,11 @@ def inicio(con, state, work_dir, sv_path=None, now=None, top=5):
         gangas = API.bargains(con, houses[0]["house"], now=now) if houses else {"t": None, "items": []}
     except sqlite3.OperationalError:
         gangas = {"t": None, "items": []}
-    return {"now": now, "api": api, "game": game, "plan": plan, "top": topd, "bargains": gangas}
+    try:
+        news = oroboros_noticias.status(con)
+    except sqlite3.OperationalError:                   # archivo sin la tabla: aún no se ha leído el canal
+        news = {"items": [], "ok_t": None}
+    return {"now": now, "api": api, "game": game, "plan": plan, "top": topd, "bargains": gangas, "news": news}
 
 
 def buscar(con, q, limit=40):
@@ -424,10 +429,11 @@ def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None
 # Descarga cada hora, en un hilo
 # ----------------------------------------------------------------------
 class Worker(threading.Thread):
-    def __init__(self, work_dir, client, houses, realm, sv_path=None, resumen=None, log=_log):
+    def __init__(self, work_dir, client, houses, realm, sv_path=None, resumen=None, log=_log, news=None):
         super().__init__(daemon=True)
         self.work_dir, self.client, self.houses, self.realm = work_dir, client, houses, realm
         self.sv_path, self.resumen, self.log = sv_path, resumen, log
+        self.news = news              # lee los avisos de Blizzard; None, sin ellos (las pruebas no usan la red)
         self.archive = os.path.join(work_dir, "archivo.sqlite")
         self.plan_db = os.path.join(work_dir, "oroboros.sqlite")
         self.wake_ev, self.stop_ev = threading.Event(), threading.Event()
@@ -442,9 +448,11 @@ class Worker(threading.Thread):
         self.wake_ev.set()
 
     def step(self):
-        """Una vuelta: descarga, mantenimiento y, si hay foto nueva, plan y Resumen.lua."""
+        """Una vuelta: noticias, descarga, mantenimiento y, si hay foto nueva, plan y Resumen.lua."""
         self.state["busy"] = True
         try:
+            if self.news:
+                self.news(self.archive, log=self.log)      # no lanza errores: si falla, lo demás sigue
             res = API.run_once(self.archive, self.client, self.houses, self.realm, log=self.log)
             API.maintenance(self.archive, self.client, log=self.log, plan_db=self.plan_db)
             if any(r["status"] == "nueva" for r in res):
@@ -537,7 +545,8 @@ def main():
         sv = find_file(a.find)
     creds = API.load_creds(work)
     client = API.Client(creds, cache_dir=os.path.join(work, "api")) if creds else None
-    worker = Worker(work, client, [int(x) for x in a.casas.split(",") if x.strip()], a.reino, sv_path=sv)
+    worker = Worker(work, client, [int(x) for x in a.casas.split(",") if x.strip()], a.reino, sv_path=sv,
+                    news=oroboros_noticias.update)
     worker.state["on_stop"] = worker.stop
     srv = make_server(work, a.port, worker.state, worker.wake, sv_path=sv)
     worker.start()

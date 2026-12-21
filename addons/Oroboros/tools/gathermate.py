@@ -10,6 +10,7 @@ import re
 KINDS = {"herb": "HerbalismData.lua", "mine": "MiningData.lua"}
 MAP_RE = re.compile(r"^\s*\[(\d+)\]\s*=\s*\{")
 NODE_RE = re.compile(r"^\s*\[\d+\]\s*=\s*(\d+)\s*,")
+POINT_RE = re.compile(r"^\s*\[(\d+)\]\s*=\s*(\d+)\s*,")
 NAME_RE = re.compile(r'^\s*\["([^"]+)"\]\s*=\s*(?:(\d+)|\{\s*$)')
 ID_RE = re.compile(r"^\s*id\s*=\s*(\d+)")
 
@@ -68,5 +69,30 @@ def load(base):
                     m = MAP_RE.match(line)
                     if m:
                         cur = maps.setdefault(int(m.group(1)), {})
+        out[kind] = maps
+    return out
+
+
+def decode(coord):
+    """Clave de un nodo de GatherMate2 → (x, y) de 0 a 1 dentro del mapa (GatherMate:DecodeLoc)."""
+    return coord // 1000000 / 10000, coord % 1000000 // 100 / 10000
+
+
+def load_points(base):
+    """{"herb": {uiMapID: [(x, y, tipo)]}, "mine": {...}} con la posición de cada nodo (para la ruta, oroboros_ruta.py)."""
+    out = {}
+    for kind, fname in KINDS.items():
+        maps, cur = {}, None
+        path = os.path.join(base, "GatherMate2_Data", "Forever", fname)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = POINT_RE.match(line)
+                    if m and cur is not None:
+                        cur.append(decode(int(m.group(1))) + (int(m.group(2)),))
+                        continue
+                    m = MAP_RE.match(line)
+                    if m:
+                        cur = maps.setdefault(int(m.group(1)), [])
         out[kind] = maps
     return out

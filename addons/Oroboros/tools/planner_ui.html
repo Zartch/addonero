@@ -232,6 +232,7 @@ input[type="search"], input[type="text"], input[type="number"], select { font: i
   <section class="view" id="v-transformar"></section>
   <section class="view" id="v-aprender"></section>
   <section class="view" id="v-ideas"></section>
+  <section class="view" id="v-eventos"></section>
   <section class="view" id="v-cartera"></section>
   <section class="view" id="v-inventario"></section>
   <section class="view" id="v-mercado"></section>
@@ -251,7 +252,7 @@ const PANEL = /*__PANEL__*/false;
 const API_VIEWS = [["subasta", "Subasta"], ["ventas", "Ventas"], ["cebos", "Cebos"]];
 const VIEWS = (PANEL ? [["inicio", "Inicio"]].concat(API_VIEWS) : []).concat(PLAN ? [
   ["resumen", "Resumen"], ["ruta", "Ruta"], ["recetas", "Qué ganas y por qué"],
-  ["transformar", "Transformaciones"], ["aprender", "Qué aprender"], ["ideas", "Ideas"], ["cartera", "Cartera"], ["inventario", "Qué tienes"], ["mercado", "Mercado"], ["horas", "Horas"], ["farmear", "Farmear"],
+  ["transformar", "Transformaciones"], ["aprender", "Qué aprender"], ["ideas", "Ideas"], ["eventos", "Eventos"], ["cartera", "Cartera"], ["inventario", "Qué tienes"], ["mercado", "Mercado"], ["horas", "Horas"], ["farmear", "Farmear"],
 ] : []).concat(PANEL ? [] : API_VIEWS);
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -714,6 +715,40 @@ function renderIdeas() {
   };
 }
 
+// --- Eventos: lo que viene, lo que pasó la última vez y lo que sube sin saber por qué (tools/oroboros_eventos.py) ---
+const evDay = d => new Date(d + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
+const safeLink = (url, txt) => /^https:\/\//.test(url || "") ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${txt}</a>` : "";
+const riseTxt = r => r >= 2 ? `×${r.toFixed(1)}` : `${r >= 1 ? "+" : "−"}${Math.abs(Math.round((r - 1) * 100))} %`;
+function renderEventos() {
+  const E = PLAN.eventos, el = $("#v-eventos");
+  if (!E) { el.innerHTML = '<div class="panel"><p class="sub">Este plan es de antes de los eventos: se llena con el siguiente.</p></div>'; return; }
+  const nameTd = x => `<td><a href="#mercado" data-ev="${x.id}">${esc(x.name)}</a></td>`;
+  const when = e => !e.start ? `<span class="pill mute">${esc(e.when || "sin fecha")}</span>`
+    : e.days > 0 ? `<span class="pill gold">faltan ${e.days} ${e.days === 1 ? "día" : "días"}</span>` : '<span class="pill good">en marcha</span>';
+  const verdict = x => x.in_plan ? '<span class="pill good">en las apuestas</span>'
+    : x.rise === null ? '<span class="pill mute">sin medir</span>'
+    : x.rise >= E.min_rise ? '<span class="pill info">subió</span>' : '<span class="pill mute">no subió</span>';
+  const next = E.next.map(e => `<div class="panel"><header><h2>${esc(e.name)}</h2>${when(e)}</header>
+      <p class="lead">${e.start ? `${evDay(e.start)}${e.end ? ` – ${evDay(e.end)}` : ""}. ` : ""}${esc(e.note || "")} ${e.verified ? "" : "Sin comprobar. "}${safeLink(e.source, "Fuente")}</p>
+      ${e.items.length ? `<details${e.items.some(x => x.in_plan) ? " open" : ""}><summary>${e.items.length} ${e.items.length === 1 ? "objeto" : "objetos"}, con subida medida ${e.like.length ? "en diciembre" : "al empezar"}: ${e.items.filter(x => x.rise >= E.min_rise).length}</summary>
+        <div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Hoy</th><th class="n">Subida medida</th><th></th></tr></thead><tbody>${
+        e.items.map(x => `<tr>${nameTd(x)}<td class="n">${money(x.now)}</td><td class="n">${x.rise === null ? "—" : riseTxt(x.rise)}${x.times > 1 ? `<div class="sub">${x.times} veces</div>` : ""}</td><td>${verdict(x)}</td></tr>`).join("")}</tbody></table></div></details>`
+        : '<p class="sub">Todavía no se sabe qué objetos de la subasta mueve.</p>'}</div>`).join("");
+  const past = E.past.map(e => `<details><summary><b>${esc(e.name)}</b>, ${evDay(e.start)}: subieron ${e.up} de ${e.items.length}</summary>
+      <div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Antes</th><th class="n">Al empezar</th><th class="n">Subida</th><th class="n">Hoy</th></tr></thead><tbody>${
+      e.items.map(x => `<tr>${nameTd(x)}<td class="n">${money(x.base)}</td><td class="n">${money(x.open)}</td><td class="n">${riseTxt(x.rise)}</td><td class="n">${money(x.now)}</td></tr>`).join("")}</tbody></table></div></details>`).join("");
+  const M = E.moves || { rows: [] }, T = M.test;
+  const moves = M.rows.map(x => `<tr>${nameTd(x)}<td class="n">${money(x.base)}</td><td class="n">${money(x.now)}</td><td class="n">×${x.up.toFixed(1)}</td><td class="n">×${x.other_up.toFixed(1)}</td><td class="n">${fmtN(x.qty)}</td><td class="sub">${x.events.length ? esc(x.events.join(", ")) : "sin evento conocido"}</td></tr>`).join("");
+  el.innerHTML = `<div class="panel"><header><h2>Sube en las dos facciones a la vez</h2></header>
+      <p class="lead">Algo pasa con estos objetos: mira qué es antes de que se te pase. <b>No es una señal de compra</b>${T ? `: probado con tu archivo hasta el 17/12, de ${T.n} avisos ${T.won} habrían ganado más de un 10 % a los 5 días y ${T.lost} lo habrían perdido` : ""}.</p>
+      ${moves ? `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Semana anterior</th><th class="n">Últimos 3 días</th><th class="n">Tu casa</th><th class="n">La otra</th><th class="n">En venta</th><th>Puede ser por</th></tr></thead><tbody>${moves}</tbody></table></div>`
+        : `<p class="sub">${M.day ? "Hoy no hay ninguno." : "Hacen falta fotos recientes de las dos casas."}</p>`}</div>
+    <div class="panel"><header><h2>Lo que viene</h2></header><p class="lead">El plan solo propone comprar, en la pestaña <a href="#ideas">Ideas</a>, entre 35 y 3 días antes y si el objeto ya subió la última vez. Cuenta con la mitad de aquella subida.</p></div>
+    ${next || '<div class="panel"><p class="sub">Nada en los próximos meses.</p></div>'}
+    ${past ? `<div class="panel"><header><h2>Lo que pasó otras veces</h2></header><p class="lead">Lo más barato de cada día, antes y al empezar. A la subida ya se le ha quitado lo que subió el mercado entero.</p>${past}</div>` : ""}`;
+  el.querySelectorAll("[data-ev]").forEach(a => a.onclick = () => { mkItem = a.dataset.ev; });
+}
+
 const openAudit = new Set();
 function auditoriaHTML() {
   const A = PLAN.auditoria;
@@ -1082,6 +1117,11 @@ async function loadInicio() {
     : '<p class="sub">Las ventas que estima la API aún no se muestran aquí: hacen falta 3 días medidos con la regla nueva (las reventas y recolocaciones aparte) y que la casa no salga vendida entera más de una vez al día. Mientras tanto están en la pestaña Ventas.</p>';
   const mixes = a.houses.filter(h => h.mix && (h.mix.sold + h.mix.cancelled + h.mix.resold + h.mix.expired) > 0).map(h =>
     `<li><b>${esc(facTxt(h.faction))} ${h.house}</b>: ${fmtN(h.mix.sold)} vendidas · ${fmtN(h.mix.cancelled)} retiradas o recolocadas · ${fmtN(h.mix.resold)} reventas · ${fmtN(h.mix.expired)} caducadas</li>`).join("");
+  const news = d.news || { items: [] };
+  const newsList = news.items.length
+    ? `<ul class="why">${news.items.map(x => `<li title="${esc(x.text)}">${x.mark ? '<span class="pill gold">puede mover precios</span> ' : ""}${safeLink(x.link, esc(x.title)) || esc(x.title)} <span class="sub">${fmtT(x.t)}</span></li>`).join("")}</ul>
+       <p class="sub">En inglés, como los publica Blizzard. La marca solo mira las palabras del aviso: qué objetos mueve hay que leerlo. El canal guarda unos 3 días, así que con el panel cerrado más tiempo se pierden avisos.</p>`
+    : '<p class="sub">Aún no hay avisos: se leen con la próxima descarga.</p>';
   const bg = d.bargains || { items: [] };
   const bgList = bg.items.length
     ? `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Unidades</th><th class="n">Precio</th><th class="n">Habitual</th><th class="n">Descuento</th><th class="n">Diferencia</th></tr></thead><tbody>${bg.items.map(x => `<tr><td style="color:${qualTxt(x.quality)}">${esc(x.name)}</td><td class="n">${fmtN(x.qty)}</td><td class="n">${money(x.price)}</td><td class="n">${money(x.usual)}</td><td class="n">−${Math.round(x.discount * 100)} %</td><td class="n">${money(x.saving)}</td></tr>`).join("")}</tbody></table></div>
@@ -1109,6 +1149,7 @@ async function loadInicio() {
           <div class="tile"><span class="k">Inversión</span><span class="v">${money(p.investment)}</span></div>
           <div class="tile"><span class="k">Te sobra, a la venta</span><span class="v">${money(p.stock_sale)}</span><span class="s">bolsas y banco · plan ${fmtAgo(p.generated, now)}</span></div>
         </div>` : '<p class="sub">Aún no hay plan.</p>'}</div>
+        <div class="ini-sep" style="display:grid;gap:6px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3>Avisos de Blizzard sobre Forever</h3><span class="sub">${news.ok_t ? `leídos ${fmtAgo(news.ok_t, now)}` : ""}</span></div>${newsList}</div>
         <div class="ini-sep" style="display:grid;gap:6px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3>Gangas de la última foto</h3><span class="sub">${bg.t ? fmtAgo(bg.t, now) : ""}</span></div>${bgList}</div>
         <div class="ini-sep" style="display:grid;gap:6px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3>Lo más vendido en tu casa (24 h)</h3>${calTxt}</div>${topList}</div>
       </div>
@@ -1201,7 +1242,7 @@ async function renderCebos() {
   } catch (err) { el.innerHTML = `<div class="panel"><p class="sub">Error: ${esc(err.message)}</p></div>`; }
 }
 
-const RENDER = PLAN ? { resumen: renderResumen, ruta: renderRuta, recetas: renderRecetas, transformar: renderTransformar, aprender: renderAprender, ideas: renderIdeas, cartera: renderCartera, inventario: renderInventario, mercado: renderMercado, horas: renderHoras, farmear: renderFarmear } : {};
+const RENDER = PLAN ? { resumen: renderResumen, ruta: renderRuta, recetas: renderRecetas, transformar: renderTransformar, aprender: renderAprender, ideas: renderIdeas, eventos: renderEventos, cartera: renderCartera, inventario: renderInventario, mercado: renderMercado, horas: renderHoras, farmear: renderFarmear } : {};
 RENDER.subasta = renderSubasta; RENDER.ventas = renderVentas; RENDER.cebos = renderCebos; RENDER.inicio = renderInicio;
 function show() {
   const h = location.hash.replace("#", "");

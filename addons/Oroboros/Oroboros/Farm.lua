@@ -4,6 +4,11 @@
 -- OroborosDB.farm.visits = { { c, mk, zone, map, t0, t1, secs, kills, nodes, subs = { [subzona] =
 --     { secs, kills, nodes, copper, mobs = { [npc] = { kills, copper, items } }, items = { lo recogido } } } } }
 -- farm.mobs y farm.gather son del método anterior al 16/12 (sin entrada ni salida): ya no se tocan.
+-- farm.picks (21/12): dónde y cuándo fue cada nodo y cada criatura, para la ruta de reaparición (ver más abajo).
+-- Mazmorras (19/12): dentro no se puede saber de qué criatura sale cada cosa (valores secretos), así que una pasada
+-- es una visita con inst = true: el tiempo va de la entrada a la salida y el botín es lo que hay de más en bolsas y
+-- dinero al salir. Cada pasada es una visita: reiniciar la mazmorra (o tardar más de 30 min en volver) empieza otra;
+-- salir y volver a entrar sin reiniciarla (morir, vaciar bolsas) sigue la misma, y ese rato de fuera también cuenta.
 -- Una muerte = un cadáver de criatura que despojas. No se usa el registro de combate
 -- (COMBAT_LOG_EVENT_UNFILTERED): en la API de Midnight registrarlo es una acción reservada a Blizzard
 -- y el juego bloquea el addon. Lo que no suelta nada no cuenta como muerte.
@@ -27,8 +32,8 @@ local function split(s)
 end
 
 -- En mazmorras y bandas la API de Midnight devuelve «valores secretos» (GUID, nombres…) y operar con ellos da
--- error («attempt to perform string conversion on a secret string value»). El farmeo es de mundo abierto:
--- dentro de una instancia no se mide nada, y fuera se comprueba cada valor antes de tocarlo.
+-- error («attempt to perform string conversion on a secret string value»). Dentro de una instancia no se lee el
+-- botín ni el objetivo (solo el reloj, las bolsas y el dinero), y fuera se comprueba cada valor antes de tocarlo.
 local function secret(v) return issecretvalue and issecretvalue(v) or false end
 
 function Farm.InInstance()
@@ -86,14 +91,119 @@ function Farm.Touch()
     cur.t1, lastT = now, now
 end
 
--- Salida. Una visita sin botín (ciudad, de paso) no se guarda.
+-- Salida. Una visita sin botín (ciudad, de paso) no se guarda. La de una mazmorra se queda pendiente (con su
+-- foto de entrada) hasta que estés fuera: ahí se cuenta lo que has sacado.
 function Farm.Close()
     if not cur then return end
     Farm.Touch()
     local list = data().visits
-    if cur.kills + cur.nodes == 0 and list[#list] == cur then table.remove(list) end
+    if not cur.inst and cur.kills + cur.nodes == 0 and list[#list] == cur then table.remove(list) end
     cur, at, lastT = nil, nil, nil
 end
+
+----------------------------------------------------------------------
+-- Mazmorras: foto de bolsas y dinero al entrar y al salir
+----------------------------------------------------------------------
+local INST_MIN = 60         -- una pasada de menos de un minuto y sin botín (asomarse) no se guarda
+local INST_SAME = 1800      -- sin reiniciarla, volver antes de 30 min es la misma pasada
+local lastOut               -- última foto tomada fuera de una instancia: es la de entrada
+
+-- { money, items = { [id] = cantidad } }, o nil si el juego no deja leerlo ahora
+local function snap()
+    if not C_Container or not GetMoney then return nil end
+    local money = GetMoney()
+    if secret(money) or type(money) ~= "number" then return nil end
+    local items = {}
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+        for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            local id, n = info and info.itemID, info and info.stackCount or 1
+            if id then
+                if secret(id) or secret(n) then return nil end
+                items[id] = (items[id] or 0) + n
+            end
+        end
+    end
+    return { money = money, items = items }
+end
+
+local function instName()
+    local name = GetInstanceInfo and GetInstanceInfo() or nil
+    if secret(name) or type(name) ~= "string" or name == "" then name = GetZoneText and GetZoneText() or nil end
+    if secret(name) or type(name) ~= "string" or name == "" then return "Mazmorra sin nombre" end
+    return name .. " (mazmorra)"
+end
+
+-- Ya fuera: lo que hay de más respecto a la entrada es lo que dejó la pasada. Lo gastado (pociones) no resta.
+local function settle()
+    local list = data().visits
+    local v = list[#list]
+    if not v or not v.inst or not v.base or v.c ~= ns.CharKey() then return end
+    local base, now = v.base, snap()
+    v.base = nil
+    local got, coin = 0, 0
+    if now then
+        local s = subOf(v, v.zone)
+        for id, n in pairs(now.items) do
+            local d = n - (base.items[id] or 0)
+            if d > 0 then
+                s.items[id] = (s.items[id] or 0) + d
+                got = got + d
+                ns.DB.SetItemInfo(id)
+            end
+        end
+        coin = math.max(0, now.money - base.money)
+        s.copper = s.copper + coin
+        v.loot = (v.loot or 0) + got + coin
+    end
+    if (v.loot or 0) == 0 and v.secs < INST_MIN then table.remove(list) return end
+    if now then
+        local s, n = subOf(v, v.zone), 0
+        for _, q in pairs(s.items) do n = n + q end
+        ns.Print(("%s: pasada de %d min. Deja %s en monedas y %d objetos."):format(
+            v.zone, math.floor(v.secs / 60 + 0.5), ns.Coin(s.copper), n))
+    else
+        ns.Print(v.zone .. ": no he podido leer las bolsas al salir; de esta pasada solo queda el tiempo.")
+    end
+end
+
+local function openInst(zone)
+    local list, now, me = data().visits, time(), ns.CharKey()
+    local last = list[#list]
+    local same = last and last.inst and last.c == me
+    if same and last.base then
+        cur = last                  -- /reload dentro: la misma pasada
+    elseif same and last.zone == zone and (data().instReset or 0) < (last.t1 or 0)
+            and now - (last.t1 or 0) <= INST_SAME then
+        cur = last                  -- saliste y has vuelto sin reiniciarla: la misma pasada, y el rato de fuera cuenta
+        local gap = now - (last.t1 or now)
+        cur.secs = cur.secs + gap
+        local s = subOf(cur, cur.zone)
+        s.secs = s.secs + gap
+    else
+        cur = { c = me, mk = ns.MarketKey(), zone = zone, inst = true, t0 = now, t1 = now,
+                secs = 0, kills = 0, nodes = 0, subs = {} }
+        list[#list + 1] = cur
+        while #list > VISITS_MAX do table.remove(list, 1) end
+    end
+    cur.base = cur.base or lastOut or snap()
+    at, lastT = cur.zone, now
+end
+
+-- Reiniciar las mazmorras (menú del retrato o /script ResetInstances()) cierra la pasada: la siguiente entrada es otra
+if hooksecurefunc and ResetInstances then
+    hooksecurefunc("ResetInstances", function()
+        if OroborosDB then data().instReset = time() end
+    end)
+end
+
+-- Fuera de instancias, la foto se mantiene al día: vender o comprar antes de entrar no cuenta como botín
+local function keepOut()
+    if not OroborosDB or Farm.InInstance() then return end
+    lastOut = snap() or lastOut
+end
+ns.On("BAG_UPDATE_DELAYED", keepOut)
+ns.On("PLAYER_MONEY", keepOut)
 
 local function open(zone, map)
     local list, now, me = data().visits, time(), ns.CharKey()
@@ -112,7 +222,15 @@ end
 -- Dónde estás ahora: abre, sigue o cierra la visita
 function Farm.Here()
     if not OroborosDB then return end
-    if Farm.InInstance() then Farm.Close() return end
+    if Farm.InInstance() then
+        if cur and cur.inst then Farm.Touch() return end
+        Farm.Close()
+        openInst(instName())
+        return
+    end
+    if cur and cur.inst then Farm.Close() end
+    settle()
+    lastOut = snap() or lastOut
     local zone, sub, map = where()
     if secret(zone) or secret(sub) or zone == "" then return end     -- cargando
     if cur and cur.zone == zone then
@@ -159,6 +277,59 @@ local function mobOf(s, npc)
     return m
 end
 
+----------------------------------------------------------------------
+-- Apuntes para la ruta de reaparición (docs/planes/2026-12-21-ruta-de-reaparicion.md): dónde y cuándo se recoge cada
+-- nodo y se saquea cada criatura. farm.picks = { { t, m = mapa, x, y (0 a 1), k = "n" nodo | "k" criatura,
+-- id = objeto o criatura, c = personaje, cu = cobre, it = { [objeto] = cantidad } } }. La posición es la del
+-- jugador al saquear: para agrupar por cercanía basta.
+----------------------------------------------------------------------
+local PICKS_MAX = 3000
+local PICKS_DAYS = 14
+local pickOf, pickList = {}, {}     -- apunte de cada GUID ya visto en esta sesión
+
+-- Posición del jugador en su mapa, de 0 a 1 con 4 decimales; nil si el juego no la da
+function Farm.Position()
+    if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil end
+    local map = C_Map.GetBestMapForUnit("player")
+    if secret(map) or type(map) ~= "number" then return nil end
+    local pos = C_Map.GetPlayerMapPosition(map, "player")
+    if not pos then return nil end
+    local x, y = pos.x, pos.y
+    if pos.GetXY then x, y = pos:GetXY() end
+    if secret(x) or secret(y) or type(x) ~= "number" or type(y) ~= "number" or (x == 0 and y == 0) then return nil end
+    return map, math.floor(x * 10000 + 0.5) / 10000, math.floor(y * 10000 + 0.5) / 10000
+end
+
+-- Tamaño del mapa en yardas, si el juego lo da: fuera del juego hace falta para medir distancias
+local function mapSize(map)
+    local f = data()
+    f.mapSize = f.mapSize or {}
+    if f.mapSize[map] or not (C_Map and C_Map.GetMapWorldSize) then return end
+    local ok, w, h = pcall(C_Map.GetMapWorldSize, map)
+    if ok and type(w) == "number" and type(h) == "number" and not secret(w) and w > 0 and h > 0 then
+        f.mapSize[map] = { w = math.floor(w + 0.5), h = math.floor(h + 0.5) }
+    end
+end
+
+local function pick(guid, kind, id)
+    local p = pickOf[guid]
+    if p ~= nil then return p or nil end
+    pickList[#pickList + 1] = guid
+    if #pickList > SEEN_MAX then pickOf[table.remove(pickList, 1)] = nil end
+    local map, x, y = Farm.Position()
+    if not map then pickOf[guid] = false return nil end
+    local f, now = data(), time()
+    f.picks = f.picks or {}
+    local list = f.picks
+    while list[1] and (#list >= PICKS_MAX or (list[1].t or 0) < now - PICKS_DAYS * 86400) do table.remove(list, 1) end
+    p = { t = now, m = map, x = x, y = y, k = kind, id = id, c = ns.CharKey(), cu = 0, it = {} }
+    list[#list + 1] = p
+    pickOf[guid] = p
+    mapSize(map)
+    if ns.Ruta and ns.Ruta.OnPick then pcall(ns.Ruta.OnPick, p) end
+    return p
+end
+
 local function add(guid, id, qty)
     local npc = Farm.NpcFromGUID(guid)
     local node = not npc and guid:match("^GameObject")
@@ -166,6 +337,10 @@ local function add(guid, id, qty)
     local s = subOf(cur, at)
     local _, first = fresh(guid, 1)
     local n = fresh(guid .. ":" .. (id or "money"), qty)
+    local p = pick(guid, npc and "k" or "n", npc or tonumber(split(guid)[6]))
+    if p and n > 0 then
+        if id then p.it[id] = (p.it[id] or 0) + n else p.cu = p.cu + n end
+    end
     if npc then
         local m = mobOf(s, npc)
         if first then m.kills, s.kills, cur.kills = m.kills + 1, s.kills + 1, cur.kills + 1 end

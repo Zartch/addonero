@@ -129,10 +129,11 @@
         13463,
         13467,
         8846,
-        13468
+        13468,
+        12803
       ],
       "uplift": 1.3,
-      "note": "Barrow Deeps (10), Hyjal Summit (20) y Onyxia's Lair (40) abren a la vez el 9/12/2026, con reinicio semanal (hoja de ruta oficial). Qué consumibles pedirán y cuánto suben es una suposición. La Poción de sanación sublime (13446) ya no es de Alquimia: la hace Primeros auxilios."
+      "note": "Barrow Deeps (10), Hyjal Summit (20) y Onyxia's Lair (40) abren a la vez el 9/12/2026, con reinicio semanal (hoja de ruta oficial). Qué consumibles pedirán y cuánto suben es una suposición. La Poción de sanación sublime (13446) ya no es de Alquimia: la hace Primeros auxilios. La Esencia viva (12803) se añadió el 17/12 porque subió sin parar desde antes de la apertura; que sea por las bandas es una deducción."
     },
     {
       "name": "Apertura de las bandas: elixires (se acumulan)",
@@ -188,6 +189,167 @@
       ],
       "uplift": 1.5,
       "note": "Onyxia es un encuentro de fuego: la Poción de protección de Fuego superior suele ser la que más sube. El multiplicador es una suposición."
+    },
+    {
+      "name": "Canje de los mazos de la Luna Negra",
+      "date": "2026-12-10",
+      "items": [
+        19257,
+        19258,
+        19228,
+        19227,
+        19267,
+        19268,
+        19277,
+        19276
+      ],
+      "note": "Blizzard lo anunció el 9/12 y abrió el 10/12. Ya pasó: queda como ejemplo de lo que mueve una noticia.",
+      "source": "https://www.warcrafttavern.com/forever/news/darkmoon-decks-will-be-redeemable-tomorrow-in-wow-forever/",
+      "verified": true
+    },
+    {
+      "name": "Festival de Invierno",
+      "dates": [
+        [
+          "2026-12-15",
+          "2027-01-02"
+        ]
+      ],
+      "items": [
+        6889,
+        8150,
+        17194,
+        17196,
+        17202
+      ],
+      "note": "Galletas de jengibre (huevos pequeños y especias), ponche y una misión que pide sal de roca. Las especias y los espíritus los vende un vendedor del festival.",
+      "source": "https://www.warcrafttavern.com/forever/guides/feast-of-winter-veil/",
+      "verified": true
+    },
+    {
+      "name": "Feria de la Luna Negra",
+      "dates": [
+        [
+          "2026-12-07",
+          "2026-12-14"
+        ],
+        [
+          "2027-01-04",
+          "2027-01-11"
+        ],
+        [
+          "2027-02-08",
+          "2027-02-15"
+        ],
+        [
+          "2027-03-08",
+          "2027-03-15"
+        ],
+        [
+          "2027-04-05",
+          "2027-04-12"
+        ]
+      ],
+      "items": [
+        4363,
+        4375,
+        9313,
+        11590,
+        15994,
+        3240,
+        3486,
+        3835,
+        7945,
+        12644,
+        2309,
+        2314,
+        5739,
+        8185,
+        15564,
+        5134,
+        11407,
+        4582,
+        5117,
+        11404,
+        19933
+      ],
+      "note": "Se entregan a cambio de vales. La de enero sale en el calendario del cliente; las siguientes, de la regla «lunes después del primer sábado». La Piedra de pulir densa y el Complemento basto también se gastan en bandas: su subida de diciembre puede no ser de la Feria.",
+      "source": "https://www.warcrafttavern.com/forever/guides/darkmoon-faire/",
+      "verified": true
+    },
+    {
+      "name": "Festival Lunar",
+      "dates": [
+        [
+          "2027-02-02",
+          "2027-02-16"
+        ]
+      ],
+      "items": [
+        7912,
+        14048,
+        4625,
+        2604,
+        14341,
+        9060,
+        9061,
+        10560,
+        10561,
+        18631
+      ],
+      "note": "Sin medir. Vestido de fiesta (Sastrería 205): madejas de paño rúnico, Flor de Fuego, tinte rojo e hilo rúnico. Lanzadores de fuegos artificiales (Ingeniería 225 y 275): cilindros y envolturas de mitril, combustible de cohete, disparadores y transformador. Las recetas salen de ProfessionDB y las da Fariel Starsong. Los cohetes de la misión los vende un vendedor del festival. La Piedra sólida la lista ForeverDB, sin decir para qué.",
+      "source": "https://foreverdb.net/events/lunar-festival",
+      "verified": false
+    },
+    {
+      "name": "Modo Hardcore",
+      "dates": [
+        [
+          "2027-02-04"
+        ]
+      ],
+      "items": [],
+      "note": "Abre el 4/2 a las 23:00 GMT. Blizzard no dice si tendrá subasta propia. Puede llevarse jugadores durante unas semanas.",
+      "source": "https://news.blizzard.com/en-gb/article/24319210/the-world-of-warcraft-forever-hardcore-ruleset-goes-live-4-february",
+      "verified": true
+    },
+    {
+      "name": "Amor en el aire",
+      "dates": [
+        [
+          "2027-02-11",
+          "2027-02-16"
+        ]
+      ],
+      "items": [],
+      "note": "No se conoce ningún objeto de la subasta que pida.",
+      "source": "https://foreverdb.net/events/love-is-in-the-air",
+      "verified": true
+    },
+    {
+      "name": "Jardín Noble",
+      "dates": [
+        [
+          "2027-03-29"
+        ]
+      ],
+      "items": [],
+      "note": "Falta saber cuándo acaba y qué objetos pide.",
+      "source": "https://foreverdb.net/events/noblegarden",
+      "verified": true
+    },
+    {
+      "name": "Bandas nuevas",
+      "when": "primavera de 2027, sin día",
+      "items": [],
+      "like": [
+        "Apertura de las bandas: pociones y hierbas",
+        "Apertura de las bandas: elixires (se acumulan)",
+        "Apertura de las bandas: frascos"
+      ],
+      "note": "Una de 10 y otra de 20 jugadores, según la hoja de ruta oficial. Como referencia, lo que subió con las bandas de diciembre.",
+      "source": "https://blizzardwatch.com/2026/09/13/world-warcraft-forevers-roadmap-gives-us-ann-idea-expect-rest-2026-summer-2027/",
+      "verified": true
     }
   ],
   "recipes": {
