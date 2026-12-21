@@ -216,6 +216,7 @@ function GetLootSourceInfo(i) return unpack(LOOT[i].sources) end
 function UnitCanAttack() return TARGET and TARGET.attack or false end
 -- Midnight: dentro de instancias, valores secretos. En la simulación, los que estén en SECRETS.
 IN_INSTANCE = false
+function ResetInstances() end
 function IsInInstance() return IN_INSTANCE, IN_INSTANCE and "party" or "none" end
 SECRETS = {}
 function issecretvalue(v) return SECRETS[v] == true end

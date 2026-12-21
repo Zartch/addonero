@@ -1,4 +1,4 @@
-import os, subprocess, sys, sqlite3
+import os, re, subprocess, sys, sqlite3
 for _s in (sys.stdout, sys.stderr):      # consola de Windows en cp1252
     try:
         _s.reconfigure(encoding="utf-8", errors="replace")
@@ -13,7 +13,7 @@ CAT_TEST = os.path.join(ROOT, "tests", "catalogo_sintetico.json")
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(os.path.join(ROOT, "tests", "mock_wow.lua"), encoding="utf-8").read())
 ns = lua.eval("{}")
-for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "CebosPanel.lua", "Misiones.lua"]:
+for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Ruta.lua", "CebosPanel.lua", "Misiones.lua"]:
     chunk = lua.execute("return function(src, name) return assert(loadstring(src, name)) end")(
         open(os.path.join(ADDON, f), encoding="utf-8").read(), "@" + f)
     chunk("Oroboros", ns)
@@ -443,8 +443,157 @@ lua.execute('LOOT = { { type = 2, qty = 0, sources = { "Creature-0-1-0-1-7778-1"
 fire("LOOT_OPENED")
 check(lua.eval("OroborosDB.farm.npcs[7778]") is None and not any("error" in l for l in G.LOG.values()),
       "farmeo: con valores secretos no da error en el chat")
+# Pasadas de mazmorra: el botín es lo que hay de más en bolsas y dinero al salir; el tiempo, de la entrada a la salida
 FARM.Close()
-lua.execute('SECRETS = {}; SUBZONE = "Bosque X"; TARGET = nil; LOOT = {}; CLEU = {}; time = os.time')
+lua.execute("""SECRETS = {}; TARGET = nil; LOOT = {}; LOG = {}; _BAGS0, _MONEY0 = BAGS[0], MONEY
+GetInstanceInfo = function() return "Zul'Farrak" end
+BAGS[0] = { [1] = { itemID = 14047, stackCount = 5 }, [2] = { itemID = 858, stackCount = 3 } }; MONEY = 1000
+ZONE, SUBZONE = "Tanaris", "Tanaris" """)
+_at(200000); fire("ZONE_CHANGED_NEW_AREA")
+_n0 = len(_visits())
+_at(200100); lua.execute("IN_INSTANCE = true"); fire("PLAYER_LEAVING_WORLD"); fire("PLAYER_ENTERING_WORLD")
+_at(200400); fire("ZONE_CHANGED_INDOORS")
+lua.execute("BAGS[0][1].stackCount = 9; BAGS[0][2] = nil; BAGS[0][3] = { itemID = 9999, stackCount = 1 }; MONEY = 6000")
+fire("BAG_UPDATE_DELAYED"); fire("PLAYER_MONEY")
+_at(200700); fire("PLAYER_LEAVING_WORLD"); _at(200705); fire("PLAYER_ENTERING_WORLD")       # /reload dentro
+_at(200710); fire("PLAYER_LEAVING_WORLD"); lua.execute("IN_INSTANCE = false"); fire("PLAYER_ENTERING_WORLD")
+_i = [v for v in _visits() if v.inst][-1]
+_is = _i.subs["Zul'Farrak (mazmorra)"]
+check(_i.zone == "Zul'Farrak (mazmorra)" and _i.t0 == 200100 and _i.secs == 605 and _is.copper == 5000
+      and dict(_is["items"]) == {14047: 4, 9999: 1} and _i.base is None,
+      f"mazmorra: una pasada deja lo que hay de más en bolsas y dinero; lo gastado no resta y un /reload dentro la sigue ({_i.secs}, {_is.copper}, {dict(_is['items'])})")
+check(any("Zul'Farrak" in l and "5 objetos" in l for l in G.LOG.values()), "mazmorra: al salir dice lo que ha dejado la pasada")
+# vendes fuera y vuelves a entrar sin reiniciarla: la misma pasada, el rato de fuera cuenta y lo vendido no es botín
+lua.execute("BAGS[0][3] = nil; MONEY = 6800"); fire("BAG_UPDATE_DELAYED"); fire("PLAYER_MONEY")
+_at(200770); lua.execute("IN_INSTANCE = true"); fire("PLAYER_ENTERING_WORLD")
+lua.execute("MONEY = 7300"); _at(201070); lua.execute("IN_INSTANCE = false"); fire("PLAYER_ENTERING_WORLD")
+check(len([v for v in _visits() if v.inst]) == 1 and _i.secs == 605 + 60 + 300 and _is.copper == 5500
+      and dict(_is["items"]) == {14047: 4, 9999: 1} and _is.secs == _i.secs,
+      f"mazmorra: salir y volver sin reiniciarla es la misma pasada, con el rato de fuera ({_i.secs}, {_is.copper})")
+# la reinicias: la siguiente entrada es otra pasada, aunque sea al minuto
+_at(201100); lua.execute("ResetInstances()")
+_at(201130); lua.execute("IN_INSTANCE = true"); fire("PLAYER_ENTERING_WORLD")
+lua.execute("MONEY = 7500"); _at(201430); lua.execute("IN_INSTANCE = false"); fire("PLAYER_ENTERING_WORLD")
+_ir = [v for v in _visits() if v.inst]
+check(len(_ir) == 2 and _i.secs == 965 and _ir[1].t0 == 201130 and _ir[1].secs == 300
+      and _ir[1].subs["Zul'Farrak (mazmorra)"].copper == 200, f"mazmorra: reiniciarla empieza otra pasada ({len(_ir)}, {_ir[1].secs})")
+# sin reiniciarla pero pasados más de 30 min, también es otra
+_at(205000); lua.execute("IN_INSTANCE = true"); fire("PLAYER_ENTERING_WORLD")
+lua.execute("MONEY = 7600"); _at(205100); lua.execute("IN_INSTANCE = false"); fire("PLAYER_ENTERING_WORLD")
+check(len([v for v in _visits() if v.inst]) == 3 and _ir[1].secs == 300, "mazmorra: volver pasados 30 min es otra pasada")
+# más tarde es otra visita; asomarse medio minuto sin botín no se guarda; si el dinero es secreto, queda el tiempo y no hay error
+_at(210000); lua.execute("IN_INSTANCE = true"); fire("PLAYER_ENTERING_WORLD")
+_at(210030); lua.execute("IN_INSTANCE = false"); fire("PLAYER_ENTERING_WORLD")
+check(len([v for v in _visits() if v.inst]) == 3, "mazmorra: asomarse sin botín no se guarda")
+lua.execute("LOG = {}")
+_at(220000); lua.execute("IN_INSTANCE = true"); fire("PLAYER_ENTERING_WORLD")
+_at(220600); lua.execute("IN_INSTANCE = false; MONEY = 7777; SECRETS[7777] = true"); fire("PLAYER_ENTERING_WORLD")
+_i2 = [v for v in _visits() if v.inst][-1]
+check(_i2.t0 == 220000 and _i2.secs == 600 and _i2.base is None and not any("error" in l for l in G.LOG.values())
+      and any("no he podido leer" in l for l in G.LOG.values()), "mazmorra: sin poder leer las bolsas queda el tiempo y lo dice")
+lua.execute("SECRETS = {}; BAGS[0], MONEY = _BAGS0, _MONEY0; GetInstanceInfo = nil")
+fire("BAG_UPDATE_DELAYED")
+_farm_inst = [dict(c=v.c, mk="M", zone=v.zone, t0=v.t0, t1=v.t1, secs=v.secs, kills=0, nodes=0, inst=True,
+                   subs={k: dict(secs=b.secs, kills=0, nodes=0, copper=b.copper, items=dict(b["items"]), mobs={})
+                         for k, b in v.subs.items()}) for v in _visits() if v.inst]
+FARM.Close()
+lua.execute('SECRETS = {}; SUBZONE = "Bosque X"; ZONE = "Elwynn"; TARGET = nil; LOOT = {}; CLEU = {}; time = os.time')
+
+# Ruta de reaparición (fase 13): apuntes de dónde y cuándo, temporizadores por grupo y siguiente parada
+lua.execute("""FARM_T = 300000; time = function() return FARM_T end; OroborosDB.farm.picks = nil; WORLD.X, WORLD.Y = 105, 300
+C_Map.GetMapWorldSize = function() return 1000.4, 999.6 end""")
+fire("ZONE_CHANGED_NEW_AREA")
+_at(300010); _loot((2447, [(_go(901), 2)])); fire("LOOT_READY"); fire("LOOT_OPENED")
+_at(300020); _loot((2589, [(_cr(1234, 901), 1)]), (None, [(_cr(1234, 901), 30)])); fire("LOOT_OPENED"); fire("LOOT_OPENED")
+_pk = list(G.OroborosDB.farm.picks.values())
+check(len(_pk) == 2 and (_pk[0].m, _pk[0].x, _pk[0].y, _pk[0].k, _pk[0].id, _pk[0].t) == (1429, 0.105, 0.3, "n", 1617, 300010)
+      and _pk[0].it[2447] == 2 and (_pk[1].k, _pk[1].id, _pk[1].cu) == ("k", 1234, 30) and _pk[1].it[2589] == 1,
+      f"ruta: cada nodo y cada criatura se apunta una vez, con mapa, posición, hora y botín ({len(_pk)})")
+_ms = G.OroborosDB.farm.mapSize[1429]
+check((_ms.w, _ms.h) == (1000, 1000), "ruta: se guarda el tamaño del mapa en yardas")
+lua.execute("_GPMP = C_Map.GetPlayerMapPosition; C_Map.GetPlayerMapPosition = function() return nil end")
+_nodes0 = _visits()[-1].nodes
+_at(300030); _loot((2447, [(_go(902), 1)])); fire("LOOT_OPENED")
+check(len(list(G.OroborosDB.farm.picks.values())) == 2 and _visits()[-1].nodes == _nodes0 + 1,
+      "ruta: sin posición no se apunta, pero el nodo se cuenta igual")
+lua.execute("C_Map.GetPlayerMapPosition = _GPMP")
+lua.execute("OroborosDB.farm.picks[1].t = 300010 - 15 * 86400")
+_at(300040); _loot((2447, [(_go(903), 1)])); fire("LOOT_OPENED")
+check([p.t for p in G.OroborosDB.farm.picks.values()] == [300020, 300040], "ruta: los apuntes de más de 14 días se borran")
+_farm_picks = [dict(t=p.t, m=p.m, x=p.x, y=p.y, k=p.k, id=p.id, c=p.c, cu=p.cu, it=dict(p.it)) for p in G.OroborosDB.farm.picks.values()]
+
+RUTA = ns.Ruta
+lua.execute("""OroborosFarmeo = OroborosFarmeo or {}; _RUTA0 = OroborosFarmeo.ruta
+OroborosFarmeo.ruta = { [1429] = { w = 1000, h = 1000, sized = true, ord = { 1, 2, 3 }, g = {
+    { x = 0.10, y = 0.30, k = "n", v = 1000, r = 600, s = 1, o = "both", it = { 2447 } },
+    { x = 0.20, y = 0.30, k = "n", v = 1000, r = 600, s = 1, o = "gm", it = {} },
+    { x = 0.80, y = 0.30, k = "n", v = 5000, r = 600, s = 0, o = "own", it = {} } } } }
+OroborosDB.ruta = nil; IsMounted = function() return MOUNTED end; GetUnitSpeed = function() return SPEED end
+UnitOnTaxi = function() return TAXI end; MOUNTED, SPEED, TAXI = false, 0, false""")
+RUTA.Rebuild()
+check(abs(RUTA.Travel(14) - 2) < 1e-9 and abs(RUTA.Travel(700) - (3 + 700 / 11.2)) < 1e-9,
+      "ruta: en tramos cortos se va a pie; en largos, montado con lo que cuesta montar (montura normal de entrada)")
+lua.execute("MOUNTED, SPEED = true, 14"); RUTA.Learn()
+check(RUTA.Speed() == 14 and abs(RUTA.Travel(700) - 53) < 1e-9, "ruta: al verte en montura épica, el viaje se calcula con su velocidad")
+lua.execute("SPEED, TAXI = 19, true"); RUTA.Learn(); lua.execute("TAXI = false; SPEED = 0"); RUTA.Learn()
+lua.execute("SPEED = 30"); RUTA.Learn(); lua.execute("MOUNTED = false; SPEED = 7"); RUTA.Learn()
+check(RUTA.Speed() == 14, "ruta: el transporte, estar parado, volar o ir a pie no cambian la velocidad aprendida")
+G.ns_CharKey = ns.CharKey
+lua.execute("""_CH0 = OroborosFarmeo.chars; OroborosFarmeo.chars = { [ns_CharKey()] = { gather = { herb = {} } } }
+OroborosFarmeo.ruta[1429].g[4] = { x = 0.11, y = 0.30, k = "n", v = 90000, r = 600, s = 1, o = "gm", p = "mine", it = {} }""")
+check(4 not in [c.i for c in RUTA.Next(1429, 0.105, 0.3, 300100, 5).values()], "ruta: un grupo de minerales no se propone a quien no tiene minería")
+lua.execute("OroborosFarmeo.chars[ns_CharKey()].gather.mine = {}")
+check([c.i for c in RUTA.Next(1429, 0.105, 0.3, 300100, 5).values()][0] == 4, "ruta: con minería, sí")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosFarmeo.chars = _CH0")
+check(RUTA.Prob(None, 600, 0) == 0.6 and RUTA.Prob(100, 600, 400) == 0.5 and RUTA.Prob(100, 600, 5000) == 1
+      and RUTA.Prob(100, 600, 50) == 0, "ruta: la probabilidad de un grupo sube con el tiempo hasta su reaparición")
+_ch = lambda t: [c.i for c in RUTA.Next(1429, 0.105, 0.3, t, 5).values()]
+check(_ch(300100) == [1, 3, 2], f"ruta: primero lo que tienes al lado, luego lo que más vale por segundo de viaje ({_ch(300100)})")
+RUTA.OnPick(lua.eval("{ m = 1429, x = 0.105, y = 0.3, t = 300100 }"))
+check(RUTA.Last(1429, 1) == 300100 and _ch(300100)[0] == 3 and _ch(300100)[-1] == 1,
+      f"ruta: recién recogido, el grupo pasa al final ({_ch(300100)})")
+check(_ch(300100 + 600)[0] == 1, "ruta: pasada su reaparición, vuelve a ser la primera parada")
+_n1 = list(RUTA.Next(1429, 0.105, 0.3, 300100, 5).values())[0]
+check(abs(_n1.eta - 53 - (695 - 700) / 14) < 1e-6 and _n1.p == 0.6, f"ruta: cada parada lleva su tiempo de viaje y su probabilidad ({_n1.eta})")
+lua.execute("WORLD.X = 200; LOG = {}"); _at(300200)
+check(RUTA.Empty() == 2 and RUTA.Last(1429, 2) == 300200 and any("vacío" in l for l in G.LOG.values()),
+      "ruta: /oro ruta vacio marca el grupo donde estás")
+lua.execute("WORLD.X = 500; LOG = {}")
+check(RUTA.Empty() is None and any("ningún grupo" in l for l in G.LOG.values()), "ruta: lejos de todo grupo, vacío no marca nada")
+# las marcas se guardan: tras un /reload los temporizadores siguen
+RUTA.Rebuild()
+check(RUTA.Last(1429, 1) == 300100 and RUTA.Last(1429, 2) == 300200 and RUTA.Last(1429, 3) is None, "ruta: los temporizadores sobreviven a un /reload")
+# llegar a un grupo y marcharse sin recoger nada lo da por vacío; si recoges, manda la hora de la recogida
+lua.execute("WORLD.X = 800; LOG = {}"); _at(300300); G.SlashCmdList.OROBOROS("ruta")
+check(G.OroborosDB.ruta.on and any("3 grupos" in l and "2 con datos tuyos" in l and "14.0" in l for l in G.LOG.values()),
+      f"ruta: /oro ruta la enciende y dice cuántos grupos hay ({list(G.LOG.values())[-1:]})")
+RUTA.Tick()
+check(RUTA.Inside().i == 3 and RUTA.Last(1429, 3) is None, "ruta: al llegar a un grupo no se marca nada todavía")
+lua.execute("WORLD.X = 500"); _at(300330); RUTA.Tick()
+check(RUTA.Last(1429, 3) == 300330 and RUTA.Inside() is None, "ruta: llegar y marcharse sin recoger marca el grupo como vacío")
+lua.execute("WORLD.X = 100"); _at(301000); RUTA.Tick()
+_at(301010); _loot((2447, [(_go(910), 1)])); fire("LOOT_OPENED")
+lua.execute("WORLD.X = 500"); _at(301060); RUTA.Tick()
+check(RUTA.Last(1429, 1) == 301010, f"ruta: si recoges en el grupo, cuenta la hora de la recogida ({RUTA.Last(1429, 1)})")
+_s1, _s2 = RUTA.Summary()
+check(_s1[0].isdigit() and "yd" in _s2 and "%" in _s2, f"ruta: el aviso dice la siguiente parada, la distancia y el tiempo ({_s1} / {_s2})")
+# dibujo: con un mapa y la biblioteca de GatherMate2 simulados no da error y la marca del minimapa va a la siguiente parada
+lua.execute("""WorldMapFrame = CreateFrame(); WorldMapFrame.shown = true
+local c = CreateFrame(); c.GetWidth = function() return 1000 end; c.GetHeight = function() return 667 end
+c.GetFrameLevel = function() return 1 end
+WorldMapFrame.GetCanvas = function() return c end; WorldMapFrame.GetMapID = function() return 1429 end
+LibStub = function() return { AddMinimapIconMap = function(...) MINI = { ... } end, RemoveMinimapIcon = function() end } end""")
+RUTA._drawMap(); RUTA._drawMini()
+_c1 = list(RUTA.Chain()[0].values())[0]
+check(G.MINI[4] == 1429 and G.MINI[5] == lua.eval("OroborosFarmeo.ruta[1429].g")[_c1.i].x,
+      "ruta: el mapa se dibuja sin errores y la marca del minimapa apunta a la siguiente parada")
+lua.execute("IN_INSTANCE = true"); RUTA.Tick(); lua.execute("IN_INSTANCE = false")
+check(len(list(RUTA.Chain()[0].values())) == 0, "ruta: dentro de una mazmorra no propone nada")
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("ruta")
+check(not G.OroborosDB.ruta.on and any("apagada" in l for l in G.LOG.values()), "ruta: /oro ruta otra vez la apaga")
+lua.execute("WorldMapFrame = nil; LibStub = nil; OroborosFarmeo.ruta = _RUTA0; WORLD.X, WORLD.Y = 105, 300")
+FARM.Close()
+lua.execute('SECRETS = {}; SUBZONE = "Bosque X"; ZONE = "Elwynn"; TARGET = nil; LOOT = {}; CLEU = {}; time = os.time')
 
 # Reino vacío (pasó en Forever el 20/11): se usa el último bueno y se arreglan los datos guardados sin reino
 _rk = ns.MarketKey()
@@ -695,6 +844,24 @@ check(len(slots) == 96 and slot_data(1) is not None and slot_data(1).id == rows[
       and (len(rows) >= 96 or slot_data(len(rows) + 1) is None),
       "inventario: cuadrícula de 12×8 huecos, por orden de valor y vacíos al final")
 INV.frame.shown = False
+G.SlashCmdList.OROBOROS("banco")
+check(INV.frame.shown and INV.loc == "bank", "/oro banco abre lo que tienes en la pestaña Banco")
+G.SlashCmdList.OROBOROS("banco")
+check(INV.frame.shown, "/oro banco no cierra la ventana si ya estaba abierta")
+INV.loc = None; INV.frame.shown = False
+
+# La ayuda: el nombre del addon una sola vez y todos los comandos que entiende /oro
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("")
+_help = [l for l in G.LOG.values() if l.startswith("[chat]")]
+check(sum("Oroboros" in l for l in _help) == 1 and "Oroboros" in _help[0],
+      f"/oro: la ayuda lleva el nombre del addon solo en la cabecera ({sum('Oroboros' in l for l in _help)})")
+_core = open(os.path.join(ROOT, "Oroboros", "Core.lua"), encoding="utf8").read()
+_cmds = set(re.findall(r'cmd == "(\w+)"', _core)) - {"help"}
+_missing = sorted(c for c in _cmds if not any(f"/oro {c}" in l for l in _help))
+check(len(_cmds) >= 15 and not _missing, f"/oro: la ayuda enseña todos los comandos (faltan: {_missing})")
+check(max(len(re.sub(r"\|c\w{8}|\|r", "", l)) for l in _help) <= 75, "/oro: ninguna línea de la ayuda pasa de 75 letras")
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("noexiste")
+check(any("noexiste" in l and "/oro" in l for l in G.LOG.values()), "/oro: un comando desconocido dice cuál y cómo ver la ayuda")
 
 # Exportar a SavedVariables y pasar el exportador
 sv = os.path.join(ROOT, "tests", "Oroboros.lua")
@@ -1108,7 +1275,90 @@ _grl = OF.gathering(_gm_lotus, _ac, _gprices, {"herb": 300})[0]
 check(abs(_grl["gph"] - 3000) < 1e-6 and _grl["rare"] == ["Black Lotus"],
       f"farmeo: el Loto negro (raro, un sitio de muchos) no se estima ni cuenta como nodo ({_grl['gph']})")
 
+# Ruta de reaparición fuera del juego: coordenadas de GatherMate2, apuntes al archivo, grupos, reaparición y vuelta
+import oroboros_ruta as OR
+check(GM.decode(3900290000) == (0.39, 0.29) and GM.decode(9999999900) == (0.9999, 0.9999), "ruta: la clave de un nodo de GatherMate2 da su posición")
+_gmr = _tf.mkdtemp()
+os.makedirs(os.path.join(_gmr, "GatherMate2_Data", "Forever"))
+open(os.path.join(_gmr, "GatherMate2_Data", "Forever", "HerbalismData.lua"), "w", encoding="utf-8").write(
+    "GatherMateData2HerbDB = {\n\t[1419] = {\n\t\t[1000300000] = 424,\n\t\t[1050300000] = 417,\n\t\t[8000300000] = 424,\n\t},\n}\n")
+_pts = GM.load_points(_gmr)
+check(_pts["herb"] == {1419: [(0.1, 0.3, 424), (0.105, 0.3, 417), (0.8, 0.3, 424)]} and _pts["mine"] == {},
+      f"ruta: los nodos de GatherMate2 con su posición ({_pts})")
+_rpath = os.path.join(_tf.mkdtemp(), "r.sqlite")
+_cr2 = open_archive(_rpath)
+_rdb = {"chars": {}, "farm": {"picks": {i + 1: p for i, p in enumerate(_farm_picks)}, "mapSize": {1429: {"w": 1000, "h": 1000}}}}
+append_farm(_cr2, _rdb, "M"); append_farm(_cr2, _rdb, "M")
+append_farm(_cr2, {"chars": {}, "farm": {"mapSize": {1419: {"w": 3350, "h": 2233}}}}, "M")
+_rp = _cr2.execute("SELECT t, map, x, y, kind, id, copper, items FROM farm_picks ORDER BY t").fetchall()
+check(len(_rp) == 2 and _rp[0] == (300020, 1429, 0.105, 0.3, "k", 1234, 30, '{"2589": 1}') and _rp[1][4] == "n",
+      f"ruta al archivo: los apuntes llegan sin duplicarse ({_rp})")
+_cr2.close()
+_rpk, _rsz = OR.read_picks(_rpath, "M")
+check(list(_rpk) == [1429] and [(q["kind"], q["id"], q["copper"], q["items"]) for q in _rpk[1429]] == [("k", 1234, 30, {2589: 1}), ("n", 1617, 0, {2447: 1})]
+      and _rsz == {1429: {"w": 1000, "h": 1000}, 1419: {"w": 3350, "h": 2233}} and OR.read_picks(None, "M") == ({}, {}),
+      f"ruta: los apuntes y los tamaños de mapa se leen del archivo ({_rpk}, {_rsz})")
+_pk = lambda t, x, y=0.3, kind="n", pid=1, items=None, copper=0: {"t": t, "x": x, "y": y, "kind": kind, "id": pid, "copper": copper,
+                                                                  "items": items if items is not None else {8846: 2}}
+_w = _h = 1000
+_cl = OR.cluster([{"x": 0.10, "y": 0.3}, {"x": 0.15, "y": 0.3}, {"x": 0.19, "y": 0.3}, {"x": 0.80, "y": 0.3}], _w, _h)
+check(sorted(len(g) for g in _cl) == [1, 3] and sorted(len(g) for g in OR.cluster([{"x": 0.1, "y": 0.3}, {"x": 0.1, "y": 0.37}], _w, _h)) == [2],
+      f"ruta: lo que está a menos de 80 yardas es el mismo grupo ({[len(g) for g in _cl]})")
+check([len(p) for p in OR.passes([_pk(0, .1), _pk(100, .1), _pk(1000, .1), _pk(1200, .1), _pk(5000, .1)])] == [2, 2, 1],
+      "ruta: las recogidas juntas en el tiempo son una pasada")
+_rs = [_pk(t, .1) for t in (0, 700, 1300, 2500, 3000)]
+check(OR.respawn(_rs, "n") == 600 and OR.respawn(_rs[:3], "n") is None and OR.respawn([_pk(0, .1), _pk(60, .1), _pk(130, .1), _pk(200, .1)], "n") is None,
+      f"ruta: la reaparición propuesta es el segundo hueco más corto entre pasadas; con pocos huecos no hay ({OR.respawn(_rs, 'n')})")
+_val = {8846: 3000, 8838: 800, 8396: 20000, 99: 100}.get
+_picks = ([_pk(t, .1) for t in (0, 700, 1300, 2500, 3000)] + [_pk(10, .102, items={8838: 3})]
+          + [_pk(t, .5, kind="k", pid=77, items={8396: 1}, copper=50) for t in (20, 900)]
+          + [_pk(30, .52, kind="k", pid=78, items={99: 1})])
+check(OR.worth_npcs(_picks, _val, 60000) == {77}, "ruta: solo entran las criaturas que por muerte rinden el ritmo de farmeo")
+_rm = OR.build_map(1419, _pts["herb"][1419], _picks, {1419: {"w": 1000, "h": 1000}}, _val, 60000,
+                   lambda t: {8846: 2} if t == 424 else None)
+_gs = sorted(_rm["groups"], key=lambda g: (g["kind"], g["x"]))
+check(len(_gs) == 3 and [g["kind"] for g in _gs] == ["k", "n", "n"] and [g["src"] for g in _gs] == ["own", "both", "gm"],
+      f"ruta: grupos de nodos (GatherMate2 y propios) y de criaturas, con su origen ({[(g['kind'], g['src']) for g in _gs]})")
+_gk, _gb, _gg = _gs
+check(_gb["respawn"] == 600 and _gb["respawn_own"] and _gg["respawn"] == 600 and not _gg["respawn_own"] and _gk["respawn"] == 360,
+      "ruta: reaparición propia donde hay datos; el resto usa la del mapa o la supuesta")
+check(abs(_gb["value"] - (5 * 6000 + 2400) / 5) < 1e-6 and _gb["items"][0] == 8846 and abs(_gk["value"] - 20050) < 1e-6
+      and abs(_gg["value"] - 6000) < 1e-6 and _gg["items"] == [8846],
+      f"ruta: valor de una pasada a precio de hoy; sin datos propios, el del nodo conocido ({_gb['value']}, {_gk['value']}, {_gg['value']})")
+check(not OR.build_map(7, [], [], {}, _val)["sized"] and OR.size(7, {})[:2] == OR.DEFAULT_SIZE, "ruta: un mapa sin tamaño medido usa el de una zona corriente")
+_sq = [{"x": x, "y": y} for x, y in ((0, 0), (1, 1), (1, 0), (0, 1), (0.5, 0))]
+_or = OR.order(_sq, 1000, 1000)
+_len = lambda o: sum(OR.dist(_sq[a], _sq[b], 1000, 1000) for a, b in zip(o, o[1:] + o[:1]))
+check(sorted(_or) == [0, 1, 2, 3, 4] and abs(_len(_or) - 4000) < 1e-6, f"ruta: la vuelta base no se cruza ({_or}, {_len(_or)})")
+_rb = OR.build(_pts, {1419: _picks, 50: [_pk(0, .1)]}, {}, _val, 60000, None, ("herb",), {1419})
+check(list(_rb) == [1419], "ruta: solo los mapas pedidos")
+_rmix = OR.build_map(1419, {"herb": [(0.1, 0.3, 424)], "mine": [(0.11, 0.3, 201), (0.6, 0.3, 201)]},
+                     [_pk(0, .1), _pk(5, .6, items={99: 1}), _pk(9, .9)], {1419: {"w": 1000, "h": 1000}}, _val)
+check(sorted((g["prof"], g["src"], round(g["x"], 2)) for g in _rmix["groups"])
+      == [("herb", "both", 0.1), ("herb", "own", 0.9), ("mine", "both", 0.6), ("mine", "gm", 0.11)],
+      f"ruta: hierbas y minerales van en grupos aparte; lo recogido es de la profesión del nodo conocido más cercano ({sorted((g['prof'], g['src'], round(g['x'], 2)) for g in _rmix['groups'])})")
+check('p="herb"' in "\n".join(OR.lua_lines({1419: _rmix})) and 'p="' not in "\n".join(OR.lua_lines({1: {"w": 1, "h": 1, "sized": False, "order": [0], "groups": [_gk]}})),
+      "ruta: el bloque de Lua lleva la profesión de cada grupo de nodos")
+_ll = "\n".join(OR.lua_lines({1419: _rm}))
+_lr = LuaRuntime(unpack_returned_tuples=True); _lr.execute("OroborosFarmeo = {\n" + _ll + "\n}")
+_lg = _lr.eval("OroborosFarmeo.ruta[1419]")
+check(_lg.w == 1000 and len(list(_lg.g.values())) == 3 and sorted(_lg.ord.values()) == [1, 2, 3]
+      and {g.o for g in _lg.g.values()} == {"gm", "own", "both"} and {g.s for g in _lg.g.values()} == {0, 1},
+      "ruta: el bloque de Farmeo.lua se carga en Lua con sus grupos, su orden y lo que es supuesto")
+
 # Farmeo: lo medido manda (peso = muertes / 30) y lo solo medido también aparece
+# Mazmorras: las visitas que apuntó el juego (arriba) llegan al archivo y salen con su oro por hora
+_ai = os.path.join(_tf.mkdtemp(), "i.sqlite"); _ci = open_archive(_ai)
+append_farm(_ci, {"chars": {}, "farm": {"visits": {i + 1: v for i, v in enumerate(_farm_inst)}}}, "M")
+_ci.commit(); _ci.close()
+_mi = OF.read_measured(_ai, "M")
+_zi = [z for z in OF.measured_zones(_mi, None, {14047: {"value": 500}, 9999: {"vendor": 12000}})
+       if z["zone"] == "Zul'Farrak (mazmorra)"]
+check(len(_mi["visits"]) == 4 and len(_zi) == 1 and _zi[0]["secs"] == 965 + 300 + 100 + 600
+      and _zi[0]["value"] == 5500 + 200 + 100 + 4 * 500 + 12000
+      and round(_zi[0]["gph"]) == round(19800 / 1965 * 3600) and OF.farm_rate(_mi, None, {})["secs"] == 1965
+      and [round(v["value"]) for v in OF.last_visits(_mi, None, {})][-1] == 5500,
+      f"mazmorra: llega al archivo y sale como una zona más, con su oro por hora ({_zi and _zi[0]['value']}, {_zi and _zi[0]['gph']})")
 _meas = OF.read_measured(arch_f, "M")
 check(len(_meas["mobs"]) == 1 and _meas["mobs"][0]["items"] == {2589: 2} and _meas["npcs"][1234]["name"] == "Lobo"
       and OF.read_measured(arch_f, "Otro")["mobs"] == [], "farmeo: lee lo medido del archivo, solo de ese mercado")

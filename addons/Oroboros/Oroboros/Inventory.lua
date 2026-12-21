@@ -291,3 +291,12 @@ function Inv.Toggle()
     f:Show()
     Inv.Refresh(f.search:GetText() or "")
 end
+
+-- Abre la ventana (sin cerrarla si ya está) en una pestaña: nil = Todo, "bags", "bank" o "warband".
+function Inv.Open(loc)
+    local f = build()
+    Inv.loc, Inv.offset = loc, 0
+    paintTabs(f)
+    f:Show()
+    Inv.Refresh(f.search:GetText() or "")
+end

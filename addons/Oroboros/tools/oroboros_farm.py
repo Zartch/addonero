@@ -623,7 +623,11 @@ def write_farmeo(path, fd, now=None):
     lines += ["},", "visits = {"]
     for v in fd["visits"]:
         lines.append(f'{{zone={lua_str(v["zone"])},t0={v["t0"]},t1={v["t1"]},{amounts(v)},it={qtys(v["top_items"])}}},')
-    lines += ["},", "}"]
+    lines.append("},")
+    if fd.get("ruta"):
+        import oroboros_ruta
+        lines += oroboros_ruta.lua_lines(fd["ruta"])
+    lines.append("}")
     text = "\n".join(lines) + "\n"
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
@@ -641,6 +645,28 @@ def item_ids(farm):
     for r in rows:
         ids.update(it for it, _, _ in r["top_items"])
     return ids
+
+
+def route(archive, market, gm_base, ac, prices, farm, meas=None):
+    """La ruta de reaparición de cada mapa (oroboros_ruta.py): los nodos de GatherMate2 de las profesiones de
+    recolección que tiene algún personaje, afinados con lo apuntado en el juego. Solo los mapas donde se ha estado
+    (visitas o apuntes) y los que el plan propone para recolectar: con todos, Farmeo.lua pesaría medio mega."""
+    import gathermate
+    import oroboros_ruta
+    picks, sizes = oroboros_ruta.read_picks(archive, market)
+    kinds = sorted({k for c in farm["chars"].values() for k in c["kinds"]})
+    points = gathermate.load_points(gm_base) if gm_base and kinds else {}
+    names = gathermate.load(gm_base)["names"] if gm_base and kinds else {}
+    memo = {}
+    def node_items(t):
+        if t not in memo:
+            memo[t] = node_qty(ac, names[t]) if ac and names.get(t) else None
+        return memo[t]
+    rate = farm.get("rate") or {}
+    maps = set(picks) | {v["map"] for v in (meas or {}).get("visits") or [] if v.get("map")}
+    maps |= {g["map"] for c in farm["chars"].values() for g in c["gather"]}
+    return oroboros_ruta.build(points, picks, sizes, lambda i: unit_value(i, ac, prices), rate.get("gph"), node_items,
+                               kinds, maps)
 
 
 def for_plan(data, archive, ac_dir=None, wow_path=None, farmeo_path=None):
@@ -662,8 +688,13 @@ def for_plan(data, archive, ac_dir=None, wow_path=None, farmeo_path=None):
                                       for k, c in data.chars.items()}, meas)
     farm["places"], farm["maps"] = meas["places"], meas["maps"]
     farm["rate"] = farm_rate(meas, ac, prices, (getattr(data, "catalog", None) or {}).get("farm_overhead"))
+    ruta = route(archive, data.market, base, ac, prices, farm, meas)
+    farm["ruta"] = {"maps": {m: {"groups": len(r["groups"]), "own": sum(1 for g in r["groups"] if g["src"] != "gm"),
+                                 "sized": r["sized"]} for m, r in ruta.items()}}
     if farmeo_path and ac:
-        farm["farmeo_bytes"] = write_farmeo(farmeo_path, farmeo_data(ac, gm, prices, meas, farm))
+        fd = farmeo_data(ac, gm, prices, meas, farm)
+        fd["ruta"] = ruta
+        farm["farmeo_bytes"] = write_farmeo(farmeo_path, fd)
     names = {}
     for i in item_ids(farm):
         n = data.name(i)

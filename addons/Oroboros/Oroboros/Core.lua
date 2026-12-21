@@ -20,6 +20,54 @@ function ns.Print(...)
     DEFAULT_CHAT_FRAME:AddMessage("|cffe6b800Oroboros|r: " .. msg)
 end
 
+-- Línea de chat sin el nombre del addon delante: para listas, donde la cabecera va una sola vez.
+function ns.PrintPlain(msg)
+    DEFAULT_CHAT_FRAME:AddMessage(msg)
+end
+
+-- La ayuda de /oro: una cabecera y los comandos por grupos, cada uno en una línea corta.
+ns.HELP = {
+    { "Ventanas", {
+        { "show", "la ventana de la subasta" },
+        { "inventario", "lo que tienes en todos tus personajes" },
+        { "banco", "lo que hay en el banco (el último visto)" },
+        { "precio <id o enlace>", "historial de precios (o Alt+clic)" },
+        { "farmear", "dónde farmear a tu nivel" },
+        { "ruta", "ruta de reaparición en el mapa (enciende o apaga)" },
+        { "ruta vacio", "el grupo donde estás no tiene nada" },
+        { "cebos", "cebos y muros de la subasta" },
+        { "import", "pegar una ruta hecha fuera del juego" },
+    } },
+    { "Subasta", {
+        { "scan", "escaneo completo, con la subasta abierta" },
+        { "scan forzar", "escaneo propio aunque Auctionator escanee" },
+        { "price <id o enlace>", "precio guardado, en el chat" },
+        { "compras", "últimas compras y ventas" },
+    } },
+    { "Personajes", {
+        { "prof", "profesiones de todos tus personajes" },
+        { "quien <id o enlace>", "qué personaje lo fabrica" },
+        { "banquero", "este personaje compra y vende" },
+        { "cocinero <0-5>", "puntos en Maestro cocinero" },
+    } },
+    { "Ajustes y datos", {
+        { "set <clave> <valor>", "cambiar la configuración" },
+        { "stats", "tamaño de la base de datos" },
+        { "cliente", "versión, reino y clave de mercado" },
+    } },
+}
+
+function ns.PrintHelp()
+    ns.Print("v" .. ns.version .. " · comandos (/oro o /oroboros)")
+    for _, g in ipairs(ns.HELP) do
+        ns.PrintPlain("|cffe6b800" .. g[1] .. "|r")
+        for _, c in ipairs(g[2]) do
+            ns.PrintPlain("  |cffffffff/oro " .. c[1] .. "|r |cff9d9d9d– " .. c[2] .. "|r")
+        end
+    end
+    ns.PrintPlain("|cff9d9d9dLos datos se guardan al hacer /reload o al salir.|r")
+end
+
 function ns.Money(copper)
     if not copper then return "?" end
     copper = math.floor(copper + 0.5)
@@ -149,7 +197,7 @@ ns.On("ADDON_LOADED", function(name)
     if name ~= ADDON then return end
     ns.DB.Init(DEFAULTS)
     ns.DB.FixEmptyRealm()
-    ns.Print("v" .. ns.version .. " cargado. /oroboros para ayuda.")
+    ns.Print("v" .. ns.version .. " cargado. Escribe /oro para ver los comandos.")
 end)
 
 -- Datos del cliente para decidir la clave de mercado y la interfaz (se leen del
@@ -208,25 +256,7 @@ SlashCmdList.OROBOROS = function(msg)
     local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     cmd = (cmd or ""):lower()
     if cmd == "" or cmd == "help" then
-        ns.Print("comandos:")
-        ns.Print("  /oro show     – mostrar/ocultar la ventana")
-        ns.Print("  /oro scan     – escaneo completo (con la subasta abierta)")
-        ns.Print("  /oro scan forzar – escaneo propio aunque Auctionator haga el suyo")
-        ns.Print("  /oro cliente  – versión, interfaz, reino y conjunto de reglas")
-        ns.Print("  /oro price <itemID|link> – ver precio guardado")
-        ns.Print("  /oro prof     – profesiones de todos tus personajes")
-        ns.Print("  /oro quien <itemID|link> – qué personaje lo fabrica")
-        ns.Print("  /oro precio <itemID|link> – historial de precios del objeto (o Alt+clic en el objeto)")
-        ns.Print("  /oro inventario – lo que tienes en todos tus personajes, con valor y tendencia")
-        ns.Print("  /oro farmear  – dónde farmear para vender en la subasta (a tu nivel)")
-        ns.Print("  /oro cebos    – cebos y muros de la subasta, con tus listas blanca y negra")
-        ns.Print("  /oro banquero – marcar este personaje como el que compra y vende")
-        ns.Print("  /oro cocinero <0-5> – puntos de este personaje en el talento Maestro cocinero")
-        ns.Print("  /oro import   – pegar una ruta generada fuera del juego")
-        ns.Print("  /oro compras  – últimas compras y ventas registradas")
-        ns.Print("  /oro stats    – tamaño de la base de datos")
-        ns.Print("  /oro set <clave> <valor> – cambiar configuración")
-        ns.Print("Los datos se escriben a disco al hacer /reload o salir.")
+        ns.PrintHelp()
     elseif cmd == "show" then
         ns.UI.Toggle()
     elseif cmd == "cliente" then
@@ -249,8 +279,12 @@ SlashCmdList.OROBOROS = function(msg)
             date("%d/%m %H:%M", p.t or 0)))
     elseif cmd == "inventario" then
         ns.Inventory.Toggle()
+    elseif cmd == "banco" then
+        ns.Inventory.Open("bank")
     elseif cmd == "farmear" then
         ns.FarmPanel.Toggle()
+    elseif cmd == "ruta" then
+        ns.Ruta.Command(rest)
     elseif cmd == "cebos" then
         ns.CebosPanel.Toggle()
     elseif cmd == "precio" and rest:lower() == "debug" then
@@ -314,7 +348,7 @@ SlashCmdList.OROBOROS = function(msg)
         ns.Print(k .. " = " .. tostring(OroborosDB.config[k])
             .. (k == "postDuration" and (" (" .. ns.PostHours(v) .. " h)") or ""))
     else
-        ns.Print("comando desconocido. /oroboros help")
+        ns.Print("no conozco «" .. cmd .. "». Escribe /oro para ver los comandos.")
     end
 end
 

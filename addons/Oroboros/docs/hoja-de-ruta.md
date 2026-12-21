@@ -27,6 +27,7 @@ El usuario quiere ganar oro con la subasta de WoW Forever sabiendo **cuándo** c
 | 7 | Maneras nuevas: Aguasnegras, enfriamientos como renta, gangas en el panel | ✅ Hecho fuera del juego (25/11) |
 | 8 | Pasada de corrección: las «vendidas» de la API no se dan por buenas sin más | ✅ Hecho (25/11); falta medir la precisión con tus subastas caducadas |
 | 9 | Ventas fiables (reventa aparte, demanda con confianza propia) y Aguasnegras en los dos sentidos con curva de inversión | ✅ Hecho fuera del juego (28/11); faltan 3 días de fotos con la regla nueva y comprobar la comisión de Aguasnegras |
+| 13 | Ruta de reaparición: grupos de nodos y bichos con temporizador y ruta en el mapa | ✅ Hecho fuera del juego (21/12); falta verlo en el juego |
 | — | Muros y cebos (precio de venta desde el muro, aviso y compra por la cola, pestaña en el panel) | ✅ Hecho fuera del juego (12/12); falta verlo en el juego, ver `docs/cebos.md` y `CLAUDE.md`. Plan en `docs/planes/2026-12-12-cebos.md` |
 
 ## Fase 1: modelo de datos
@@ -303,6 +304,18 @@ Una cada vez, en este orden: la auditoría va antes que los eventos porque dirá
 - **Fase 12: eventos.** ✅ Hecha fuera del juego (17/12). Diseño en `docs/planes/2026-12-17-eventos.md`. Calendario con lo que subió cada objeto la última vez (puede proponer compras), avisos de Blizzard en Inicio y lista de lo que sube en las dos facciones a la vez (los dos últimos solo avisan). Recoge el punto 5 de «Inversión en materiales».
   - Con los datos del 17/12 propone una compra para la Feria del 4/1: 20 Piedras de pulir densas a 16 platas, con objetivo de 26,6.
   - Por comprobar: si acierta en la Feria de enero, cuánto suben los materiales del Festival Lunar (2/2) y qué pide el Jardín Noble (29/3).
+
+## Fase 13: ruta de reaparición (21/12)
+
+**Qué esperamos:** en un sitio con competencia (Las Tierras Devastadas: 32-37 oro por hora, dos tercios de hierbas), llegar a cada grupo de plantas y bichos cuando le toca volver a salir. Diseño en `docs/planes/2026-12-21-ruta-de-reaparicion.md`; tareas en `docs/planes/2026-12-21-ruta-de-reaparicion-plan.md`.
+
+**Estado:** ✅ hecha fuera del juego (21/12), con pruebas. Nada de lo que se dibuja se ha visto en el juego.
+- El addon apunta dónde y cuándo se recoge cada nodo y se saquea cada criatura (`farm.picks`, 14 días).
+- Fuera del juego se juntan por cercanía (80 yardas) con los nodos de GatherMate2, con hierbas y minerales aparte; cada grupo lleva su valor por pasada, su reaparición y su origen. Va en `Farmeo.lua` (bloque `ruta`), solo para los mapas donde se ha estado o que el plan propone.
+- En el juego, `/oro ruta` enciende un aviso con la siguiente parada, los grupos y la ruta en el mapa grande y una marca en el minimapa. Los temporizadores salen de lo que recoges y de los grupos que visitas sin recoger nada.
+- Con los datos del 21/12: 34 grupos de hierbas en Las Tierras Devastadas, todos de GatherMate2 (aún no hay apuntes propios) y con la reaparición supuesta de 10 minutos.
+- Por comprobar en el juego: que se guarda la posición al saquear, que los grupos caen donde están las plantas, las líneas y los puntos del mapa grande, la marca del minimapa, la velocidad montado y que no hay tirones cada 2 segundos.
+- Lo siguiente: con una o dos sesiones de apuntes, ver si la reaparición propuesta se parece a la real y si los 80 yardas agrupan bien.
 
 ## Ideas para después (fuera de estas fases)
 

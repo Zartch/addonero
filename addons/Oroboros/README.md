@@ -337,14 +337,17 @@ El tooltip de cada objeto muestra el precio guardado y qué personaje tuyo lo fa
 
 | Comando | Qué hace |
 |---|---|
-| `/oro` | Muestra la ayuda. |
+| `/oro` | Muestra la ayuda: los comandos por grupos, con el nombre del addon una sola vez. |
 | `/oro show` | Muestra u oculta la ventana. |
 | `/oro scan` | Escaneo completo (con la subasta abierta). Con Auctionator escaneando, avisa y no lanza otro. |
 | `/oro set autoscan 0` | Apaga el escaneo automático al abrir la subasta (`1` lo vuelve a encender). |
 | `/oro scan forzar` | Escaneo propio aunque Auctionator haga el suyo (respeta el límite de 15 minutos de los dos). |
 | `/oro precio <itemID o enlace>` | Panel con el historial de precios del objeto. |
 | `/oro inventario` | Lo que tienes en todos tus personajes, como las bolsas: iconos grandes, tooltip, valor y tendencia. |
+| `/oro banco` | Lo mismo, abierto en la pestaña Banco (lo último que se vio al abrir el banco con cada personaje). |
 | `/oro farmear` | Dónde farmear a tu nivel: lo que has medido, lo que puedes explorar y la recolección. |
+| `/oro ruta` | Enciende o apaga la ruta de reaparición: la siguiente parada en pantalla, los grupos y la ruta en el mapa grande y una marca en el minimapa. |
+| `/oro ruta vacio` | Apunta que el grupo donde estás no tiene nada (se lo ha llevado otro). |
 | `/oro cebos` | Ventana de muros y cebos: lista blanca, sin clasificar y lista negra. |
 | `/oro cliente` | Versión, interfaz, reino, conjunto de reglas y clave de mercado. También se guarda al entrar en `OroborosDB.client`. |
 | `/oro price <itemID o enlace>` | Precio guardado: mínimo, valor de mercado, cantidad y hora. |

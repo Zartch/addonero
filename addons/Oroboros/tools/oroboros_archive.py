@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS farm_visits (        -- visitas a una zona, con entra
     subs TEXT,                  -- JSON {subzona: {secs, kills, nodes, copper, mobs: {npc: {kills, copper, items}}, items}}
     PRIMARY KEY (market_id, char, t0, zone)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS farm_npcs (npc INTEGER PRIMARY KEY, name TEXT, lvl INTEGER, cls TEXT);
+CREATE TABLE IF NOT EXISTS farm_picks (         -- dónde y cuándo se recogió cada nodo o se saqueó cada criatura (21/12)
+    market_id INTEGER, char TEXT, t INTEGER, map INTEGER, x REAL, y REAL,     -- x, y: de 0 a 1 dentro del mapa
+    kind TEXT,                  -- 'n' nodo, 'k' criatura
+    id INTEGER,                 -- objeto del juego o criatura
+    copper INTEGER, items TEXT, -- items: JSON {itemID: cantidad}
+    PRIMARY KEY (market_id, char, t, kind, id, x, y)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS weekly_band (
     market_id INTEGER, item_id INTEGER, week TEXT, band INTEGER,
     gone_total REAL, gone_cheap REAL, hours REAL, n INTEGER, days INTEGER,
@@ -502,7 +508,8 @@ def append_farm(con, db, market):
                                                  items(g.get("items")), g.get("secs") or 0, g.get("span") or 0))
         n_g += 1
     for v in _as_dict(farm.get("visits")).values():
-        if not isinstance(v, dict) or not v.get("t0") or not v.get("zone") or not ((v.get("kills") or 0) + (v.get("nodes") or 0)):
+        if not isinstance(v, dict) or not v.get("t0") or not v.get("zone") or \
+                not ((v.get("kills") or 0) + (v.get("nodes") or 0) or v.get("inst")):     # una mazmorra no tiene muertes ni nodos
             continue
         subs = {}
         for name, b in _as_dict(v.get("subs")).items():
@@ -514,6 +521,17 @@ def append_farm(con, db, market):
                     "VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (market_id(con, v.get("mk") or market), v.get("c") or "?", int(v["t0"]), v["zone"], int(v.get("t1") or v["t0"]),
                      v.get("map"), v.get("secs") or 0, v.get("kills") or 0, v.get("nodes") or 0, json.dumps(subs, ensure_ascii=False)))
+    for p in _as_dict(farm.get("picks")).values():      # apuntes para la ruta: el mismo apunte no se duplica
+        if not isinstance(p, dict) or not p.get("t") or not p.get("m") or p.get("x") is None or p.get("y") is None:
+            continue
+        con.execute("INSERT OR REPLACE INTO farm_picks (market_id, char, t, map, x, y, kind, id, copper, items) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (mid, p.get("c") or "?", int(p["t"]), int(p["m"]), round(float(p["x"]), 4), round(float(p["y"]), 4),
+                     p.get("k") or "n", int(p.get("id") or 0), p.get("cu") or 0, items(p.get("it"))))
+    sizes = {str(k): v for k, v in _as_dict(farm.get("mapSize")).items() if isinstance(v, dict)}
+    if sizes:                                           # tamaño de cada mapa en yardas: se suman los nuevos
+        row = con.execute("SELECT value FROM meta WHERE key = 'farm_mapsize'").fetchone()
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('farm_mapsize', ?)", (json.dumps(dict(json.loads(row[0]) if row else {}, **sizes)),))
     for npc, n in _as_dict(farm.get("npcs")).items():
         if isinstance(n, dict):
             con.execute("INSERT OR REPLACE INTO farm_npcs VALUES (?,?,?,?)", (int(npc), n.get("name"), n.get("lvl"), n.get("cls")))
