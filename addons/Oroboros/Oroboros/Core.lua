@@ -34,7 +34,12 @@ ns.HELP = {
         { "precio <id o enlace>", "historial de precios (o Alt+clic)" },
         { "farmear", "dónde farmear a tu nivel" },
         { "ruta", "ruta de reaparición en el mapa (enciende o apaga)" },
-        { "ruta vacio", "el grupo donde estás no tiene nada" },
+        { "ruta vacio", "la siguiente parada no tiene nada" },
+        { "ruta externos", "con o sin los grupos de GatherMate2" },
+        { "destellos", "brillo sobre la planta o veta que tienes al lado" },
+        { "nodos", "enciende o apaga la ruta y los destellos a la vez" },
+        { "nodos boton", "quita o pone el botón de los nodos" },
+        { "ruta alcance <yardas>", "distancia a la que ves un grupo" },
         { "cebos", "cebos y muros de la subasta" },
         { "import", "pegar una ruta hecha fuera del juego" },
     } },
@@ -285,6 +290,10 @@ SlashCmdList.OROBOROS = function(msg)
         ns.FarmPanel.Toggle()
     elseif cmd == "ruta" then
         ns.Ruta.Command(rest)
+    elseif cmd == "destellos" then
+        ns.Destellos.Toggle()
+    elseif cmd == "nodos" then
+        ns.Nodos.Command(rest)
     elseif cmd == "cebos" then
         ns.CebosPanel.Toggle()
     elseif cmd == "precio" and rest:lower() == "debug" then

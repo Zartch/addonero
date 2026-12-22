@@ -12,7 +12,7 @@ import math
 import os
 import sqlite3
 
-RADIUS = 80                     # yardas: lo que está más cerca que esto es el mismo grupo
+RADIUS = 120                    # yardas: lo que está más cerca que esto es el mismo grupo
 DEFAULT_SIZE = (3500, 2333)     # mapa sin tamaño conocido: una zona corriente del clásico (80 yardas ≈ 2,3 % del ancho)
 PASS_GAP = 240                  # s: recogidas del mismo grupo más juntas que esto son la misma pasada
 RESPAWN = {"n": 600, "k": 360}  # s: reaparición supuesta de un grupo de nodos y de uno de criaturas
@@ -21,6 +21,42 @@ RESPAWN_GAPS = 3                # huecos entre pasadas que hacen falta para prop
 ALIVE = 0.3                     # sin datos propios: parte de los nodos conocidos del grupo que hay a la vez
 KILL_SECS = 60                  # lo que cuesta una criatura (ir, matar y saquear) para decidir si entra en la ruta
 TOP_ITEMS = 3
+# Nodos que no se pueden rondar: salen de uno en uno, tardan una hora y cada vez en un sitio distinto de entre muchos.
+# Haber cogido uno en un punto no dice nada de ese punto, y con el precio que tienen arrastraban toda la ruta de uno
+# a otro saltándose lo demás. Van en grupos aparte («rare»): sus puntos conocidos (GatherMate2, aunque el resto de
+# la ruta use solo datos propios, y donde se ha cogido alguno), cada uno con la parte que le toca del premio:
+# precio × ROAM_UP / número de puntos del mapa. Así la ruta pasa por ellos cuando pillan de camino, sin perseguirlos.
+ROAMING_NODES = {176589}        # Loto negro
+ROAMING_ITEMS = {13468}
+ROAM_UP = 0.25                  # parte del tiempo que hay uno sin coger en el mapa (supuesto: hay competencia)
+ROAM_RESPAWN = 3600
+# Forma de cada grupo con datos propios, por lo recogido en él (22/12):
+#   f punto fijo: siempre sale en el mismo sitio · z zona: una planta por pasada, cada vez en un sitio ·
+#   c racimo: suelen salir varias a la vez · u sin clasificar: una sola recogida, aún no se sabe
+SPOT = 25                       # yardas: dos recogidas más cerca que esto son el mismo punto de aparición
+CLUSTER_PER_PASS = 1.5          # plantas por pasada a partir de las que un grupo es un racimo
+POOL = 300                      # yardas: la misma planta más cerca que esto, de una en una, es un solo nodo
+RAD_MIN = 15                    # radio mínimo de un grupo, en yardas
+
+
+def shape(own, w, h):
+    """De las recogidas propias de un grupo: {"type", "spots": [(x, y)], "n" plantas esperadas por pasada,
+    "rad" yardas del centro al punto más lejano, "cx", "cy" centro de lo recogido}."""
+    spots = [(sum(p["x"] for p in m) / len(m), sum(p["y"] for p in m) / len(m)) for m in cluster(own, w, h, SPOT)]
+    spots.sort()
+    ps = passes(own)
+    per = len(own) / len(ps)
+    cx, cy = sum(p["x"] for p in own) / len(own), sum(p["y"] for p in own) / len(own)
+    if per >= CLUSTER_PER_PASS:
+        kind = "c"
+    elif len(ps) < 2:
+        kind = "u"
+    elif len(spots) == 1:
+        kind = "f"
+    else:
+        kind = "z"
+    rad = max([RAD_MIN] + [math.hypot((x - cx) * w, (y - cy) * h) for x, y in spots])
+    return {"type": kind, "spots": spots, "n": max(1, int(per + 0.5)), "rad": rad, "cx": cx, "cy": cy}
 
 
 def size(mapid, sizes):
@@ -128,6 +164,10 @@ def _group(kind, members, w, h, val, node_items, prof=None):
         r = respawn(own, kind)
         if r:
             g["respawn"], g["respawn_own"] = r, True
+        if kind == "n":
+            sh = shape(own, w, h)
+            g["shape"], g["spots"], g["n"], g["rad"] = sh["type"], sh["spots"], sh["n"], sh["rad"]
+            g["x"], g["y"] = round(sh["cx"], 4), round(sh["cy"], 4)      # el centro, donde tú has recogido
     return g
 
 
@@ -163,25 +203,78 @@ def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=Non
     gm_points: [(x, y, tipo)] de GatherMate2; picks: apuntes de ese mapa ({t, x, y, kind, id, copper, items});
     node_items(tipo) → {objeto: cantidad} por nodo de ese tipo, o None si no se sabe."""
     w, h, sized = size(mapid, sizes)
+    def roam_pick(p):
+        return p["kind"] == "n" and (p.get("id") in ROAMING_NODES or bool(ROAMING_ITEMS & {int(i) for i in p["items"]}))
+    roam = [dict(p, prof=default_prof) for p in picks if roam_pick(p)]
+    picks = [p for p in picks if not roam_pick(p)]
+
+    def roams(t):
+        return bool(ROAMING_ITEMS & {int(i) for i in ((node_items(t) if node_items else None) or {})})
     # gm_points: lista (una sola profesión) o {profesión: lista}. Hierbas y minerales van en grupos aparte: no todos
     # los personajes recogen las dos cosas. Un apunte propio es de la profesión del nodo conocido más cercano.
     by_prof = gm_points if isinstance(gm_points, dict) else {default_prof: gm_points or []}
-    nodes = {prof: [{"x": x, "y": y, "type": t} for x, y, t in pts] for prof, pts in by_prof.items()}
+    roam += [{"x": x, "y": y, "type": t, "prof": prof} for prof, pts in by_prof.items() for x, y, t in pts if roams(t)]
+    nodes = {prof: [{"x": x, "y": y, "type": t} for x, y, t in pts if not roams(t)] for prof, pts in by_prof.items()}
+    mine = {}                   # recogidas propias por profesión
     for p in picks:
         if p["kind"] != "n":
             continue
         near = min(((dist(p, q, w, h), prof) for prof, pts in nodes.items() for q in pts if "t" not in q), default=None)
-        nodes.setdefault(near[1] if near and near[0] <= 2 * RADIUS else default_prof, []).append(p)
+        mine.setdefault(near[1] if near and near[0] <= 2 * RADIUS else default_prof, []).append(p)
+    # La misma planta en un radio de POOL yardas, de la que solo coges una por pasada, es un único nodo que salta de
+    # sitio (así van en el servidor: un grupo de puntos del que salen unos pocos a la vez). Va en un solo grupo, una
+    # zona ancha, y no en uno por sitio.
+    pooled = []
+    for prof, ps in sorted(mine.items()):
+        rest, by_id = [], {}
+        for p in ps:
+            by_id.setdefault(p.get("id"), []).append(p)
+        for nid, same in by_id.items():
+            for m in (cluster(same, w, h, POOL) if nid else [same]):
+                pas = passes(m)
+                if nid and len(pas) >= 2 and all(len(pp) == 1 for pp in pas):
+                    pooled.append((prof, m))
+                else:
+                    rest += m
+        nodes.setdefault(prof, []).extend(rest)
     keep = worth_npcs(picks, val, rate_gph)
     mobs = [p for p in picks if p["kind"] == "k" and p["id"] in keep]
     groups = [_group("n", m, w, h, val, node_items, prof) for prof, pts in sorted(nodes.items()) for m in cluster(pts, w, h)]
+    for prof, m in pooled:
+        g = _group("n", m, w, h, val, node_items, prof)
+        g["pool"] = True
+        groups.append(g)
     groups += [_group("k", m, w, h, val, None) for m in cluster(mobs, w, h)]
+    # Loto negro: cada punto conocido lleva su parte del premio. Si cae en un grupo con datos propios, se la suma a
+    # ese grupo (un grupo es un sitio, no un tipo de planta: no hace falta otro grupo encima); el resto va en grupos
+    # aparte («rare»), que entran en la ruta aunque solo vengan de GatherMate2.
+    item = sorted(ROAMING_ITEMS)[0]
+    share = (val(item) or 0) * ROAM_UP / len(roam) if roam else 0
+    loose = []
+    for p in roam:
+        home = min((g for g in groups if g["kind"] == "n" and g["prof"] == p["prof"] and g["own"]),
+                   key=lambda g: dist(g, p, w, h), default=None)
+        if home and dist(home, p, w, h) <= RADIUS:
+            home["value"] = (home["value"] or 0) + share
+            home["roam"] = home.get("roam", 0) + 1
+            if item not in home["items"]:
+                home["items"] = (home["items"] + [item])[:TOP_ITEMS + 1]
+        else:
+            loose.append(p)
+    for m in (cluster(loose, w, h) if loose else []):
+        own, gm = [p for p in m if "t" in p], [p for p in m if "t" not in p]
+        groups.append({"x": round(sum(p["x"] for p in m) / len(m), 4), "y": round(sum(p["y"] for p in m) / len(m), 4),
+                       "kind": "n", "prof": m[0]["prof"], "gm": len(gm), "own": len(own), "src": "own" if own else "gm",
+                       "items": [item], "respawn": ROAM_RESPAWN, "respawn_own": False, "rare": True,
+                       "value": max(1.0, share * len(m)),
+                       "types": sorted({p["type"] for p in gm}), "ids": sorted({p["id"] for p in own if p.get("id")}),
+                       "gm_value": 0, "passes": 0, "per_pass": 0})
     for kind, prof in [("n", prof) for prof in sorted(nodes)] + [("k", None)]:
-        same = [g for g in groups if g["kind"] == kind and g["prof"] == prof]
+        same = [g for g in groups if g["kind"] == kind and g["prof"] == prof and not g.get("rare")]
         known = sorted(g["respawn"] for g in same if g["respawn"])
         # reaparición del mapa: la mediana de los grupos que la tienen; si ninguno, la supuesta
         fallback = known[len(known) // 2] if known else RESPAWN[kind]
-        ownv = [g for g in same if g["value"] is not None]
+        ownv = [g for g in same if g["value"] is not None and g["per_pass"]]
         # nodos que hay a la vez, de los conocidos: lo que sale por pasada en los grupos con datos
         both = [g for g in ownv if g["gm"]]
         alive = (sum(g["per_pass"] for g in both) / sum(g["gm"] for g in both)) if both else ALIVE
@@ -235,6 +328,23 @@ def build(points, picks, sizes, val, rate_gph=None, node_items=None, kinds=("her
     return out
 
 
+# La reaparición es una horquilla. Sin medir, la de las hierbas y vetas va de 3 a 15 minutos: 15 es lo que traen en
+# AzerothCore (`gameobject.spawntimesecs` = 900, en grupos compartidos de los que salen unos pocos a la vez), y 3
+# porque en Forever un mismo punto ha dado planta a los 2,9 y a los 4,2 minutos de recogerlo (22/12, datos propios).
+RESPAWN_RANGE = {"n": (180, 900)}
+MEASURED_LO = 0.8               # con la reaparición medida por pasadas, el mínimo es esta parte de ella
+
+
+def resp_range(g):
+    """(mínimo, máximo) en segundos de la reaparición de un grupo, para el juego."""
+    r = int(g["respawn"])
+    if g.get("respawn_own"):
+        return int(r * MEASURED_LO), r
+    if g.get("rare") or g["kind"] not in RESPAWN_RANGE:
+        return int(r * MEASURED_LO), r
+    return RESPAWN_RANGE[g["kind"]]
+
+
 def lua_lines(ruta):
     """Las líneas del bloque `ruta` de Farmeo.lua. Por grupo: x, y, k (n nodo, k criatura), v cobre por pasada,
     r segundos de reaparición, s = 1 si el tiempo es supuesto, o origen (gm, own, both), p profesión (herb, mine; las
@@ -245,7 +355,14 @@ def lua_lines(ruta):
                      f'ord = {{{",".join(str(i + 1) for i in r["order"])}}}, g = {{')
         for g in r["groups"]:
             prof = 'p="%s",' % g["prof"] if g.get("prof") else ""
-            lines.append(f'{{x={g["x"]:.4f},y={g["y"]:.4f},k="{g["kind"]}",v={int(round(g["value"]))},r={int(g["respawn"])},'
+            if g.get("rare"):
+                prof += "rare=1,"
+            if g.get("shape"):
+                prof += 't="%s",n=%d,rad=%d,pts={%s},' % (g["shape"], g["n"], int(round(g["rad"])),
+                                                         ",".join("{%.4f,%.4f}" % s for s in g["spots"]))
+            lo, hi = resp_range(g)
+            prof += "r0=%d," % lo
+            lines.append(f'{{x={g["x"]:.4f},y={g["y"]:.4f},k="{g["kind"]}",v={int(round(g["value"]))},r={hi},'
                          f's={0 if g["respawn_own"] else 1},o="{g["src"]}",{prof}it={{{",".join(str(i) for i in g["items"])}}}}},')
         lines.append("} },")
     lines.append("},")

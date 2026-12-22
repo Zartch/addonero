@@ -347,6 +347,10 @@ El tooltip de cada objeto muestra el precio guardado y qué personaje tuyo lo fa
 | `/oro banco` | Lo mismo, abierto en la pestaña Banco (lo último que se vio al abrir el banco con cada personaje). |
 | `/oro farmear` | Dónde farmear a tu nivel: lo que has medido, lo que puedes explorar y la recolección. |
 | `/oro ruta` | Enciende o apaga la ruta de reaparición: la siguiente parada en pantalla, los grupos y la ruta en el mapa grande y una marca en el minimapa. |
+| `/oro ruta alcance <yardas>` | A qué distancia se da un grupo por visto (80 por defecto): lo que alcanza tu rastreo de hierbas en el minimapa. |
+| `/oro nodos` | Enciende o apaga a la vez la ruta y los destellos; es lo mismo que el botón «Nodos» de la barra de la ruta, junto a «Vacío» (`/oro nodos boton` lo quita o lo pone). |
+| `/oro destellos` | Enciende o apaga el brillo sobre la planta o la veta que tienes al lado. Cambia cuatro ajustes de la tecla de interacción del juego y los devuelve al apagar. |
+| `/oro ruta externos` | Mete o saca de la ruta los grupos que solo vienen de GatherMate2. Por defecto fuera: la ruta usa solo donde has recogido o cazado tú. |
 | `/oro ruta vacio` | Apunta que el grupo donde estás no tiene nada (se lo ha llevado otro). |
 | `/oro cebos` | Ventana de muros y cebos: lista blanca, sin clasificar y lista negra. |
 | `/oro cliente` | Versión, interfaz, reino, conjunto de reglas y clave de mercado. También se guarda al entrar en `OroborosDB.client`. |
