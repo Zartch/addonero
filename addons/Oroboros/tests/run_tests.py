@@ -13,7 +13,7 @@ CAT_TEST = os.path.join(ROOT, "tests", "catalogo_sintetico.json")
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(os.path.join(ROOT, "tests", "mock_wow.lua"), encoding="utf-8").read())
 ns = lua.eval("{}")
-for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Ruta.lua", "CebosPanel.lua", "Misiones.lua"]:
+for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Ruta.lua", "Mirar.lua", "Destellos.lua", "Nodos.lua", "CebosPanel.lua", "Misiones.lua"]:
     chunk = lua.execute("return function(src, name) return assert(loadstring(src, name)) end")(
         open(os.path.join(ADDON, f), encoding="utf-8").read(), "@" + f)
     chunk("Oroboros", ns)
@@ -528,7 +528,7 @@ OroborosFarmeo.ruta = { [1429] = { w = 1000, h = 1000, sized = true, ord = { 1, 
     { x = 0.10, y = 0.30, k = "n", v = 1000, r = 600, s = 1, o = "both", it = { 2447 } },
     { x = 0.20, y = 0.30, k = "n", v = 1000, r = 600, s = 1, o = "gm", it = {} },
     { x = 0.80, y = 0.30, k = "n", v = 5000, r = 600, s = 0, o = "own", it = {} } } } }
-OroborosDB.ruta = nil; IsMounted = function() return MOUNTED end; GetUnitSpeed = function() return SPEED end
+OroborosDB.ruta = { ext = true }; IsMounted = function() return MOUNTED end; GetUnitSpeed = function() return SPEED end
 UnitOnTaxi = function() return TAXI end; MOUNTED, SPEED, TAXI = false, 0, false""")
 RUTA.Rebuild()
 check(abs(RUTA.Travel(14) - 2) < 1e-9 and abs(RUTA.Travel(700) - (3 + 700 / 11.2)) < 1e-9,
@@ -543,18 +543,26 @@ lua.execute("""_CH0 = OroborosFarmeo.chars; OroborosFarmeo.chars = { [ns_CharKey
 OroborosFarmeo.ruta[1429].g[4] = { x = 0.11, y = 0.30, k = "n", v = 90000, r = 600, s = 1, o = "gm", p = "mine", it = {} }""")
 check(4 not in [c.i for c in RUTA.Next(1429, 0.105, 0.3, 300100, 5).values()], "ruta: un grupo de minerales no se propone a quien no tiene minería")
 lua.execute("OroborosFarmeo.chars[ns_CharKey()].gather.mine = {}")
-check([c.i for c in RUTA.Next(1429, 0.105, 0.3, 300100, 5).values()][0] == 4, "ruta: con minería, sí")
+check(4 in [c.i for c in RUTA.Next(1429, 0.105, 0.3, 300100, 5).values()][:2], "ruta: con minería, sí")
 lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosFarmeo.chars = _CH0")
 check(RUTA.Prob(None, 600, 0) == 0.6 and RUTA.Prob(100, 600, 400) == 0.5 and RUTA.Prob(100, 600, 5000) == 1
       and RUTA.Prob(100, 600, 50) == 0, "ruta: la probabilidad de un grupo sube con el tiempo hasta su reaparición")
 _ch = lambda t: [c.i for c in RUTA.Next(1429, 0.105, 0.3, t, 5).values()]
-check(_ch(300100) == [1, 3, 2], f"ruta: primero lo que tienes al lado, luego lo que más vale por segundo de viaje ({_ch(300100)})")
+check(_ch(300100) == [1, 2, 3], f"ruta: primero lo que tienes al lado, y camino de lo que más vale recoge lo que pilla de paso ({_ch(300100)})")
+_w = [bool(c.way) for c in RUTA.Next(1429, 0.105, 0.3, 300100, 5).values()]
+check(_w == [False, True, False], f"ruta: lo que se recoge de paso va marcado ({_w})")
+lua.execute('OroborosFarmeo.ruta[1429].g[4] = { x = 0.45, y = 0.90, k = "n", v = 1000, r = 600, s = 1, o = "own", it = {} }')
+check(_ch(300100) == [1, 2, 3, 4], f"ruta: lo que obliga a un rodeo grande no se mete de camino ({_ch(300100)})")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil")
 RUTA.OnPick(lua.eval("{ m = 1429, x = 0.105, y = 0.3, t = 300100 }"))
-check(RUTA.Last(1429, 1) == 300100 and _ch(300100)[0] == 3 and _ch(300100)[-1] == 1,
-      f"ruta: recién recogido, el grupo pasa al final ({_ch(300100)})")
+check(RUTA.Last(1429, 1) == 300100 and _ch(300100) == [2, 3],
+      f"ruta: recién recogido, el grupo sale de la ruta hasta que le toque ({_ch(300100)})")
+check(1 not in _ch(300100 + 100) and _ch(300100 + 200)[-1] == 1 and _ch(300100 + 280)[0] == 1,
+      f"ruta: vuelve a entrar cuando al llegar ya debería estar: primero al final de la vuelta, luego el primero ({_ch(300200)}, {_ch(300300)}, {_ch(300380)})")
 check(_ch(300100 + 600)[0] == 1, "ruta: pasada su reaparición, vuelve a ser la primera parada")
 _n1 = list(RUTA.Next(1429, 0.105, 0.3, 300100, 5).values())[0]
-check(abs(_n1.eta - 53 - (695 - 700) / 14) < 1e-6 and _n1.p == 0.6, f"ruta: cada parada lleva su tiempo de viaje y su probabilidad ({_n1.eta})")
+_n2 = list(RUTA.Next(1429, 0.105, 0.3, 300100, 5).values())[1]
+check(abs(_n1.eta - (3 + 95 / 14)) < 1e-6 and _n1.p == 0.6 and abs(_n2.eta - (3 + 95 / 14 + 6 + 3 + 600 / 14)) < 1e-6, f"ruta: cada parada lleva su tiempo de viaje y su probabilidad ({_n1.eta})")
 lua.execute("WORLD.X = 200; LOG = {}"); _at(300200)
 check(RUTA.Empty() == 2 and RUTA.Last(1429, 2) == 300200 and any("vacío" in l for l in G.LOG.values()),
       "ruta: /oro ruta vacio marca el grupo donde estás")
@@ -575,18 +583,355 @@ lua.execute("WORLD.X = 100"); _at(301000); RUTA.Tick()
 _at(301010); _loot((2447, [(_go(910), 1)])); fire("LOOT_OPENED")
 lua.execute("WORLD.X = 500"); _at(301060); RUTA.Tick()
 check(RUTA.Last(1429, 1) == 301010, f"ruta: si recoges en el grupo, cuenta la hora de la recogida ({RUTA.Last(1429, 1)})")
+# con el rastreo no hace falta llegar: pasar a 80 yardas y seguir de largo ya lo da por vacío; el alcance se ajusta
+lua.execute("OroborosDB.ruta.marks = {}"); RUTA.Rebuild()
+lua.execute("WORLD.X = 730"); _at(302000); RUTA.Tick()
+check(RUTA.Inside().i == 3, "ruta: a 70 yardas del grupo ya cuenta como visto, sin llegar")
+lua.execute("WORLD.X = 500"); _at(302040); RUTA.Tick()
+check(RUTA.Last(1429, 3) == 302040, "ruta: pasar a la distancia del rastreo y seguir de largo marca el grupo como vacío")
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("ruta alcance 50")
+check(RUTA.Reach() == 50 and any("50 yardas" in l for l in G.LOG.values()), "ruta: /oro ruta alcance cambia la distancia")
+lua.execute("OroborosDB.ruta.marks = {}"); RUTA.Rebuild()
+lua.execute("WORLD.X = 730"); _at(302100); RUTA.Tick(); lua.execute("WORLD.X = 500"); _at(302140); RUTA.Tick()
+check(RUTA.Last(1429, 3) is None, "ruta: con un alcance de 50 yardas, pasar a 70 no cuenta")
+G.SlashCmdList.OROBOROS("ruta alcance 5"); check(RUTA.Reach() == 50, "ruta: un alcance fuera de 20-300 no se acepta")
+lua.execute("OroborosDB.ruta.reach = nil; OroborosDB.ruta.marks = {}"); RUTA.Rebuild()
+lua.execute("WORLD.X = 150"); _at(302200); RUTA.Tick()        # entre dos grupos: los dos a la vista
+_at(302210); _loot((2447, [(_go(920), 1)])); fire("LOOT_OPENED")      # recoges a 50 yardas de cada uno: es del 1
+lua.execute("WORLD.X = 500"); _at(302260); RUTA.Tick()
+check(RUTA.Last(1429, 1) == 302210 and RUTA.Last(1429, 2) == 302260,
+      f"ruta: con dos grupos a la vista, el que recoges cuenta la recogida y el otro queda vacío ({RUTA.Last(1429, 1)}, {RUTA.Last(1429, 2)})")
+# /oro ruta mirar (prueba): pone el minimapa con el grupo bajo el ratón, pregunta y lo deja como estaba
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("ruta mirar")
+check(any("no tiene la función" in l for l in G.LOG.values()), "mirar: sin la función del cliente, lo dice y no toca nada")
+lua.execute("""MM = { calls = {}, w = 140, points = { { "CENTER", nil, "CENTER", 5, 6 } } }
+local function rec(name) return function(_, ...) MM.calls[#MM.calls + 1] = { name, ... } end end
+local idx = { SetAlpha = rec("SetAlpha"), SetClampedToScreen = rec("SetClampedToScreen"), ClearAllPoints = function() MM.points = {} end,
+    SetPoint = function(_, ...) MM.points[#MM.points + 1] = { ... } end, SetSize = function(_, w) MM.w = w end,
+    GetZoom = function() return 0 end, GetWidth = function() return MM.w end, GetHeight = function() return MM.w end,
+    GetAlpha = function() return 1 end, GetFrameStrata = function() return "LOW" end, SetFrameStrata = rec("SetFrameStrata"),
+    IsClampedToScreen = function() return true end, IsMouseClickEnabled = function() return true end,
+    IsMouseWheelEnabled = function() return true end, SetMouseClickEnabled = rec("clicks"), EnableMouseWheel = rec("wheel"),
+    GetNumPoints = function() return #MM.points end, GetPoint = function(_, i) return unpack(MM.points[i], 1, 5) end,
+    GetEffectiveScale = function() return 1 end, UpdateBlips = function() end }
+Minimap = setmetatable({}, { __index = idx })
+CURSOR = { 500, 400 }; GetCursorPosition = function() return CURSOR[1], CURSOR[2] end
+ANSWERS = { { lines = { { leftText = "Gromsanguina\\nSolea" }, { leftText = "oculto" } } }, nil }
+SECRETS = { oculto = true }
+C_TooltipInfo = { GetMinimapMouseover = function() return table.remove(ANSWERS, 1) end }
+WORLD.X = 105; LOG = {}""")
+G.SlashCmdList.OROBOROS("ruta mirar")
+ns.Mirar._step(); ns.Mirar._step()
+_p1 = lua.eval("MM.points[1]"); _w1 = lua.eval("MM.w")
+ns.Mirar._step(); ns.Mirar._step(); ns.Mirar._step()
+_p2 = lua.eval("MM.points[1]"); _w2 = lua.eval("MM.w")
+ns.Mirar._step(); ns.Mirar._step()
+_ml = " | ".join(G.LOG.values())
+check((_w1, _p1[4], _p1[5]) == (21, 500, 400) and abs(_w2 - 16 * 2 * 233.3 / 160) < 1e-6 and abs(_p2[4] - (500 + 5.002 * _w2 / 466.6)) < 1e-3 and _p2[5] == 400,
+      f"mirar: primero el minimapa entero bajo el ratón, luego el grupo más cercano ({_w1}, {_p1[4]}, {_w2:.1f}, {_p2[4]:.2f})")
+check("todo el alcance del rastreo: 3 cosas (1 en secreto): Gromsanguina, Solea" in _ml and "grupo 1, a 5 yardas: 0 cosas" in _ml and "hecho" in _ml,
+      f"mirar: dice lo que contesta el juego en cada lectura ({_ml[-260:]})")
+check(lua.eval("MM.w") == 140 and lua.eval("#MM.points") == 1 and lua.eval("MM.points[1][1]") == "CENTER"
+      and lua.eval("MM.points[1][4]") == 5 and lua.eval("MM.points[1][5]") == 6,
+      "mirar: al acabar, el minimapa vuelve a su tamaño y a su sitio")
+lua.execute("CURSOR = { 500, 400 }; ANSWERS = { {} }; LOG = {}"); G.SlashCmdList.OROBOROS("ruta mirar")
+ns.Mirar._step(); ns.Mirar._step(); lua.execute("CURSOR[1] = 520"); ns.Mirar._step()
+check(any("el ratón se ha movido" in l for l in G.LOG.values()), "mirar: si mueves el ratón, la lectura no vale y lo dice")
+for _ in range(4): ns.Mirar._step()
+check(lua.eval("MM.w") == 140 and any("hecho" in l for l in G.LOG.values()), "mirar: tras una lectura que no vale, también deja el minimapa como estaba")
+lua.execute("Minimap = nil; C_TooltipInfo = nil; SECRETS = {}; GetCursorPosition = nil")
+# Destellos: brilla la planta o la veta que el juego elige a tu lado; los ajustes del juego se guardan y se devuelven
+DEST = ns.Destellos
+G.ns_D = DEST
+lua.execute("""CVARS = { softTargetInteract = "0", SoftTargetIconGameObject = "0", SoftTargetInteractArc = "0", SoftTargetInteractRange = "20.000000" }
+C_CVar = { GetCVar = function(k) return CVARS[k] end, SetCVar = function(k, v) CVARS[k] = v end }
+COMBAT = false; InCombatLockdown = function() return COMBAT end
+SOFT = nil; UnitExists = function(u) return u == "softinteract" and SOFT ~= nil end
+UnitIsGameObject = function() return SOFT and SOFT.object end
+PLATE = { UnitFrame = { SoftTargetFrame = { Icon = { IsShown = function() return SOFT and SOFT.atlas ~= nil end,
+    GetTexture = function() return nil end, GetAtlas = function() return SOFT and SOFT.atlas end } } } }
+C_NamePlate = { GetNamePlateForUnit = function() return SOFT and PLATE or nil end }
+OroborosDB.destellos = nil; LOG = {}""")
+G.SlashCmdList.OROBOROS("destellos")
+_cv = dict(G.CVARS.items())
+check(DEST.On() and (_cv["softTargetInteract"], _cv["SoftTargetIconGameObject"], _cv["SoftTargetInteractArc"], _cv["SoftTargetInteractRange"]) == ("3", "1", "2", "20.000000")
+      and dict(G.OroborosDB.destellos.saved.items()) == {"softTargetInteract": "0", "SoftTargetIconGameObject": "0", "SoftTargetInteractArc": "0"},
+      f"destellos: al encender pone los ajustes que faltan y guarda los tuyos; un alcance de 15 o más se deja ({_cv})")
+lua.execute('SOFT = { object = true, atlas = "Cursor_GatherHerbs_32" }'); fire("PLAYER_SOFT_INTERACT_CHANGED")
+check(DEST.shown == "herb", "destellos: brilla la planta que el juego elige")
+lua.execute('SOFT = { object = true, atlas = "Cursor_Mine_32" }'); fire("PLAYER_SOFT_INTERACT_CHANGED")
+check(DEST.shown == "mine", "destellos: y la veta")
+lua.execute('G_CK = ns_CharKey(); _CH1 = OroborosFarmeo.chars; OroborosFarmeo.chars = { [G_CK] = { gather = { herb = {} } } }'); fire("PLAYER_SOFT_INTERACT_CHANGED")
+check(DEST.shown is None, "destellos: una veta no brilla para quien no tiene minería")
+lua.execute('OroborosFarmeo.chars = _CH1; SOFT = { object = true, atlas = "Cursor_Mail_32" }'); fire("PLAYER_SOFT_INTERACT_CHANGED")
+check(DEST.shown is None, "destellos: un buzón no brilla")
+lua.execute('SOFT = { object = false, atlas = "Cursor_GatherHerbs_32" }'); fire("NAME_PLATE_UNIT_ADDED")
+check(DEST.shown is None, "destellos: lo que no es un objeto del mundo no brilla")
+# la ruta se entera: el grupo donde estás tiene algo seguro, y al irte no queda como vacío
+lua.execute("OroborosDB.ruta.marks = {}; WORLD.X = 100"); RUTA.Rebuild(); _at(303000); RUTA.Tick()
+lua.execute('SOFT = { object = true, atlas = "Cursor_GatherHerbs_32" }'); fire("PLAYER_SOFT_INTERACT_CHANGED")
+check(RUTA.Prob(RUTA.Last(1429, 1), 600, 303000) == 1, "destellos: un nodo visto a tu lado pone su grupo de la ruta como seguro")
+lua.execute("SOFT = nil; WORLD.X = 500"); _at(303060); RUTA.Tick()
+check(RUTA.Last(1429, 1) == 303000 - 600, "destellos: irte de un grupo donde viste un nodo no lo marca vacío")
+lua.execute("COMBAT = true; LOG = {}"); G.SlashCmdList.OROBOROS("destellos")
+check(not DEST.On() and G.CVARS["softTargetInteract"] == "3" and any("salir de combate" in l for l in G.LOG.values()),
+      "destellos: en combate no toca los ajustes y lo dice")
+lua.execute("COMBAT = false; CVARS.SoftTargetInteractArc = '1'"); fire("PLAYER_REGEN_ENABLED")
+_cv = dict(G.CVARS.items())
+check((_cv["softTargetInteract"], _cv["SoftTargetIconGameObject"], _cv["SoftTargetInteractArc"]) == ("0", "0", "1")
+      and len(dict(G.OroborosDB.destellos.saved.items())) == 0,
+      f"destellos: al apagar devuelve tus ajustes, salvo el que cambiaste tú después ({_cv})")
+# Formas en el juego: un racimo no se cierra con la primera planta, y la flecha va al punto que falta
+lua.execute("""OroborosDB.ruta.marks = {}; OroborosDB.ruta.on = true; WORLD.X = 400; LOG = {}
+OroborosFarmeo.ruta[1429].g[4] = { x = 0.42, y = 0.30, k = "n", v = 9000, r = 600, s = 1, o = "own", t = "c", n = 2, rad = 30,
+    pts = { { 0.40, 0.30 }, { 0.44, 0.30 } }, it = {} }""")
+RUTA.Rebuild(); _at(800000); RUTA.Tick(True)
+_tx = RUTA.Target(1429, 4, 0.39, 0.3)
+check(list(RUTA.Chain()[0].values())[0].i == 4 and abs(_tx[0] - 0.40) < 1e-9, f"racimo: la parada es el racimo y el destino su punto más cercano ({_tx[0]})")
+RUTA.OnPick(lua.eval("{ m = 1429, x = 0.401, y = 0.3, t = 800010, k = 'n' }"))
+_c0 = list(RUTA.Chain()[0].values())[0]
+_tx = RUTA.Target(1429, 4, 0.40, 0.3)
+_s1, _s2 = RUTA.Summary()
+check(_c0.i == 4 and RUTA.Last(1429, 4) is None and abs(_tx[0] - 0.44) < 1e-9 and "llevas 1 de 2" in _s1,
+      f"racimo: tras la primera planta sigue siendo la parada, apunta al punto que falta y lo dice ({_s1})")
+RUTA.OnPick(lua.eval("{ m = 1429, x = 0.441, y = 0.3, t = 800030, k = 'n' }"))
+check(RUTA.Pending() is None and RUTA.Last(1429, 4) == 800010 and list(RUTA.Chain()[0].values())[0].i != 4,
+      "racimo: con las plantas esperadas se cierra, con la hora de la primera, y la ruta sigue")
+lua.execute("OroborosDB.ruta.marks = {}"); RUTA.Rebuild(); _at(801000); RUTA.Tick(True)
+RUTA.OnPick(lua.eval("{ m = 1429, x = 0.401, y = 0.3, t = 801000, k = 'n' }"))
+lua.execute("WORLD.X = 700"); _at(801020); RUTA.Tick()
+check(RUTA.Pending() is None and RUTA.Last(1429, 4) == 801000, "racimo: si te vas con una sola, también se cierra")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosDB.ruta.marks = {}; OroborosDB.ruta.legs = nil; WORLD.X = 500"); RUTA.Rebuild()
+# Una zona ancha (una planta que sale cada vez en un sitio, a 110 yardas uno de otro) solo se da por vacía si la has visto entera
+lua.execute("""OroborosDB.ruta.marks = {}; OroborosDB.ruta.resp = nil; OroborosDB.ruta.on = true; WORLD.X = 430
+OroborosFarmeo.ruta[1429].g[4] = { x = 0.50, y = 0.30, k = "n", v = 1, r = 600, s = 1, o = "own", t = "z", n = 1, rad = 55, pts = {}, it = {} }""")
+RUTA.Rebuild(); _at(850000); RUTA.Tick()
+lua.execute("WORLD.X = 350"); _at(850060); RUTA.Tick()
+check(RUTA.Last(1429, 4) is None, "zona: pasar a 70 yardas del centro de una zona de 55 de radio no la da por vista")
+lua.execute("WORLD.X = 480"); _at(850100); RUTA.Tick(); lua.execute("WORLD.X = 350"); _at(850160); RUTA.Tick()
+check(RUTA.Last(1429, 4) == 850160, "zona: pasar a 20 yardas del centro, sí: todos sus puntos caben en el alcance")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosDB.ruta.marks = {}; WORLD.X = 500"); RUTA.Rebuild(); RUTA.Tick(True)
+# Una zona con puntos conocidos se da por vacía al haber mirado todos sus puntos, y la flecha lleva al que falta
+lua.execute("""OroborosDB.ruta.marks = {}; OroborosDB.ruta.resp = nil; OroborosDB.ruta.on = true; WORLD.X = 300
+OroborosFarmeo.ruta[1429].g[4] = { x = 0.50, y = 0.30, k = "n", v = 90000, r = 600, s = 1, o = "own", t = "z", n = 1, rad = 200,
+    pts = { { 0.30, 0.30 }, { 0.70, 0.30 } }, it = {} }""")
+RUTA.Rebuild(); _at(860000); RUTA.Tick()
+_tz = RUTA.Target(1429, 4, 0.30, 0.3)
+check(RUTA.Last(1429, 4) is None and abs(_tz[0] - 0.70) < 1e-9 and RUTA.Nearest(1429, 0.72, 0.3)[0] == 4,
+      f"zona ancha: con un punto mirado aún no está vacía, el destino es el que falta y lo recogido junto a un punto es suyo ({_tz[0]})")
+lua.execute("WORLD.X = 500"); _at(860040); RUTA.Tick()
+check(RUTA.Last(1429, 4) is None, "zona ancha: pasar por el centro no la da por vista")
+lua.execute("WORLD.X = 690"); _at(860090); RUTA.Tick()
+check(RUTA.Last(1429, 4) == 860090, "zona ancha: mirado el último punto sin recoger, vacía")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosDB.ruta.marks = {}; WORLD.X = 500"); RUTA.Rebuild(); RUTA.Tick(True)
+# Aprendizaje: quién se llevó el nodo y cuándo vuelve
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.resp = nil; OroborosDB.ruta.legs = nil; OroborosDB.ruta.on = true; WORLD.X = 500"); RUTA.Rebuild()
+_g2 = lua.eval("OroborosFarmeo.ruta[1429].g[2]")
+_mk = lambda t, e=False: RUTA.Mark(1429, 0.20, 0.3, t, e)
+_mk(900000)
+check(tuple(RUTA.Bounds(1429, _g2)) == (0, 600) and tuple(RUTA.Window(1429, 2))[:2] == (900000, 900600),
+      "aprender: sin saber nada, un grupo que cogiste vuelve en algún momento de los 10 minutos supuestos")
+_mk(900300, True)
+check(RUTA.Window(1429, 2)[2].k == "mine" and RUTA.Last(1429, 2) == 900000,
+      "aprender: verlo vacío antes de que le toque no es un expolio ni mueve su reloj")
+_mk(900700, True)
+_w = RUTA.Window(1429, 2)
+check(_w[2].k == "gone" and _w[2].x is True and _w[2].a == 900600 and (_w[0], _w[1]) == (900700, 901200) and RUTA.Left(1429, 2, 900700)[1] is True,
+      f"aprender: vacío cuando ya tenía que estar es un expolio, y la cuenta no empieza de cero: sigue de vuelta en vuelta desde tu recogida ({_w[2].a}, {_w[0]}, {_w[1]})")
+_mk(901000, True)
+_w = RUTA.Window(1429, 2)
+check((_w[0], _w[1]) == (901000, 901200) and _w[2].a == 900600, f"aprender: marcarlo vacío otra vez no reinicia la cuenta: no vuelve antes de ahora ni después de lo que ya se sabía ({_w[0]}, {_w[1]})")
+check(RUTA.ProbAt(1429, 2, _g2, 901100) == 0.5 and RUTA.Due(1429, 2) == 901100 and RUTA.Left(1429, 2, 901000)[0] == "~3m", "aprender: la probabilidad y el contador salen de esa ventana")
+_mk(901400)
+_mk(901760)
+check(tuple(RUTA.Bounds(1429, _g2)) == (0, 360), f"aprender: recogerlo dos veces seguidas baja el máximo de la reaparición al hueco entre las dos ({tuple(RUTA.Bounds(1429, _g2))})")
+_mk(901960, True); _mk(902200); _mk(902440, True); _mk(902600)
+check(tuple(RUTA.Bounds(1429, _g2)) == (240, 360),
+      f"aprender: verlo aún vacío dos veces sube el mínimo a la segunda espera más larga (una sola puede ser otro jugador) ({tuple(RUTA.Bounds(1429, _g2))})")
+check(tuple(RUTA.Window(1429, 2))[:2] == (902840, 902960), "aprender: y la ventana de lo que coges tú se cierra entre el mínimo y el máximo")
+_mk(903000, True)
+_w = RUTA.Window(1429, 2)
+check(_w[2].x is True and _w[2].a == 902900 and (_w[0], _w[1]) == (903140, 903260) and RUTA.Left(1429, 2, 903000)[0] == "~2m-4m",
+      f"aprender: con la horquilla aprendida, un expolio deja una espera estrecha ({_w[0]}, {_w[1]})")
+RUTA.Rebuild()
+_w2 = RUTA.Window(1429, 2)
+check((_w2[0], _w2[1], _w2[2].x) == (_w[0], _w[1], True) and tuple(RUTA.Bounds(1429, _g2)) == (240, 360), "aprender: todo sobrevive a un /reload")
+_mk(903400)
+check(RUTA.Window(1429, 2)[2].k == "mine" and tuple(RUTA.Bounds(1429, _g2)) == (240, 360), "aprender: recogerlo tras un expolio no enseña nada falso sobre la reaparición")
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.resp = nil"); RUTA.Rebuild()
+# Grupos al momento: lo que recoges en un sitio nuevo sale ya, sin esperar al vigilante
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.resp = nil; OroborosDB.ruta.on = true; WORLD.X = 500; _PK0 = OroborosDB.farm.picks; OroborosDB.farm.picks = {}"); RUTA.Rebuild()
+_n0 = lua.eval("#OroborosFarmeo.ruta[1429].g")
+lua.execute("NEWP = { m = 1429, x = 0.50, y = 0.90, t = 950000, k = 'n', id = 1617, c = ns_CharKey(), it = { [2447] = 2 } }; table.insert(OroborosDB.farm.picks, NEWP)")
+_at(950000); RUTA.OnPick(G.NEWP)
+_lg4 = lua.eval("OroborosFarmeo.ruta[1429].g")[_n0 + 1]
+check(lua.eval("#OroborosFarmeo.ruta[1429].g") == _n0 + 1 and _lg4.live and (_lg4.x, _lg4.y, _lg4.o, _lg4.r0, _lg4.r) == (0.5, 0.9, "own", 180, 900)
+      and _lg4.v == (1000 + 5000) // 2 and RUTA.Last(1429, _n0 + 1) == 950000,
+      f"al momento: una recogida donde no hay grupo tuyo hace uno provisional, con el valor medio de los tuyos, y pone su reloj ({_lg4.v})")
+lua.execute("table.insert(OroborosDB.farm.picks, { m = 1429, x = 0.52, y = 0.91, t = 950100, k = 'n', id = 1617, c = ns_CharKey(), it = {} })")
+RUTA.OnPick(lua.eval("OroborosDB.farm.picks[2]"))
+lua.execute("table.insert(OroborosDB.farm.picks, { m = 1429, x = 0.90, y = 0.90, t = 950200, k = 'n', id = 176589, c = ns_CharKey(), it = {} })")
+RUTA.OnPick(lua.eval("OroborosDB.farm.picks[3]"))
+check(lua.eval("#OroborosFarmeo.ruta[1429].g") == _n0 + 1, "al momento: otra recogida al lado no hace otro grupo, y el loto negro tampoco")
+RUTA.Rebuild(); RUTA.Rebuild()
+check(lua.eval("#OroborosFarmeo.ruta[1429].g") == _n0 + 1 and RUTA.Last(1429, _n0 + 1) == 950100, "al momento: tras un /reload el grupo provisional sigue, una sola vez, con su reloj")
+lua.execute("NEWM = { m = 7777, x = 0.30, y = 0.30, t = 950300, k = 'n', id = 1617, c = ns_CharKey(), it = {} }; table.insert(OroborosDB.farm.picks, NEWM)")
+RUTA.OnPick(G.NEWM)
+check(lua.eval("#OroborosFarmeo.ruta[7777].g") == 1 and lua.eval("OroborosFarmeo.ruta[7777].g[1].v") == 1000, "al momento: también en un mapa que aún no tenía ruta")
+lua.execute('OroborosFarmeo.ruta[1429].g[4] = { x = 0.51, y = 0.90, k = "n", v = 7, r = 600, s = 1, o = "own", it = {} }; table.remove(OroborosFarmeo.ruta[1429].g, 5)')
+RUTA.Rebuild()
+check(lua.eval("#OroborosFarmeo.ruta[1429].g") == _n0 + 1 and not lua.eval("OroborosFarmeo.ruta[1429].g[4].live"), "al momento: cuando Farmeo.lua ya trae un grupo en ese sitio, el provisional desaparece")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosFarmeo.ruta[7777] = nil; OroborosDB.farm.picks = _PK0; OroborosDB.ruta.marks = {}"); RUTA.Rebuild()
+# «Vacío» con la ruta en marcha: marca la siguiente parada (la de la flecha), no el grupo donde estás
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.on = true; WORLD.X = 150; LOG = {}"); RUTA.Rebuild(); _at(600000); RUTA.Tick(True)
+_nx = list(RUTA.Chain()[0].values())[0].i
+_em = RUTA.Empty()
+check(_em == _nx and RUTA.Last(1429, _nx) == 600000 and list(RUTA.Chain()[0].values())[0].i != _nx,
+      f"ruta: «Vacío» marca la siguiente parada y la ruta pasa a la que viene detrás ({_nx} → {list(RUTA.Chain()[0].values())[0].i})")
+# Tramos medidos: entre dos recogidas seguidas se apunta lo que se tarda de más que en línea recta, sin el combate
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.legs = nil"); RUTA.Rebuild()
+_T, _t600, _t700 = 700000, 3 + 600 / 14, 3 + 700 / 14
+_at(_T); RUTA.OnPick(lua.eval("{ m = 1429, x = 0.20, y = 0.3, t = %r, k = 'n' }" % _T))
+_T2 = _T + 6 + 2 * _t600
+_at(_T2); RUTA.OnPick(lua.eval("{ m = 1429, x = 0.80, y = 0.3, t = %r, k = 'n' }" % _T2))
+check(RUTA.LegF(1429, 2, 3) == 2 and RUTA.LegF(1429, 3, 2) == 2 and RUTA.LegF(1429, 1, 3) == 1,
+      f"ruta: un tramo que cuesta el doble que la línea recta queda medido, en los dos sentidos ({RUTA.LegF(1429, 2, 3)})")
+_at(_T2 + 10); fire("PLAYER_REGEN_DISABLED"); _at(_T2 + 30); fire("PLAYER_REGEN_ENABLED")
+_T3 = _T2 + 6 + _t700 + 20
+_at(_T3); RUTA.OnPick(lua.eval("{ m = 1429, x = 0.10, y = 0.3, t = %r, k = 'n' }" % _T3))
+check(RUTA.LegF(1429, 3, 1) == 1, f"ruta: el tiempo en combate no cuenta para el tramo ({RUTA.LegF(1429, 3, 1)})")
+_T4 = _T3 + 6 + 3 * (3 + 100 / 14)
+_at(_T4); RUTA.OnPick(lua.eval("{ m = 1429, x = 0.20, y = 0.3, t = %r, k = 'n' }" % _T4))
+_T5 = _T4 + 6 + 5 * _t600
+_at(_T5); RUTA.OnPick(lua.eval("{ m = 1429, x = 0.80, y = 0.3, t = %r, k = 'n' }" % _T5))
+check(RUTA.LegF(1429, 2, 3) == 2 and RUTA.LegF(1429, 1, 2) == 3, "ruta: de cada tramo vale la mejor vez; una peor (te paraste) no lo estropea")
+_lg = list(RUTA.Next(1429, 0.20, 0.3, _T5 + 5000, 5).values())
+_i2 = [c.i for c in _lg]
+check(_i2 == [2, 1, 3] and abs(_lg[1].eta - _lg[0].eta - 6 - (3 + 300 / 14)) < 1e-6,
+      f"ruta: la ruta cuenta el tramo medido con lo que se tarda de verdad ({_i2}, {_lg[1].eta - _lg[0].eta:.1f})")
+RUTA.Rebuild()
+check(RUTA.LegF(1429, 2, 3) == 2 and RUTA.LegF(1429, 1, 2) == 3, "ruta: los tramos medidos sobreviven a un /reload")
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.legs = nil; WORLD.X = 500"); RUTA.Rebuild()
+# Por defecto la ruta solo usa los grupos con datos propios; /oro ruta externos mete también los de GatherMate2
+lua.execute("OroborosDB.ruta.ext = nil; OroborosDB.ruta.marks = {}"); RUTA.Rebuild()
+check(2 not in [c.i for c in RUTA.Next(1429, 0.19, 0.3, 400000, 5).values()], "ruta: un grupo que solo viene de GatherMate2 no se propone")
+G.SlashCmdList.OROBOROS("ruta externos")
+check(2 in [c.i for c in RUTA.Next(1429, 0.19, 0.3, 400000, 5).values()], "ruta: con /oro ruta externos, sí")
+lua.execute('OroborosDB.ruta.ext = nil; OroborosFarmeo.ruta[1429].g[4] = { x = 0.15, y = 0.30, k = "n", v = 50, r = 3600, s = 1, o = "gm", rare = 1, it = { 13468 } }'); RUTA.Rebuild()
+_rr = [c.i for c in RUTA.Next(1429, 0.105, 0.3, 500000, 5).values()]
+check(4 in _rr and _rr.index(4) < _rr.index(3), f"ruta: un punto de loto negro entra aunque solo sea de GatherMate2, y se pasa por él de camino ({_rr})")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosDB.ruta.ext = true"); RUTA.Rebuild()
+# El botón de nodos: apaga la ruta y los destellos de golpe y vuelve a lo que había
+NODOS = ns.Nodos
+lua.execute("OroborosDB.nodos = nil; OroborosDB.ruta.on = true; OroborosDB.destellos.on = false"); fire("PLAYER_ENTERING_WORLD")
+check(NODOS.label == "Nodos: sí", "nodos: el botón dice si hay algo encendido")
+NODOS.Toggle()
+check(not RUTA.On() and not DEST.On() and NODOS.label == "Nodos: no", "nodos: un clic lo apaga todo")
+NODOS.Toggle()
+check(RUTA.On() and not DEST.On() and NODOS.label == "Nodos: sí", "nodos: otro clic vuelve a lo que había, sin encender lo que no estaba")
+lua.execute("OroborosDB.nodos = nil; OroborosDB.ruta.on = false"); G.SlashCmdList.OROBOROS("nodos")
+check(RUTA.On() and DEST.On(), "nodos: sin nada recordado, /oro nodos enciende la ruta y los destellos")
+G.SlashCmdList.OROBOROS("destellos")
+check(NODOS.label == "Nodos: sí" and not DEST.On(), "nodos: apagar solo los destellos deja el botón encendido por la ruta")
+check(RUTA.hudState == "on", "nodos: con la ruta encendida el botón va en su barra")
+G.SlashCmdList.OROBOROS("ruta")
+check(RUTA.hudState == "off", "nodos: con la ruta apagada la barra se queda, encogida, para poder encender")
+G.SlashCmdList.OROBOROS("nodos boton")
+check(G.OroborosDB.nodos.hide is True and RUTA.hudState == "hidden", "nodos: /oro nodos boton quita el botón, y con la ruta apagada la barra entera")
+G.SlashCmdList.OROBOROS("nodos boton")
+lua.execute("C_CVar = nil; C_NamePlate = nil; SOFT = nil; WORLD.X = 500; OroborosDB.ruta.on = true"); RUTA.Tick(True)
 _s1, _s2 = RUTA.Summary()
 check(_s1[0].isdigit() and "yd" in _s2 and "%" in _s2, f"ruta: el aviso dice la siguiente parada, la distancia y el tiempo ({_s1} / {_s2})")
-# dibujo: con un mapa y la biblioteca de GatherMate2 simulados no da error y la marca del minimapa va a la siguiente parada
+# dibujo: con un mapa y un minimapa simulados no da error y las marcas del minimapa se colocan solas
 lua.execute("""WorldMapFrame = CreateFrame(); WorldMapFrame.shown = true
 local c = CreateFrame(); c.GetWidth = function() return 1000 end; c.GetHeight = function() return 667 end
 c.GetFrameLevel = function() return 1 end
 WorldMapFrame.GetCanvas = function() return c end; WorldMapFrame.GetMapID = function() return 1429 end
-LibStub = function() return { AddMinimapIconMap = function(...) MINI = { ... } end, RemoveMinimapIcon = function() end } end""")
+Minimap = { GetWidth = function() return 140 end, GetZoom = function() return 0 end, GetFrameLevel = function() return 2 end }
+LibStub = nil""")
+lua.execute("MAP_HOOKS = {}; WorldMapFrame.HookScript = function(_, ev, fn) MAP_HOOKS[ev] = fn end")
+check(RUTA.HookMap() is True and lua.eval("type(MAP_HOOKS.OnShow)") == "function" and lua.eval("pcall(MAP_HOOKS.OnShow)"),
+      "ruta: al abrir el mapa grande la ruta se pinta en el momento, sin esperar al repaso")
 RUTA._drawMap(); RUTA._drawMini()
 _c1 = list(RUTA.Chain()[0].values())[0]
-check(G.MINI[4] == 1429 and G.MINI[5] == lua.eval("OroborosFarmeo.ruta[1429].g")[_c1.i].x,
-      "ruta: el mapa se dibuja sin errores y la marca del minimapa apunta a la siguiente parada")
+lua.execute("OroborosDB.ruta.resp = nil")
+RUTA.OnPick(lua.eval("{ m = 1429, x = 0.20, y = 0.3, t = time() - 120 }")); RUTA._drawMap()
+_ml = RUTA.mapLabels
+_mu = [m.up for m in _ml.values() if m.up]
+check(any(u.startswith("1º · llegas en ") for u in _mu) and _ml[2].down == "sale en ~8m",
+      f"ruta: en el mapa grande cada parada dice su orden y lo que tardas en llegar, y cada grupo lo que le falta para salir ({_mu}, {_ml[2].down})")
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.legs = nil"); RUTA.Rebuild(); RUTA.Tick(True); RUTA._drawMap(); RUTA._drawMini()
+_c1 = list(RUTA.Chain()[0].values())[0]
+_g1 = lua.eval("OroborosFarmeo.ruta[1429].g")[_c1.i]
+_fl = list(RUTA._mini.values())
+_live = [f for f in _fl if f.live is not None]
+_seg = [f for f in _fl if f.seg is not None][:7]      # el primer tramo: 300 yardas al este
+_px = 70 / 233.3
+check(len(_live) == 1 and _live[0].shown and abs(_live[0].px - 70 * 0.92) < 1e-6 and abs(_live[0].py) < 1e-6
+      and len(_seg) == 7 and abs(_seg[0].px - 37.5 * _px) < 1e-6 and [f.shown for f in _seg] == [True] * 5 + [False] * 2,
+      f"ruta: sin ningún otro addon, el minimapa lleva flechas por el camino a su distancia y la primera parada fija en el borde ({len(_fl)} marcas)")
+_way = RUTA.Bearing(lua.eval("OroborosFarmeo.ruta[1429]"), RUTA.pos.x, RUTA.pos.y, _g1.x, _g1.y, 0)
+check(abs(_live[0].rot - _way) < 1e-6 and abs(_seg[0].rot - _way) < 1e-6,
+      f"ruta: las flechas del minimapa apuntan hacia donde hay que ir, y la verde de ti a la primera parada ({_way:.2f})")
+import math as _m0
+lua.execute('GetCVar = function(k) return k == "rotateMinimap" and "1" or nil end; FACING_SAVE = GetPlayerFacing; GetPlayerFacing = function() return -math.pi / 2 end')
+RUTA.MiniTurn()
+check(abs(_live[0].rot - (_way + _m0.pi / 2)) < 1e-6 and abs(_seg[0].px) < 1e-6 and abs(_seg[0].py - 37.5 * _px) < 1e-6,
+      "ruta: si el minimapa gira contigo y miras al este, lo que está al este queda arriba y las flechas giran con él")
+lua.execute("GetCVar = nil; GetPlayerFacing = FACING_SAVE"); RUTA.MiniTurn()
+lua.execute("Minimap.GetZoom = function() return 5 end"); RUTA.MiniTurn()
+check(abs(_seg[0].px - 37.5 * 70 / 66.7) < 1e-6 and [f.shown for f in _seg] == [True] + [False] * 6, "ruta: con más zoom, las marcas se separan y las lejanas se esconden")
+lua.execute("Minimap.GetZoom = function() return 0 end"); RUTA.MiniTurn()
+_stops = [f for f in _fl if f.seg is None and f.live is None]
+# contadores: un grupo recogido hace poco lleva lo que le falta; los de alrededor que no están en la ruta salen en gris
+lua.execute('OroborosFarmeo.ruta[1429].g[4] = { x = 0.52, y = 0.31, k = "n", v = 900, r = 600, s = 1, o = "own", it = {} }')
+RUTA.OnPick(lua.eval("{ m = 1429, x = 0.52, y = 0.31, t = time() - 120 }")); lua.execute("WORLD.X = 500"); RUTA.Tick(True); RUTA.MiniCheck()
+_cnt = {m.gi: m.txt for m in RUTA._mini.values() if m.gi is not None}
+check(_cnt.get(4) == "~8m" and all(v == "" for k, v in _cnt.items() if k != 4), f"ruta: en el minimapa cada grupo lleva su contador de reaparición, y los que ya tocan, nada ({_cnt})")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosDB.ruta.marks = {}"); RUTA.Rebuild(); RUTA.Tick(True); RUTA._drawMini()
+_fl = list(RUTA._mini.values())
+_live = [f for f in _fl if f.live is not None]
+_seg = [f for f in _fl if f.seg is not None][:7]
+_stops = [f for f in _fl if f.seg is None and f.live is None]
+check(_stops and all(f.ring for f in _stops) and not _live[0].ring, "ruta: las paradas del minimapa son aros huecos; la primera, fuera del minimapa, una flecha")
+lua.execute("WORLD.X = 700"); RUTA.MiniTurn()
+check(_live[0].ring is True and abs(_live[0].px - 100 * _px) < 1e-6, "ruta: cuando la primera parada entra en el minimapa pasa a ser un aro, para no tapar el punto del juego")
+lua.execute("WORLD.X = 500"); RUTA.MiniTurn()
+check(not _live[0].ring, "ruta: y al alejarte vuelve a ser flecha")
+# formas en el minimapa: una zona es un aro del tamaño de su radio; un racimo, un aro pequeño por punto
+lua.execute("""OroborosFarmeo.ruta[1429].g[4] = { x = 0.56, y = 0.30, k = "n", v = 1, r = 600, s = 1, o = "own", t = "z", n = 1, rad = 50, pts = {}, it = {} }
+OroborosFarmeo.ruta[1429].g[5] = { x = 0.44, y = 0.30, k = "n", v = 1, r = 600, s = 1, o = "own", t = "c", n = 2, rad = 30,
+    pts = { { 0.42, 0.30 }, { 0.46, 0.30 } }, it = {} }
+OroborosFarmeo.ruta[1429].g[6] = { x = 0.50, y = 0.36, k = "n", v = 1, r = 600, s = 1, o = "own", t = "f", n = 1, rad = 15, pts = {}, it = {} }""")
+RUTA.MiniCheck()
+_sh = list(RUTA._mini.values())
+_zo = [m for m in _sh if m.radYd is not None]
+_sp = [m for m in _sh if m.px0 is not None]
+check(len(_zo) == 1 and abs(_zo[0].pxr - 50 * _px) < 1e-6 and len(_sp) == 3 and sorted(round(m.x, 2) for m in _sp) == [0.42, 0.46, 0.5],
+      f"formas: en el minimapa la zona es un aro de su tamaño y el racimo un aro pequeño por punto ({len(_zo)}, {len(_sp)})")
+RUTA._drawMap()
+check(RUTA.mapLabels[4].down == "zona" and RUTA.mapLabels[5].down == "racimo ×2" and RUTA.mapLabels[6].down == "fijo", "formas: en el mapa grande cada grupo dice su tipo")
+lua.execute("OroborosFarmeo.ruta[1429].g[4] = nil; OroborosFarmeo.ruta[1429].g[5] = nil; OroborosFarmeo.ruta[1429].g[6] = nil"); RUTA.MiniCheck()
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("ruta minimapa")
+check(any("27 marcas, 18 dentro del minimapa" in l for l in G.LOG.values()), f"ruta: /oro ruta minimapa cuenta lo que ha puesto ({list(G.LOG.values())[-1][-90:]})")
+lua.execute("LOG = {}; OroborosDB.ruta.on = false"); G.SlashCmdList.OROBOROS("ruta minimapa")
+check(any("la ruta está apagada" in l for l in G.LOG.values()) and len(list(RUTA._mini.values())) == 0, "ruta: y dice por qué no sale nada, y quita las marcas")
+lua.execute("OroborosDB.ruta.on = true"); RUTA._drawMini()
+_b0 = RUTA._miniBuilt(); RUTA._drawMini()
+check(RUTA._miniBuilt() == _b0, "ruta: el minimapa no se rehace si no cambian las paradas ni te mueves")
+lua.execute("WORLD.X = 540"); RUTA.Tick(True); RUTA._drawMini()
+check(RUTA._miniBuilt() > _b0, "ruta: al moverte, la ruta del minimapa se rehace desde donde estás")
+lua.execute("WORLD.X = 500"); RUTA.Tick(True)
+_r1 = lua.eval("{ w = 1000, h = 1000 }")
+import math as _m
+check(abs(RUTA.Bearing(_r1, .5, .5, .5, .4, 0)) < 1e-9 and abs(RUTA.Bearing(_r1, .5, .5, .4, .5, 0) - _m.pi / 2) < 1e-9
+      and abs(RUTA.Bearing(_r1, .5, .5, .6, .5, 0) + _m.pi / 2) < 1e-9 and abs(RUTA.Bearing(_r1, .5, .5, .4, .5, _m.pi / 2)) < 1e-9,
+      "ruta: la flecha apunta de frente al norte, gira a la izquierda hacia el oeste y descuenta hacia dónde miras")
+lua.execute("GetPlayerFacing = function() return 0 end")
+_ar = RUTA.Arrow()
+check(_ar is not None and abs(abs(_ar) - _m.pi / 2) < 1e-6, f"ruta: la flecha del aviso apunta a la siguiente parada ({_ar})")
+lua.execute("GetPlayerFacing = function() return nil end")
+check(RUTA.Arrow() is None, "ruta: si el juego no dice hacia dónde miras, no hay flecha")
 lua.execute("IN_INSTANCE = true"); RUTA.Tick(); lua.execute("IN_INSTANCE = false")
 check(len(list(RUTA.Chain()[0].values())) == 0, "ruta: dentro de una mazmorra no propone nada")
 lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("ruta")
@@ -1317,8 +1662,48 @@ check(OR.worth_npcs(_picks, _val, 60000) == {77}, "ruta: solo entran las criatur
 _rm = OR.build_map(1419, _pts["herb"][1419], _picks, {1419: {"w": 1000, "h": 1000}}, _val, 60000,
                    lambda t: {8846: 2} if t == 424 else None)
 _gs = sorted(_rm["groups"], key=lambda g: (g["kind"], g["x"]))
-check(len(_gs) == 3 and [g["kind"] for g in _gs] == ["k", "n", "n"] and [g["src"] for g in _gs] == ["own", "both", "gm"],
-      f"ruta: grupos de nodos (GatherMate2 y propios) y de criaturas, con su origen ({[(g['kind'], g['src']) for g in _gs]})")
+# forma de cada grupo: punto fijo, zona, racimo o sin clasificar
+_sh = lambda ps: OR.shape(ps, 1000, 1000)
+_f = _sh([_pk(0, .100), _pk(1000, .101), _pk(2000, .102)])
+_z = _sh([_pk(0, .10), _pk(1000, .16), _pk(2000, .13, y=.36)])
+_c = _sh([_pk(0, .10), _pk(30, .17), _pk(1000, .10), _pk(1040, .17), _pk(1080, .13, y=.36)])
+_u = _sh([_pk(0, .10)])
+check((_f["type"], len(_f["spots"]), _f["n"], _f["rad"]) == ("f", 1, 1, 15), f"forma: siempre en el mismo sitio es un punto fijo ({_f})")
+check((_z["type"], len(_z["spots"]), _z["n"]) == ("z", 3, 1) and 30 < _z["rad"] < 60, f"forma: una por pasada en sitios distintos es una zona, con su radio ({_z['rad']:.0f})")
+check((_c["type"], len(_c["spots"]), _c["n"]) == ("c", 3, 3), f"forma: varias plantas por pasada es un racimo, con sus puntos y cuántas se esperan ({_c['n']})")
+check(_u["type"] == "u", "forma: con una sola recogida no se clasifica")
+_rs2 = OR.build_map(1419, [], [_pk(0, .10), _pk(30, .17), _pk(1000, .10), _pk(1040, .17)], {1419: {"w": 1000, "h": 1000}}, _val, 60000)
+_ll = [l for l in OR.lua_lines({1419: _rs2}) if 't="c"' in l]
+check(len(_ll) == 1 and "n=2," in _ll[0] and "pts={{0.1000,0.3000},{0.1700,0.3000}}" in _ll[0] and "rad=35," in _ll[0],
+      f"forma: en Farmeo.lua va el tipo, las plantas esperadas, el radio y los puntos ({_ll})")
+check(OR.resp_range({"respawn": 600, "kind": "n"}) == (180, 900) and OR.resp_range({"respawn": 500, "kind": "n", "respawn_own": True}) == (400, 500)
+      and OR.resp_range({"respawn": 3600, "kind": "n", "rare": True}) == (2880, 3600) and OR.resp_range({"respawn": 360, "kind": "k"}) == (288, 360),
+      "horquilla: sin medir, las hierbas van de 3 a 15 minutos; con medida, del 80 % a la medida")
+check("r=900," in _ll[0] and "r0=180," in _ll[0], f"horquilla: en Farmeo.lua va el máximo (r) y el mínimo (r0) ({_ll[0][:60]})")
+# la misma planta en 300 yardas, de una en una, es un solo nodo que salta de sitio
+_pool = [_pk(0, .10, pid=50), _pk(1000, .30, pid=50), _pk(2000, .20, y=.45, pid=50)]
+_rp = OR.build_map(1419, [], _pool, {1419: {"w": 1000, "h": 1000}}, _val, 60000)
+_gp = [g for g in _rp["groups"] if g["kind"] == "n"]
+check(len(_gp) == 1 and _gp[0].get("pool") and _gp[0]["shape"] == "z" and len(_gp[0]["spots"]) == 3 and _gp[0]["n"] == 1 and _gp[0]["value"] == 6000,
+      f"misma planta: tres sitios a 200 yardas, una por pasada, son un solo grupo (zona) que vale una planta ({len(_gp)})")
+_rp2 = OR.build_map(1419, [], _pool + [_pk(1030, .10, pid=50)], {1419: {"w": 1000, "h": 1000}}, _val, 60000)
+check(len([g for g in _rp2["groups"] if g["kind"] == "n"]) == 3, "misma planta: si en una pasada salen dos a la vez, no es un solo nodo y no se juntan")
+_rp3 = OR.build_map(1419, [], [_pk(0, .10, pid=50), _pk(1000, .30, pid=51)], {1419: {"w": 1000, "h": 1000}}, _val, 60000)
+check(len([g for g in _rp3["groups"] if g["kind"] == "n"]) == 2, "misma planta: dos plantas distintas no se juntan")
+_rp4 = OR.build_map(1419, [], [_pk(0, .10, pid=50), _pk(1000, .50, pid=50)], {1419: {"w": 1000, "h": 1000}}, _val, 60000)
+check(len([g for g in _rp4["groups"] if g["kind"] == "n"]) == 2, "misma planta: a más de 300 yardas tampoco")
+# el loto negro no se puede rondar: sus puntos van aparte, cada uno con su parte del premio, y no suben el valor de otro grupo
+_lv = {8846: 3000, 13468: 2000000}.get
+_rl = OR.build_map(1419, [(.1, .3, 424), (.7, .3, 999), (.5, .8, 999)], [_pk(0, .1), _pk(50, .101, pid=176589, items={13468: 1}), _pk(60, .9, pid=176589, items={13468: 1})],
+                   {1419: {"w": 1000, "h": 1000}}, _lv, 60000, lambda t: {13468: 1} if t == 999 else {8846: 2})
+_ln = [g for g in _rl["groups"] if not g.get("rare")]
+_lr = sorted((g for g in _rl["groups"] if g.get("rare")), key=lambda g: g["x"])
+check(len(_ln) == 1 and _ln[0]["value"] == 6000 + 2000000 * 0.25 / 4 and _ln[0]["items"] == [8846, 13468],
+      f"ruta: un loto negro cogido en un grupo tuyo no hace otro grupo encima: le suma su parte del premio, no el loto entero ({[(g['x'], g['value']) for g in _ln]})")
+check([g["x"] for g in _lr] == [.5, .7, .9] and [g["src"] for g in _lr] == ["gm", "gm", "own"]
+      and all(g["value"] == 2000000 * 0.25 / 4 and g["respawn"] == 3600 and g["items"] == [13468] for g in _lr),
+      f"ruta: los demás puntos de loto negro van aparte, con su parte del premio y una hora de reaparición ({[(g['x'], g['value']) for g in _lr]})")
+check(any("rare=1" in l for l in OR.lua_lines({1419: _rl})), "ruta: en Farmeo.lua van marcados")
 _gk, _gb, _gg = _gs
 check(_gb["respawn"] == 600 and _gb["respawn_own"] and _gg["respawn"] == 600 and not _gg["respawn_own"] and _gk["respawn"] == 360,
       "ruta: reaparición propia donde hay datos; el resto usa la del mapa o la supuesta")

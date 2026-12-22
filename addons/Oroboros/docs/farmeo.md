@@ -213,9 +213,98 @@ Para sitios con competencia: en vez de dar la vuelta a ojo, ir a cada grupo de p
 - **Valor de una pasada.** Con apuntes: lo recogido en el grupo entre el número de pasadas (recogidas a menos de 4 minutos son la misma). Sin apuntes: lo que da un nodo de ese tipo según AzerothCore, por los nodos que suele haber a la vez (el 30 %, o lo que salga de los grupos con datos).
 - **Reaparición.** Cada hueco entre dos pasadas propias con botín es un máximo; se propone el segundo más corto, con tres huecos como mínimo. Si no, la mediana del mapa, y si tampoco, 10 minutos los nodos y 6 las criaturas. En el mapa, un tiempo supuesto lleva «~» delante.
 - **Tamaño del mapa.** El addon guarda el del juego (`farm.mapSize`). Mientras no lo haya, se supone una zona de 3.500 por 2.333 yardas.
-- **En el juego** (`Ruta.lua`, `/oro ruta`). Cada grupo guarda la hora de la última recogida. Llegar a menos de 40 yardas del centro y alejarse más de 100 sin recoger nada lo marca como vacío; `/oro ruta vacio` y el botón «Vacío» hacen lo mismo a mano. Las marcas duran 2 horas y sobreviven a un `/reload`.
+- **En el juego** (`Ruta.lua`, `/oro ruta`). Cada grupo guarda la hora de la última recogida. El juego no deja leer los puntos del rastreo del minimapa (lo confirman Gather Radar, FarmMap y NodeSight en Forever), pero el jugador los ve: pasar a 80 yardas del centro de un grupo (`/oro ruta alcance <yardas>`) y alejarse 30 más sin recoger nada lo marca como vacío, sin llegar al nodo. Puede haber varios grupos a la vista a la vez; `/oro ruta vacio` y el botón «Vacío» hacen lo mismo a mano. Las marcas duran 2 horas y sobreviven a un `/reload`.
 - **Siguiente parada.** Cada grupo puntúa su valor por la probabilidad de que esté (sube de 0 a 1 hasta su reaparición; 0,6 si no se ha tocado) entre los segundos de viaje y de parada. Se encadenan 5. Se recalcula al recoger, al marcar vacío y cada 2 segundos.
 - **Viaje.** A pie (7 yardas por segundo) o montando (3 segundos más la distancia a la velocidad que el addon te ha visto montado; hasta entonces, 11,2), lo que sea más rápido.
-- **Dibujo.** Aviso movible con la parada, la distancia, el tiempo y la probabilidad. En el mapa grande: grupos en dorado si tienen datos tuyos y en gris si solo son de GatherMate2, borde verde si ya toca, el tiempo que falta, la vuelta base en línea fina y las paradas siguientes en línea gruesa. En el minimapa, una marca en la siguiente parada.
+- **Dibujo.** Aviso movible con la parada, la distancia, el tiempo y la probabilidad. En el mapa grande: grupos en dorado si tienen datos tuyos y en gris si solo son de GatherMate2, borde verde si ya toca, el tiempo que falta, la vuelta base en línea fina y las paradas siguientes en línea gruesa. En el minimapa (desde el 21/12 por la tarde), la ruta punteada desde donde estás por las 5 paradas siguientes, con un punto cada 30 yardas y una marca en cada parada; la primera, verde, se queda en el borde si está lejos. El aviso lleva una flecha que apunta a la siguiente parada según hacia dónde miras (`GetPlayerFacing`) y se mueve 10 veces por segundo.
 
 Cambios al construirlo: el vacío automático al pasar por un grupo sin recoger (para no tener que tocar nada), hierbas y minerales en grupos aparte, y solo van al juego los mapas visitados o propuestos (con todos, `Farmeo.lua` pesaba medio mega; así, unos 350 KB). La vuelta base mezcla hierbas y minerales: a quien solo tiene una profesión se le dibuja saltando los grupos que no le sirven.
+
+## Destellos (21/12)
+
+`/oro destellos` hace brillar la planta o la veta que tienes al lado, para no pasártela. Sustituye a NodeSight, Nodeworthy y NodeRadar, que hacían lo mismo y se solapaban.
+
+- El juego elige solo el objeto más cercano con el que puedes interactuar (`softinteract`) y le pone una placa con su icono. Si el icono es de recoger hierbas o de picar, y el personaje tiene esa profesión, se dibujan cinco destellos sobre la placa: verdes para hierbas, dorados para vetas.
+- Límites del juego: un solo objeto a la vez, y las plantas no se eligen a más de unas 15 yardas, se ponga el alcance que se ponga.
+- Hace falta cambiar cuatro ajustes de la tecla de interacción. Se guardan los que había (`OroborosDB.destellos.saved`) y se devuelven al apagar, salvo el que el jugador haya cambiado después. En combate se espera.
+- No se enciende la placa de cadáveres ni de PNJ (`SoftTargetNameplateInteract`), que es lo que en los otros addons ponía placas sobre lo que mirabas.
+- Un nodo visto así es un dato seguro para la ruta: el grupo donde estás pasa a probabilidad 1 y no se marca vacío al irte.
+
+### Botón de nodos
+
+Un botón en la barra de la ruta, junto a «Vacío» («Nodos: sí» / «Nodos: no», `Oroboros/Nodos.lua`) apaga de un clic la ruta y los destellos, y con otro clic vuelve a lo que estaba encendido. `/oro nodos` hace lo mismo. Con la ruta apagada la barra se queda, encogida, para poder encender. `/oro nodos boton` lo quita o lo pone.
+
+### Flechas en el minimapa
+
+El camino del minimapa son flechas doradas pequeñas, una cada 35 yardas, que apuntan en el sentido de la marcha; cada parada es un punto dorado, y la primera es una flecha verde grande que se queda en el borde si está lejos y apunta de ti a ella. Si el minimapa gira contigo (`rotateMinimap`), las flechas giran al revés. Por validar en el juego: que la textura apunta hacia arriba sin girar (si salen al revés, es un signo en `Ruta.MiniTurn`).
+
+### Solo datos propios (22/12)
+
+Probado en el juego, las rutas hechas con los puntos de GatherMate2 eran muy malas: mandaban a sitios sin nada. Desde el 22/12 la ruta solo usa los grupos donde el jugador ha recogido o cazado (`o` distinto de `gm`), y los de GatherMate2 no se proponen ni se dibujan. `/oro ruta externos` los vuelve a meter (`OroborosDB.ruta.ext`). Consecuencia: en un mapa nuevo no hay ruta hasta haber recogido allí y pasado el vigilante.
+
+Desde el 22/12 las marcas del minimapa las coloca Oroboros (`Ruta.MiniTurn`: distancia en yardas, zoom, giro y borde, diez veces por segundo) y ya no hace falta HereBeDragons-Pins ni GatherMate2: en el juego la biblioteca no aparecía y no se dibujaba nada. `/oro ruta minimapa` dice cuántas marcas hay y, si no sale nada, por qué. Se supone un minimapa redondo.
+
+### Loto negro y lo que pilla de camino (22/12)
+
+Probado en Las Estepas Ardientes, la ruta mandaba de loto negro a loto negro saltándose las hojasueño. Dos causas y dos arreglos:
+
+- **El loto negro no se puede rondar.** Sale de uno en uno, tarda una hora y cada vez en un punto distinto; haber cogido uno en un sitio no dice nada de ese sitio. Con su precio, dos recogidas dejaban dos grupos a 4 y 10 oros por pasada cada 10 minutos, y los 32 puntos de GatherMate2 a 20 oros. Ya no cuenta: ni lo recogido ni los puntos conocidos (`ROAMING_NODES`, `ROAMING_ITEMS` en `tools/oroboros_ruta.py`).
+- **De camino.** `Ruta.Next` elige el grupo con más valor por segundo y, antes de ir, mete lo que queda de paso: un rodeo de menos de 40 yardas o del 30 % del tramo, con probabilidad de al menos 0,5 (`DETOUR`, `DETOUR_MIN`, `WAY_PROB`).
+
+El mismo día, a petición del jugador, los puntos de loto negro vuelven a la ruta como grupos aparte (`rare`): los conocidos de GatherMate2 y donde se ha cogido alguno, cada uno con `precio × ROAM_UP (0,25) / puntos del mapa` y una hora de reaparición. Entran aunque el resto de la ruta use solo datos propios. Valen poco cada uno, así que no son destino pero sí parada de camino. `ROAM_UP` es un supuesto.
+
+### Grupos más grandes y contadores (22/12)
+
+Los grupos quedaban demasiado pegados. El radio de agrupar pasa de 80 a 120 yardas (`RADIUS`), y un punto de loto negro que cae en un grupo con datos propios le suma su parte del premio en vez de hacer otro grupo encima: un grupo es un sitio, no un tipo de planta. En el minimapa cada grupo es un aro con su contador de reaparición debajo (lo que falta desde la última recogida o el último vacío; con «~» si el tiempo es supuesto; sin número si ya toca o no se sabe). Además de las paradas de la ruta salen en gris los grupos a menos de 300 yardas (`AROUND`, máximo 20).
+
+### Relieve aprendido, «Vacío» y textos del mapa (22/12)
+
+- **Tramos medidos.** El juego no da el relieve. Entre dos recogidas de nodo seguidas en el mismo mapa (a 60 yardas o más y menos de 10 minutos) se apunta lo tardado de verdad, sin el tiempo en combate ni los 6 s de recoger, dividido por lo que daría la línea recta (`Ruta.Leg`). De cada par de grupos vale la mejor proporción vista, entre 0,7 y 6, y sirve en los dos sentidos si solo hay uno medido (`Ruta.LegF`). `Ruta.Next` multiplica la distancia por esa proporción, también al decidir qué pilla de camino. Se guardan los dos puntos (`OroborosDB.ruta.legs`, 600 como mucho), no los grupos. Límites: las líneas y flechas siguen rectas; un tramo hecho a pie queda caro hasta repetirlo montado.
+- **«Vacío»** marca la siguiente parada (la de la flecha), no el grupo donde estás; sin ruta en el mapa, el grupo donde estás.
+- **Mapa grande.** Encima de cada parada, en dorado, «2º · llegas en 40s»; debajo de cada grupo, en naranja, «sale en ~8m» o, en verde, «listo». Letra con borde y de tamaño fijo en pantalla aunque se acerque el mapa, y una leyenda arriba a la izquierda.
+
+### Formas de los grupos (22/12)
+
+No todos los grupos son iguales, y con datos propios se distinguen (`shape` en `tools/oroboros_ruta.py`). Las recogidas de un grupo a menos de 25 yardas son un mismo punto de aparición (`SPOT`).
+
+- **Punto fijo** (`t="f"`): dos pasadas o más y un solo punto. Aro pequeño en el sitio exacto.
+- **Zona** (`t="z"`): una planta por pasada, cada vez en un punto. Círculo del tamaño de la zona (`rad`), con el contador en el centro.
+- **Racimo** (`t="c"`): 1,5 plantas o más por pasada. Un aro pequeño en cada punto (`pts`) y «×n» plantas esperadas. La primera recogida no lo cierra: sigue siendo la parada, apuntando al punto que falta, hasta coger las esperadas, alejarse o pasar 4 minutos (`Ruta.Pending`, `Ruta.Target`).
+- **Sin clasificar** (`t="u"`): una sola recogida. Como antes.
+
+El centro de un grupo con datos propios es ahora el de lo recogido, no el de los puntos de GatherMate2. La barra dice el tipo («· zona», «· racimo, llevas 1 de 2»). Con pocas pasadas la clasificación cambia de una vuelta a otra.
+
+### Expoliados y reaparición aprendida (22/12)
+
+La ruta aprende en el juego quién se llevó cada grupo y cuándo vuelve (`Oroboros/Ruta.lua`, apartado «Aprendizaje»).
+
+- **Estado de cada grupo.** «Tuyo»: lo cogiste a la hora t. «Vacío»: lo viste sin nada. Es **expoliado** si debía estar (probabilidad de 0,5 o más) y no estaba. Verlo vacío antes de que le toque no es un expolio ni mueve su reloj.
+- **Ventana de vuelta** (`Ruta.Window`). Tuyo: entre t + mínimo y t + máximo. Vacío: no antes de la última vez que lo viste vacío, ni antes de (lo más pronto que se lo pudieron llevar + mínimo), y como muy tarde a (primera vez que lo viste vacío + máximo). Si lo cogiste tú antes, se lo llevaron después de que reapareciera. Cada nueva visita en vacío estrecha la ventana. La probabilidad sube en línea recta dentro de la ventana (`Ruta.ProbAt`).
+- **Límites de la reaparición** por mapa y profesión (`OroborosDB.ruta.resp`, `Ruta.Bounds`). El máximo baja al hueco más corto entre dos recogidas tuyas seguidas en un grupo. El mínimo sube a la segunda espera más larga en que volviste a un grupo tuyo antes del máximo y seguía vacío (una sola puede ser otro jugador). Huecos de menos de 2 minutos no cuentan. Los grupos con reaparición medida por pasadas usan esa, entre el 80 % y el 100 %. El loto negro va aparte.
+- **Lo que se ve.** Contador con el intervalo («~3m-9m») en el minimapa y el mapa; «expoliado» en rojo en el mapa y en la barra.
+- **Límites.** El máximo solo baja: si la reaparición real es más larga que los 10 minutos supuestos y nunca recoges dos veces seguidas, cada vacío parece un expolio. No distingue «se lo llevó otro» de «aún no había salido» más allá de esos límites. Las marcas duran 2 horas.
+
+Una zona o un racimo solo se dan por vistos cuando todos sus puntos caben en el alcance: hay que pasar a `alcance − radio` yardas del centro (25 como poco). Pendiente: juntar dos grupos vecinos que son la misma planta alternando de sitio; hacen falta pasadas que lo demuestren.
+
+### Horquilla de reaparición, cuenta imaginada y corte de la ruta (22/12, tarde)
+
+**Investigación.** Los 10 minutos supuestos no eran buenos. Dos fuentes:
+
+- AzerothCore (`gameobject.spawntimesecs`, tablas `pool_*`; descargadas el 22/12 solo para mirarlas): todas las hierbas de nivel alto a 900 s (15 min), el loto negro a 3.600 s. Y van en grupos compartidos: «Blasted Lands - Nethergarde / Dark Portal - Gromsblood - 3/12» son 3 plantas a la vez repartidas entre 12 puntos. Por eso una planta «salta» de sitio: no reaparece el punto, reaparece el grupo.
+- Datos propios en Forever (87 recogidas): el mismo punto dio planta otra vez a los 2,9 min (Gromsanguina, Tierras Devastadas) y a los 4,2 min (Hojasueño, Estepas); entre pasadas a un mismo grupo, de 5,6 a 9 min. Forever no va a 15.
+
+**Horquilla.** La reaparición es un intervalo. Sin medir, hierbas y vetas van de 3 a 15 minutos (`RESPAWN_RANGE`, en `Farmeo.lua` como `r0` y `r`); con medida por pasadas, del 80 % a la medida. En el juego se sigue cerrando (apartado anterior).
+
+**Cuenta imaginada.** Cada grupo lleva la hora en que se supone que se lo llevaron por última vez (`s.a`). Marcarlo vacío antes de tiempo no la mueve. Si ya tenía que estar y no está (expoliado), la cuenta avanza de vuelta en vuelta desde donde iba (cada vuelta, la mitad de la horquilla), como si se lo hubieran ido llevando al salir; no empieza de cero.
+
+**Corte.** La ruta solo lleva a un grupo si al llegar ya debería estar: la mitad de su horquilla, con 30 s de margen (`SOON`, `Ruta.Due`). Los grupos de los que no se sabe nada entran siempre. Si no hay nada listo, la barra dice cuánto falta para lo primero.
+
+### Grupos al momento (22/12)
+
+Los grupos de `Farmeo.lua` los hace el vigilante con lo guardado, y el juego solo guarda al recargar o al salir: una planta recogida en un sitio nuevo no salía en el mapa hasta recargar, pasar el vigilante y volver a recargar. Ahora cada recogida de nodo sin grupo propio a menos de 120 yardas hace en el juego un grupo provisional (`Ruta.Live`, `g.live`), con el valor medio de los grupos propios del mapa (10 platas si no hay), horquilla de 3 a 15 minutos y sin clasificar. Se rehacen al cargar con `OroborosDB.farm.picks` del personaje y desaparecen cuando `Farmeo.lua` ya trae un grupo ahí. Valen también en un mapa sin ruta. El loto negro no hace grupo. De paso, `Ruta.Nearest` ya solo mira los grupos que entran en la ruta del personaje: antes una recogida podía apuntarse a un grupo oculto de GatherMate2.
+
+### La misma planta en 300 yardas (22/12)
+
+Regla del jugador: la misma planta (mismo nodo) en un radio de 300 yardas (`POOL`), de la que solo se coge una por pasada, es un único nodo que salta de sitio. Con dos pasadas o más y todas de una sola recogida, esas recogidas van en un solo grupo (`pool`), que sale como zona con todos sus puntos; si en alguna pasada salieron dos, no se juntan. Coincide con los grupos compartidos de AzerothCore.
+
+En el juego, una zona o un racimo con puntos conocidos ya no se da por vista desde el centro: queda vacía cuando has pasado a la distancia del rastreo de todos sus puntos sin recoger, en menos de 15 minutos (`looked`). La flecha lleva al punto más cercano que falta por mirar, cada punto es un aro pequeño en el minimapa, y lo recogido junto a cualquiera de sus puntos se apunta a la zona. Riesgo: dos nodos distintos de la misma planta, visitados siempre con más de 4 minutos entre uno y otro, se juntan por error hasta que una pasada los pille a la vez.
