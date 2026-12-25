@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS farm_picks (         -- dónde y cuándo se recogió 
     id INTEGER,                 -- objeto del juego o criatura
     copper INTEGER, items TEXT, -- items: JSON {itemID: cantidad}
     PRIMARY KEY (market_id, char, t, kind, id, x, y)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS farm_obs (           -- lo que se ve en cada punto de un nodo, se recoja o no (25/12)
+    market_id INTEGER, char TEXT, t INTEGER, map INTEGER, x REAL, y REAL,
+    s TEXT,                     -- 'h' hay algo, 'v' vacío, 'o' se la llevó otro, 'a' ha salido
+    w TEXT,                     -- cómo se supo: 'm' minimapa, 'p' al pasar, 'b' botón, 'd' deducido
+    id INTEGER,                 -- la planta del nodo, si se sabe
+    o INTEGER,                  -- 1 si fue durante una observación (/oro ruta observar)
+    PRIMARY KEY (market_id, char, t, x, y, s)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS weekly_band (
     market_id INTEGER, item_id INTEGER, week TEXT, band INTEGER,
     gone_total REAL, gone_cheap REAL, hours REAL, n INTEGER, days INTEGER,
@@ -528,6 +535,12 @@ def append_farm(con, db, market):
                     "VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (mid, p.get("c") or "?", int(p["t"]), int(p["m"]), round(float(p["x"]), 4), round(float(p["y"]), 4),
                      p.get("k") or "n", int(p.get("id") or 0), p.get("cu") or 0, items(p.get("it"))))
+    for p in _as_dict(farm.get("obs")).values():        # lo observado en cada punto: tampoco se duplica
+        if not isinstance(p, dict) or not p.get("t") or not p.get("m") or p.get("x") is None or p.get("y") is None or not p.get("s"):
+            continue
+        con.execute("INSERT OR REPLACE INTO farm_obs (market_id, char, t, map, x, y, s, w, id, o) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (mid, p.get("c") or "?", int(p["t"]), int(p["m"]), round(float(p["x"]), 4), round(float(p["y"]), 4),
+                     str(p["s"]), str(p.get("w") or ""), int(p.get("id") or 0), 1 if p.get("o") else 0))
     sizes = {str(k): v for k, v in _as_dict(farm.get("mapSize")).items() if isinstance(v, dict)}
     if sizes:                                           # tamaño de cada mapa en yardas: se suman los nuevos
         row = con.execute("SELECT value FROM meta WHERE key = 'farm_mapsize'").fetchone()

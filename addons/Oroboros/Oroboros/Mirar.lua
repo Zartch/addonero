@@ -1,5 +1,6 @@
--- Oroboros: PRUEBA de usar y tirar (21/12). /oro ruta mirar comprueba si en este cliente se puede saber si hay un
--- nodo en un grupo conocido sin llegar a él.
+-- Oroboros: lectura del minimapa. Sirve para saber si hay un nodo en un punto conocido sin llegar a él.
+-- /oro ruta mirar hace una lectura a mano y la cuenta en el chat; con la ruta encendida, Mirar.Auto lee solo cada
+-- nodo que entra en el alcance del rastreo (25/12; /oro ruta mirar auto lo apaga) y se lo dice a RutaNodos.lua.
 -- El juego solo dice qué hay en el minimapa bajo el puntero real del ratón (C_TooltipInfo.GetMinimapMouseover), y
 -- desde el cliente 70938 ni siquiera el nombre: solo que hay algo. La idea (la usan NodeRadar y Nodeworthy): hacer
 -- invisible el minimapa, ponerlo unos fotogramas de modo que el punto que interesa quede bajo el ratón, preguntar y
@@ -53,17 +54,18 @@ function Mirar.Restore()
     if not held then return end
     local h = held
     held = nil
+    -- cada paso por separado: si uno falla, los demás se hacen igual. Lo primero, que se vuelva a ver.
+    pcall(function() call("SetAlpha", h.alpha) end)
+    pcall(function() Minimap:SetFrameStrata(h.strata) end)
     pcall(function()
         call("ClearAllPoints")
         for _, p in ipairs(h.points) do call("SetPoint", unpack(p)) end
-        call("SetSize", h.w, h.h)
-        call("SetAlpha", h.alpha)
-        Minimap:SetFrameStrata(h.strata)
-        call("SetClampedToScreen", h.clamped)
-        Minimap:SetMouseClickEnabled(h.clicks)
-        Minimap:EnableMouseWheel(h.wheel)
-        if Minimap.UpdateBlips then Minimap:UpdateBlips() end
     end)
+    pcall(function() call("SetSize", h.w, h.h) end)
+    pcall(function() call("SetClampedToScreen", h.clamped) end)
+    pcall(function() Minimap:SetMouseClickEnabled(h.clicks) end)
+    pcall(function() Minimap:EnableMouseWheel(h.wheel) end)
+    pcall(function() if Minimap.UpdateBlips then Minimap:UpdateBlips() end end)
 end
 
 -- Pone el minimapa, de `pixels` de ancho, con el punto (east, north) yardas desde ti bajo el puntero
@@ -109,6 +111,21 @@ local function read()
     return out
 end
 
+-- Cada lectura queda apuntada en OroborosDB.mirar (las últimas 60) para poder ver después, fuera del juego, cuándo
+-- acierta y cuándo no: dónde estabas, qué se miró, el zoom y lo que contestó el juego.
+local LOG_KEEP = 60
+local function note(s, res, err)
+    if not OroborosDB then return end
+    OroborosDB.mirar = OroborosDB.mirar or {}
+    local log = OroborosDB.mirar
+    local fps = GetFramerate and GetFramerate() or nil
+    log[#log + 1] = { t = time(), m = job.map, x = job.x, y = job.y, what = s.what, g = s.g, yd = s.yd, px = s.px,
+        n = res and res.n or nil, hid = res and res.hidden or nil, err = err, rad = radius(), auto = job.auto and 1 or nil,
+        zoom = call("GetZoom"), fps = type(fps) == "number" and math.floor(fps) or nil,
+        rot = GetCVar and GetCVar("rotateMinimap") or nil }
+    while #log > LOG_KEEP do table.remove(log, 1) end
+end
+
 local function say(what, res, err)
     if not res then ns.Print(("Mirar, %s: no vale (%s)."):format(what, err)) return end
     local extra = ""
@@ -124,19 +141,111 @@ local function step()
     if not s then
         frame:Hide()
         Mirar.Restore()
-        ns.Print("Mirar: hecho. Si el minimapa no ha quedado como estaba, escribe /reload y dímelo.")
+        if not job.auto then ns.Print("Mirar: hecho. Si el minimapa no ha quedado como estaba, escribe /reload y dímelo.") end
         job = nil
         return
     end
     if job.f == 1 or job.f == 2 then
         place(s.px, s.east, s.north)
     else
-        say(s.what, read())
+        local res, err = read()
+        -- el juego tarda a veces un fotograma más en repintar los puntos: una respuesta vacía se pregunta otra vez
+        if job.auto and res and res.n == 0 and not s.again then
+            s.again = true
+            job.f = 2
+            return
+        end
+        pcall(note, s, res, err)
+        if job.auto then
+            if res then
+                pcall(ns.RutaNodos.Read, job.map, s.g, s.k, s.pi, res.n > 0, time(), s.yd > ns.Ruta.Reach())
+            else
+                job.i = #job.steps      -- el ratón se ha movido o hay un botón pulsado: se deja para la próxima
+            end
+        else
+            say(s.what, res, err)
+        end
         job.i, job.f = job.i + 1, 0
     end
 end
 
 Mirar._step = step      -- para las pruebas
+
+local function run()
+    local ok, err = pcall(take)
+    if not ok then
+        Mirar.Restore()
+        job = nil
+        return false, err
+    end
+    frame = frame or CreateFrame("Frame")
+    frame:SetScript("OnUpdate", function()
+        local good, e = pcall(step)
+        if not good then
+            local auto = job and job.auto
+            frame:Hide()
+            Mirar.Restore()
+            job = nil
+            if not auto then ns.Print("Mirar: error (" .. tostring(e) .. "). El minimapa vuelve a su sitio.") end
+        end
+    end)
+    frame:Show()
+    return true
+end
+
+-- Lectura automática (la llama RutaNodos cada segundo con la ruta encendida): los puntos de los nodos que tienes al
+-- alcance del rastreo, de uno en uno. El juego solo contesta con el ratón quieto, sin botones pulsados y sobre el
+-- mundo (no sobre una ventana): si no se cumple, no se lee y vale la regla de pasar de largo.
+local POINT_YARDS = 12      -- lo que cubre la lectura de un punto, a cada lado
+local AUTO_EVERY = 3        -- s mínimos entre dos tandas de lecturas
+local still = { n = 0 }
+
+local function overWorld()
+    if GetMouseFoci then
+        local ok, foci = pcall(GetMouseFoci)
+        if ok and type(foci) == "table" then
+            for _, f in ipairs(foci) do if f ~= WorldFrame then return false end end
+        end
+        return true
+    end
+    if GetMouseFocus then
+        local ok, f = pcall(GetMouseFocus)
+        return not ok or f == nil or f == WorldFrame
+    end
+    return true
+end
+
+function Mirar.Auto(map, x, y, now)
+    if job or not (C_TooltipInfo and C_TooltipInfo.GetMinimapMouseover and Minimap and GetCursorPosition) then return false end
+    local cx, cy = GetCursorPosition()
+    if still.x == cx and still.y == cy then still.n = still.n + 1 else still.x, still.y, still.n = cx, cy, 0 end
+    if still.n < 1 then return false end                                -- el ratón lleva quieto al menos un repaso
+    if still.t and now - still.t < AUTO_EVERY then return false end
+    if InCombatLockdown and InCombatLockdown() then return false end
+    if (IsMouselooking and IsMouselooking()) or (IsMouseButtonDown and IsMouseButtonDown()) then return false end
+    if WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown() then return false end
+    if not overWorld() then return false end
+    local r = ns.Ruta.Map(map)
+    if not r then return false end
+    local w, h = r.w, r.h
+    if C_Map and C_Map.GetMapWorldSize then
+        local ok, mw, mh = pcall(C_Map.GetMapWorldSize, map)
+        if ok and type(mw) == "number" and type(mh) == "number" and not secret(mw) and mw > 0 and mh > 0 then w, h = mw, mh end
+    end
+    local rad = radius()
+    local wants = ns.RutaNodos.Wants(map, x, y, now, math.min(SIGHT, rad * 0.97), 3)
+    if #wants == 0 then return false end
+    local steps = {}
+    for _, q in ipairs(wants) do
+        steps[#steps + 1] = { what = "nodo", px = math.max(ALL_PX, HIT_PX * rad / POINT_YARDS), east = (q.x - x) * w,
+            north = (y - q.y) * h, g = q.i, k = q.k, pi = q.pi, yd = math.floor(q.yd) }
+    end
+    still.t = now
+    job = { steps = steps, i = 1, f = 0, map = map, x = x, y = y, auto = true }
+    return (run())
+end
+
+Mirar._job = function() return job end
 
 function Mirar.Run()
     if job then ns.Print("Mirar: ya hay una lectura en marcha.") return end
@@ -166,7 +275,8 @@ function Mirar.Run()
         if best and bd <= reach then
             -- el minimapa, tan ancho que la zona que contesta cubra el grupo entero
             local px = math.max(ALL_PX, HIT_PX * 2 * radius() / (2 * GROUP_YARDS))
-            steps[#steps + 1] = { what = ("grupo %d, a %d yardas"):format(best.i, bd), px = px, east = best.east, north = best.north }
+            steps[#steps + 1] = { what = ("grupo %d, a %d yardas"):format(best.i, bd), px = px, east = best.east, north = best.north,
+                g = best.i, yd = math.floor(bd) }
         elseif best then
             ns.Print(("Mirar: el grupo más cercano (%d) está a %d yardas; el rastreo llega a unas %d. Solo miro el alcance entero.")
                 :format(best.i, bd, reach))
@@ -175,23 +285,7 @@ function Mirar.Run()
         ns.Print("Mirar: no hay ruta para este mapa. Solo miro el alcance entero.")
     end
     ns.Print("Mirar: no muevas el ratón ni pulses nada un segundo…")
-    job = { steps = steps, i = 1, f = 0 }
-    local ok, err = pcall(take)
-    if not ok then
-        Mirar.Restore()
-        job = nil
-        ns.Print("Mirar: no he podido mover el minimapa (" .. tostring(err) .. ").")
-        return
-    end
-    frame = frame or CreateFrame("Frame")
-    frame:SetScript("OnUpdate", function()
-        local good, e = pcall(step)
-        if not good then
-            frame:Hide()
-            Mirar.Restore()
-            job = nil
-            ns.Print("Mirar: error (" .. tostring(e) .. "). El minimapa vuelve a su sitio.")
-        end
-    end)
-    frame:Show()
+    job = { steps = steps, i = 1, f = 0, map = map, x = x, y = y }
+    local ok, err = run()
+    if not ok then ns.Print("Mirar: no he podido mover el minimapa (" .. tostring(err) .. ").") end
 end

@@ -91,6 +91,9 @@ function Farm.Touch()
     cur.t1, lastT = now, now
 end
 
+-- La visita abierta, o nil
+function Farm.Current() return cur end
+
 -- Salida. Una visita sin botín (ciudad, de paso) no se guarda. La de una mazmorra se queda pendiente (con su
 -- foto de entrada) hasta que estés fuera: ahí se cuenta lo que has sacado.
 function Farm.Close()

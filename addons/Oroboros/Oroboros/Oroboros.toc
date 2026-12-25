@@ -4,7 +4,7 @@
 ## Author: Zartch
 ## Version: 0.9.0
 ## SavedVariables: OroborosDB
-## OptionalDeps: Auctionator
+## OptionalDeps: Auctionator, Pathlab
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 
 Core.lua
@@ -18,11 +18,13 @@ Chart.lua
 UI.lua
 PriceHistory.lua
 Cebos.lua
+Vigilar.lua
 RecipePanel.lua
 Inventory.lua
 Farm.lua
 FarmPanel.lua
 Ruta.lua
+RutaNodos.lua
 Mirar.lua
 Destellos.lua
 Nodos.lua

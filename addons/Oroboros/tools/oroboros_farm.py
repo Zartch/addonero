@@ -665,8 +665,41 @@ def route(archive, market, gm_base, ac, prices, farm, meas=None):
     rate = farm.get("rate") or {}
     maps = set(picks) | {v["map"] for v in (meas or {}).get("visits") or [] if v.get("map")}
     maps |= {g["map"] for c in farm["chars"].values() for g in c["gather"]}
-    return oroboros_ruta.build(points, picks, sizes, lambda i: unit_value(i, ac, prices), rate.get("gph"), node_items,
-                               kinds, maps)
+    val = lambda i: unit_value(i, ac, prices)
+    work = os.path.dirname(os.path.abspath(archive)) if archive else None
+    if work and picks:          # lo que el panel necesita para rehacer la ruta al editarla (pestaña Mapas)
+        oroboros_ruta.write_base(work, market, points, node_items, val, picks, rate.get("gph"), kinds, maps)
+    edits = oroboros_ruta.load_edits(work) if work else {}
+    out = oroboros_ruta.build(points, picks, sizes, val, rate.get("gph"), node_items, kinds, maps, edits,
+                              oroboros_ruta.read_obs(archive, market))
+    if work:
+        oroboros_ruta.save_params(work, out)
+    return out
+
+
+def patch_ruta(path, ruta):
+    """Cambia solo el bloque `ruta` de un Farmeo.lua ya escrito (lo usa el panel al editar los mapas). Devuelve
+    False si el archivo no existe o no es de los nuestros."""
+    import oroboros_ruta
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().split("\n")
+    except OSError:
+        return False
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines or lines[-1] != "}" or not lines[0].startswith("-- Generado por tools/oroboros_farm.py"):
+        return False
+    new = oroboros_ruta.lua_lines(ruta)
+    if "ruta = {" in lines:
+        i = lines.index("ruta = {")
+        j = lines.index("},", i)
+        lines[i:j + 1] = new
+    else:
+        lines[-1:] = new + ["}"]
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return True
 
 
 def for_plan(data, archive, ac_dir=None, wow_path=None, farmeo_path=None):
