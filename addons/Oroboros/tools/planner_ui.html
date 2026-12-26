@@ -1304,7 +1304,8 @@ async function apiPost(path, body) {
 }
 function mpEdits() {
   const e = mpData.edits || {};
-  return { ops: (e.ops || []).slice(), orden: (e.orden || []).slice(), zonas: (e.zonas || []).slice(), bajadas: (e.bajadas || []).slice(), ajuste: !!e.ajuste };
+  return { ops: (e.ops || []).slice(), orden: (e.orden || []).slice(), zonas: (e.zonas || []).slice(), bajadas: (e.bajadas || []).slice(), ajuste: !!e.ajuste,
+    obs: (e.obs || []).slice(), params: Object.assign({}, e.params || {}) };
 }
 async function mpSave(e, msg) {
   try {
@@ -1340,8 +1341,76 @@ function mpLearn(D) {
   if (D.sweep && D.sweep.yards) h += `<br>Barrido: pasando por el punto desde el que se ve cada parada, la vuelta son ${fmtN(D.sweep.yards)} yardas, unos ${mpDur(D.sweep.secs)}.`;
   h += "</p>";
   if ((D.links || []).length) h += `<ul class="why">${D.links.map(l => `<li>Enlace de ${l.pts.length} nodos${l.manual ? " (a mano)" : ""}${l.pairs.length ? `: vistos juntos ${l.pairs.map(p => p.n).join(", ")} vueltas, nunca con planta a la vez` : ""}</li>`).join("")}</ul>`;
+  h += mpParams(D) + mpObs(D);
   if ((D.dudas || []).length) h += `<p class="sub">${D.dudas.length} pares de nodos de la misma planta aún no han coincidido con planta (vistos juntos ${D.dudas.map(d => d.n).slice(0, 6).join(", ")} vueltas): hacen falta 8 para decidir si están enlazados.</p>`;
   return h;
+}
+// Los parámetros de las reglas en este mapa: de dónde sale cada uno y un hueco para fijarlo a mano
+const MP_PARAMS = [["node", "Radio de un nodo que cambia de punto (yardas)"], ["stop", "Radio de una parada (yardas)"],
+  ["link_laps", "Vueltas vistas para enlazar dos nodos"], ["link_p", "Rareza para enlazar (0,05 = 5 %)"]];
+function mpParams(D) {
+  const P = D.params || {}, N = P.node || {}, R = P.rules || {}, fixed = (D.edits && D.edits.params) || {}, L = N.learn || {};
+  const now = { node: N.value, stop: R.stop, link_laps: R.link_laps, link_p: R.link_p };
+  let h = `<h3>Parámetros de este mapa</h3><table class="tbl"><tbody>`;
+  MP_PARAMS.forEach(([k, label]) => {
+    const lim = (D.limits || {})[k] || [0, 999];
+    const from = fixed[k] !== undefined ? "a mano" : k === "node" && N.from === "aprendido" ? "aprendido" : "de partida";
+    h += `<tr><td>${label}</td><td><b>${now[k] === undefined ? "—" : now[k]}</b> <span class="sub">${from}</span></td>`
+      + `<td><input class="mp-par" data-k="${k}" type="number" step="${k === "link_p" ? 0.01 : 1}" min="${lim[0]}" max="${lim[1]}" value="${fixed[k] === undefined ? "" : fixed[k]}" placeholder="${lim[0]}–${lim[1]}" style="width:6em"></td></tr>`;
+  });
+  h += `</tbody></table><p class="sub"><button class="seg" id="mp-par-save">Guardar parámetros</button> Vacío = lo calculado. `;
+  if (L.scores) h += `Radio de nodo, comprobado con tus últimas recogidas (uniones que aguantan / desmentidas): ${Object.keys(L.scores).map(r => `${r} yd ${L.scores[r][0]}/${L.scores[r][1]}`).join(" · ")}. Solo se encoge solo; agrandarlo es cosa tuya o de los enlaces.`;
+  else h += `Faltan ${L.need === undefined ? "?" : L.need} recogidas para comprobar el radio de nodo con tus datos.`;
+  return h + "</p>";
+}
+// Lo observado en el juego, lo último primero, para corregirlo: cambiar lo que se vio, borrar una lectura o añadir una
+const MP_OBS = { h: "hay algo", v: "vacío", o: "se la llevó otro", a: "ha salido" };
+const MP_HOW = { m: "minimapa", p: "al pasar", b: "a mano", d: "deducido" };
+function mpObs(D) {
+  const rows = (D.obs || []).map((o, k) => `<tr><td>${fmtT(o.t)}</td><td>${(o.x * 100).toFixed(1)} · ${(o.y * 100).toFixed(1)}</td>`
+    + `<td><select class="mp-obs-s" data-k="${k}">${Object.keys(MP_OBS).map(s => `<option value="${s}" ${s === o.s ? "selected" : ""}>${MP_OBS[s]}</option>`).join("")}</select></td>`
+    + `<td class="sub">${MP_HOW[o.w] || ""}${o.o ? " · observando" : ""}${o.man ? " · corregido" : ""}</td>`
+    + `<td><button class="seg mp-obs-del" data-k="${k}" title="Borrar esta lectura">×</button></td></tr>`);
+  const g = mpSel.length === 1 ? D.groups.find(x => x.i === mpSel[0]) : null;
+  let h = `<h3>Lo observado</h3><p class="sub">${D.obs_n || 0} observaciones en este mapa${(D.obs_n || 0) > (D.obs || []).length ? `; se enseñan las últimas ${(D.obs || []).length}` : ""}. Cambia lo que se vio si el juego se equivocó (por ejemplo, un «vacío» que fue «se la llevó otro») o borra la lectura.</p>`;
+  if (rows.length) h += `<div style="max-height:16em;overflow:auto"><table class="tbl"><tbody>${rows.join("")}</tbody></table></div>`;
+  h += g && !g.gm ? `<p class="sub">Añadir una que faltó en la parada ${g.pos === null || g.pos === undefined ? "elegida" : g.pos + 1}: <input type="datetime-local" id="mp-obs-t" step="1"> `
+      + `<select id="mp-obs-new">${Object.keys(MP_OBS).map(s => `<option value="${s}">${MP_OBS[s]}</option>`).join("")}</select> <button class="seg" id="mp-obs-add">Añadir</button></p>`
+    : `<p class="sub">Para añadir una observación que faltó, elige antes su parada con «Mirar».</p>`;
+  return h;
+}
+function mpObsWire(D) {
+  const key = o => ({ t: o.t, x: o.x, y: o.y });
+  // una corrección nueva sustituye a la anterior de esa misma lectura
+  const put = (e, op) => { e.obs = e.obs.filter(q => !(q.t === op.t && q.x === op.x && q.y === op.y)); e.obs.push(op); };
+  document.querySelectorAll(".mp-obs-s").forEach(el => el.onchange = () => {
+    const o = D.obs[+el.dataset.k], e = mpEdits();
+    // una que añadiste tú sigue siendo una añadida, con lo nuevo; una del juego se corrige
+    const mine = e.obs.find(q => q.op === "poner" && q.t === o.t && q.x === o.x && q.y === o.y);
+    put(e, Object.assign({ op: mine ? "poner" : "cambiar", s: el.value }, mine ? { id: mine.id } : {}, key(o)));
+    mpSave(e, "Observación corregida");
+  });
+  document.querySelectorAll(".mp-obs-del").forEach(el => el.onclick = () => {
+    const o = D.obs[+el.dataset.k], e = mpEdits();
+    put(e, Object.assign({ op: "quitar" }, key(o)));
+    mpSave(e, "Observación borrada");
+  });
+  const add = $("#mp-obs-add");
+  if (add) add.onclick = () => {
+    const g = D.groups.find(x => x.i === mpSel[0]), when = $("#mp-obs-t").value;
+    const t = when ? Math.floor(new Date(when).getTime() / 1000) : 0;
+    if (!g || !t) { mpMsg = "Pon la fecha y la hora de la observación."; return mpDraw(); }
+    const n = (g.nodes || []).slice().sort((a, b) => b.own - a.own)[0], pt = mpNodePt(g), e = mpEdits();
+    put(e, { op: "poner", t, x: pt[0], y: pt[1], s: $("#mp-obs-new").value, id: n && n.ids[0] || 0 });
+    mpSave(e, "Observación añadida");
+  };
+  const ps = $("#mp-par-save");
+  if (ps) ps.onclick = () => {
+    const e = mpEdits();
+    e.params = {};
+    document.querySelectorAll(".mp-par").forEach(el => { if (el.value !== "") e.params[el.dataset.k] = +el.value; });
+    mpSave(e, "Parámetros guardados");
+  };
 }
 function mpOpLabel(op) {
   if (op.op === "unir") return `Unir ${op.pts.length} grupos`;
@@ -1460,6 +1529,7 @@ function mpDraw() {
   const bf = $("#mp-buscar"); if (bf) bf.onclick = async () => { mpMsg = "Buscando el mapa…"; mpDraw(); try { await apiPost(`/api/mapas/${mpMap}/fondo/buscar`, {}); mpMsg = "Mapa de la zona puesto de fondo."; await mpOpen(mpMap, true); mpTool = "fondo"; } catch (err) { mpMsg = "No lo he encontrado: pega una captura con Ctrl+V."; } mpDraw(); };
   const nf = $("#mp-nofondo"); if (nf) nf.onclick = async () => { try { await apiPost(`/api/mapas/${mpMap}/fondo/quitar`, {}); mpMsg = "Fondo quitado."; const v = mpView; await mpOpen(mpMap, true); mpView = v; mpTool = "fondo"; } catch (err) { mpMsg = "Error: " + err.message; } mpDraw(); };
   const clr = $("#mp-clear"); if (clr) clr.onclick = () => { mpSel = []; mpPts = []; mpDraw(); };
+  mpObsWire(D);
   const aj = $("#mp-ajuste"); if (aj) aj.onclick = () => { const e = mpEdits(); e.ajuste = !e.ajuste; mpSave(e, e.ajuste ? "Ajuste aplicado" : "Ajuste quitado"); };
   el.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
     const e = mpEdits(), [what, k] = b.dataset.del.split(":");

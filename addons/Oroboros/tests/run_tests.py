@@ -2034,6 +2034,38 @@ with _tf.TemporaryDirectory() as _td:
     _ro = OR.read_obs(_ar, "R-Alliance")
     check([(o["t"], o["s"], o["w"], o["id"], o["o"]) for o in _ro[1419]] == [(100, "h", "m", 70, 0), (160, "o", "b", 0, 1)] and OR.read_obs(_ar, "otro") == {},
           f"observaciones: farm.obs pasa al archivo sin duplicarse y el planificador lo lee ({_ro})")
+# corregir a mano lo observado: cambiar lo que se vio, borrar una lectura y añadir una que faltó
+_eo = OR.edit_obs([_ob(100, .2, "v"), _ob(200, .2, "h"), _ob(300, .6, "v")],
+                  [{"op": "cambiar", "t": 100, "x": .2, "y": .3, "s": "o"}, {"op": "quitar", "t": 200, "x": .2, "y": .3},
+                   {"op": "poner", "t": 250, "x": .6, "y": .3, "s": "a", "id": 70}])
+check([(o["t"], o["s"], o.get("man")) for o in _eo] == [(100, "o", 1), (250, "a", 1), (300, "v", None)],
+      f"observaciones: lo corregido a mano manda sobre lo que apuntó el juego ({[(o['t'], o['s']) for o in _eo]})")
+_ce = OR.clean_edits({"obs": [{"op": "cambiar", "t": 100, "x": .2, "y": .3, "s": "o"}, {"op": "cambiar", "t": 1, "x": .2, "y": .3, "s": "zz"},
+                              {"op": "quitar", "t": 5, "x": 3, "y": .3}, {"op": "borralo", "t": 5, "x": .3, "y": .3}],
+                      "params": {"node": 90, "stop": 9999, "link_p": 0.1, "raro": 3, "link_laps": "x"}})
+check(len(_ce["obs"]) == 1 and _ce["params"] == {"node": 90, "link_p": 0.1},
+      f"observaciones: el editor solo guarda correcciones y parámetros que se entienden y están en sus límites ({_ce.get('obs')}, {_ce.get('params')})")
+_rl5 = OR.build_map(1419, [], _lk, _SZ, _val, 60000, obs=_turn, edits={"obs": [{"op": "cambiar", "t": 20000, "x": .2, "y": .3, "s": "h"}]})
+check(not _rl5["links"] and _rl5["link_cands"][0]["both"] == 1, "observaciones: corregir un «vacío» que era «hay algo» cambia lo que se deduce (el enlace cae)")
+# parámetros por mapa: lo fijado a mano manda; el radio de nodo solo se encoge solo, y si tus recogidas lo piden
+_pn = OR.build_map(1419, [], _near, _SZ, _val, 60000)["params"]
+check(_pn["node"]["value"] == 120 and _pn["node"]["from"] == "partida" and _pn["node"]["learn"]["state"] == "aprendiendo" and _pn["rules"]["stop"] == 80
+      and _pn["rules"]["link_laps"] == 8, f"parámetros: sin datos bastantes valen los de partida y se dice cuántas recogidas faltan ({_pn['node']['learn']['need']})")
+_rpn = OR.build_map(1419, [], _near, _SZ, _val, 60000, edits={"params": {"node": 40}})
+check(len(_ng(_rpn)[0]["nodes"]) == 3 and _rpn["params"]["node"]["from"] == "mano" and _rpn["params"]["rules"]["fixed"] == ["node"],
+      "parámetros: con el radio de nodo fijado a 40 yardas, los tres puntos a 60 ya no son un solo nodo")
+check(len(OR.build_map(1419, [], _lk, _SZ, _val, 60000, obs=_turn[:18], edits={"params": {"link_laps": 9}})["links"]) == 0
+      and len(OR.build_map(1419, [], _lk, _SZ, _val, 60000, obs=_turn, edits={"params": {"link_laps": 9, "link_p": 0.2}})["links"]) == 1,
+      "parámetros: las vueltas y la rareza para enlazar también se pueden fijar por mapa")
+# dos puntos de la misma planta a 60 yardas que se turnan al principio y luego salen a la vez: el radio debe encogerse
+_ln1 = [_pk(k * 1000 + (0 if k % 2 else 0), .10 if k % 2 else .16, pid=80) for k in range(140)]
+_ln2 = [p for k in range(30) for p in (_pk(200000 + k * 1000, .10, pid=80), _pk(200000 + k * 1000 + 30, .16, pid=80))]
+_lnn = OR.learn_node(_ln1 + _ln2, 1000, 1000)
+check(_lnn["state"] == "medido" and _lnn["scores"][120][1] > 0 and _lnn["scores"][60][1] == 0 and _lnn["node"] == 60 and _lnn["use"],
+      f"parámetros: si lo último que recoges desmiente las uniones a 120 yardas, el radio baja al mayor que aguanta ({_lnn})")
+_lok = OR.learn_node([_pk(k * 1000, .10 if k % 2 else .16, pid=80) for k in range(140)], 1000, 1000)
+check(_lok["node"] == 120 and not _lok["use"] and _lok["scores"][200][0] >= _lok["scores"][120][0],
+      "parámetros: aunque un radio mayor parezca acertar más, no se agranda solo")
 # cuatro sitios en las esquinas de un cuadrado de 600 yardas
 _four = [_pk(0, .2, y=.2), _pk(300, .8, y=.2), _pk(600, .8, y=.8), _pk(900, .2, y=.8)]
 _r0 = _bm(_four)
@@ -5289,6 +5321,26 @@ check(len(_me) == 1 and len(list(G.OroborosDB.ruta.nmarks.values())) == 3 and le
 _at(513000); NN.Read(1429, 3, 1, 1, False, 513000, True)
 check(len([q for q in NN.Wants(1429, 0.70, 0.30, 513003, 185, 3).values() if q.i == 3]) == 0 and NN._state(1429, 3, 1) is None,
       "lectura automática: un punto lejano leído vacío no cuenta, pero tampoco se vuelve a leer a los 3 segundos")
+# con varios nodos a la vista, «Ha salido» y «Otro» preguntan cuál; y el botón de la barra empieza la observación
+lua.execute("WORLD.X, WORLD.Y = 103, 303; LOG = {}"); _at(514000); RUTA.Rebuild(); RUTA.Tick(True)
+_hud = RUTA.Hud()
+_shown = lua.eval("function(f) return f:IsShown() and true or false end"); _click = lua.eval("function(b) b.scripts.OnClick(b) end")
+check(_hud.watch is not None, "observar: la barra tiene su botón «Observar»")
+_click(_hud.watch)
+check(NN.Watching() is not None and len(list(NN.Choices().values())) == 3 and RUTA.hudWatch,
+      f"observar: el botón de la barra empieza la observación de la parada donde estás ({len(list(NN.Choices().values()))} nodos)")
+_at(514010); lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("ruta salio")
+check(NN.asking == "a" and len(list(NN.Watching().ev.values())) == 0 and NN.Picker() is not None and _shown(NN.Picker())
+      and any("¿cuál?" in l and "/oro ruta salio <número>" in l for l in G.LOG.values()),
+      "observar: con varios nodos a la vista pregunta cuál, en vez de suponer el más cercano")
+_click(NN.Picker().b[2])
+_e1 = list(NN.Watching().ev.values())
+check(len(_e1) == 1 and (_e1[0].k, _e1[0].i, _e1[0].n) == ("a", 1, 2) and NN.asking is None and not _shown(NN.Picker()),
+      f"observar: el botón del nodo elegido lo apunta y cierra la lista ({[(e.k, e.i, e.n) for e in _e1]})")
+G.SlashCmdList.OROBOROS("ruta otro 2")
+check([(e.k, e.n) for e in NN.Watching().ev.values()] == [("a", 2), ("o", 2)], "observar: con el número, el comando va directo a ese nodo")
+_click(_hud.watch)
+check(NN.Watching() is None, "observar: el mismo botón la termina")
 # viaje: forma de viaje del druida para lo corto, montura para lo largo
 lua.execute("_UC = UnitClass; UnitClass = function() return 'Druida', 'DRUID' end; OroborosDB.ruta.speed = { [ns_CharKey()] = 14 }" if False else
             "_UC = UnitClass; UnitClass = function() return 'Druida', 'DRUID' end")

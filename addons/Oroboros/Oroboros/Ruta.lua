@@ -1203,7 +1203,7 @@ end
 
 local function buildHud()
     hud = CreateFrame("Frame", "OroborosRutaHUD", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    hud:SetSize(512, 62)
+    hud:SetSize(576, 62)
     hud:SetPoint("TOP", UIParent, "TOP", 0, -120)
     hud:SetMovable(true); hud:EnableMouse(true); hud:RegisterForDrag("LeftButton")
     hud:SetScript("OnDragStart", hud.StartMoving)
@@ -1251,6 +1251,11 @@ local function buildHud()
     f:SetSize(20, 22); f:SetPoint("RIGHT", -4, 0); f:SetText("–")
     f:SetScript("OnClick", function() Ruta.Fold(true) end)
     hud.fold = f
+    -- empieza o termina una observación de las paradas que tienes a la vista (lo mismo que /oro ruta observar)
+    local ob = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
+    ob:SetSize(64, 22); ob:SetPoint("RIGHT", -224, 0); ob:SetText("Observar")
+    ob:SetScript("OnClick", function() ns.RutaNodos.Watch() end)
+    hud.watch = ob
 end
 
 -- Con la ruta apagada, o plegada con su botón «–», la barra se recoge en un icono; un clic la despliega (y enciende
@@ -1801,6 +1806,7 @@ function Ruta.Draw()
             if Ruta.hudRev then hud.rev:SetText(Ruta.hudRev); hud.rev:Show() else hud.rev:Hide() end
             if hud.empty then hud.empty:Show() end
             Ruta.hudWatch = ns.RutaNodos and ns.RutaNodos.Watching() and true or false
+            if hud.watch then hud.watch:SetText(Ruta.hudWatch and "Terminar" or "Observar") end
             if hud.wOut then
                 if Ruta.hudWatch then
                     hud.rev:Hide(); hud.empty:Hide(); hud.wOut:Show(); hud.wOther:Show()

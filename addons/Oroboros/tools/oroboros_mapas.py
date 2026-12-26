@@ -141,6 +141,9 @@ def mapas(work_dir, archive):
     return {"ok": True, "maps": rows}
 
 
+OBS_SHOWN = 60                  # observaciones que se enseñan en el editor (las últimas)
+
+
 def _view(mapid, r, edits, names, has_fondo):
     lap = r["lap"]
     pos = {g: k for k, g in enumerate(lap["seq"])}
@@ -185,7 +188,8 @@ def mapa(work_dir, archive, mapid, edits=None):
     mapid = int(mapid)
     picks, sizes = R.read_picks(archive, base["market"])
     e = R.clean_edits(edits) if edits is not None else R.clean_edits(R.load_edits(work_dir).get(str(mapid)))
-    ruta = R.from_base(base, picks, sizes, {str(mapid): e}, {mapid}, R.read_obs(archive, base["market"]))
+    obs = R.read_obs(archive, base["market"])
+    ruta = R.from_base(base, picks, sizes, {str(mapid): e}, {mapid}, obs)
     r = ruta.get(mapid)
     if not r:
         raise ValueError(f"sin datos del mapa {mapid}")
@@ -194,6 +198,11 @@ def mapa(work_dir, archive, mapid, edits=None):
     v = _view(mapid, r, e, _names(archive, ids), bool(f))
     v["caja"], v["fondo_v"] = caja(work_dir, mapid), int(os.path.getmtime(f)) if f else 0
     v["name"] = _map_names(work_dir).get(str(mapid)) or f"Mapa {mapid}"
+    # lo observado (lo último, ya corregido) para repasarlo y corregirlo a mano; `man` = tocado a mano
+    seen = R.edit_obs(obs.get(mapid), e.get("obs"))
+    v["obs"] = [{k: o.get(k) for k in ("t", "x", "y", "s", "w", "id", "o", "man")} for o in seen[-OBS_SHOWN:]][::-1]
+    v["obs_n"] = len(seen)
+    v["limits"] = {k: list(lim) for k, lim in R.PARAM_LIMITS.items()}
     return v
 
 

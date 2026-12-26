@@ -568,9 +568,80 @@ local function nearest(want)
     return best[1], best[2]
 end
 
+-- Los nodos que se están observando, numerados como en la barra: { { n, i, k, label, yd } }
+function N.Choices()
+    local out = {}
+    if not watch then return out end
+    local map, x, y = ns.Farm.Position()
+    local r = Ruta.Map(watch.map)
+    for _, i in ipairs(watch.g) do
+        for k, n in ipairs(N.Nodes(watch.map, i) or {}) do
+            local yd
+            for _, s in ipairs(n.pts) do
+                local d = r and map == watch.map and Ruta.Yards(r, x, y, s[1], s[2]) or nil
+                if d and (not yd or d < yd) then yd = d end
+            end
+            out[#out + 1] = { n = #out + 1, i = i, k = k, label = label(watch.map, i, k), yd = yd }
+        end
+    end
+    return out
+end
+
+-- Con varios nodos a la vista hay que decir cuál: una lista de botones bajo la barra, uno por nodo
+local picker
+local PICK_MAX = 8
+local function ask(kind, list)
+    N.asking = kind
+    local hud = Ruta.Hud()
+    if not (hud and CreateFrame) then return end
+    if not picker then
+        picker = CreateFrame("Frame", "OroborosRutaElegir", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        picker:SetPoint("TOP", hud, "BOTTOM", 0, -2)
+        if picker.SetBackdrop then
+            picker:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+            picker:SetBackdropColor(0, 0, 0, 0.7)
+        end
+        picker.title = picker:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        picker.title:SetPoint("TOPLEFT", 8, -6)
+        picker.b = {}
+    end
+    picker.title:SetText(kind == "a" and "¿Cuál ha salido?" or "¿Cuál se han llevado?")
+    local shown = math.min(#list, PICK_MAX)
+    for j = 1, shown do
+        local b = picker.b[j]
+        if not b then
+            b = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
+            b:SetSize(240, 20)
+            b:SetPoint("TOPLEFT", 8, -4 - 20 * j)
+            picker.b[j] = b
+        end
+        local c = list[j]
+        b:SetText(("%d · %s%s"):format(c.n, c.label, c.yd and (" · %d yd"):format(c.yd) or ""))
+        b:SetScript("OnClick", function() N.Manual(N.asking or kind, c.n) end)
+        b:Show()
+    end
+    for j = shown + 1, #picker.b do picker.b[j]:Hide() end
+    picker:SetSize(256, 30 + 20 * shown)
+    picker:Show()
+end
+function N.Picker() return picker end
+
 -- Los botones para lo que el addon no puede ver: «Ha salido» y «Se la ha llevado otro»
 function N.Manual(kind, want)
     if not watch then ns.Print("Ruta: esto es para el modo observación (/oro ruta observar).") return end
+    if not want then
+        local list = N.Choices()
+        if #list > 1 then       -- varios a la vista: se pregunta cuál, en vez de suponer el más cercano
+            pcall(ask, kind, list)
+            local names = {}
+            for j = 1, math.min(#list, PICK_MAX) do names[#names + 1] = ("%d %s"):format(list[j].n, list[j].label) end
+            ns.Print(("Ruta: ¿cuál? Pulsa su botón o escribe /oro ruta %s <número>: %s."):format(kind == "a" and "salio" or "otro",
+                table.concat(names, " · ")))
+            return
+        end
+    end
+    N.asking = nil
+    if picker then picker:Hide() end
     local i, k = nearest(want)
     if not i then ns.Print("Ruta: no encuentro ese nodo entre los que estás observando.") return end
     local nodes, g = N.Nodes(watch.map, i)
@@ -647,6 +718,8 @@ function N.Watch(on, quiet)
     if watch and on ~= true then
         local w = watch
         watch = nil
+        N.asking = nil
+        if picker then picker:Hide() end
         for _, s in pairs(nst[w.map] or {}) do      -- lo apuntado a mano deja de darse por seguro al terminar
             if s.man then s.man, s.h = nil, now end
         end

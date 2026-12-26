@@ -58,6 +58,11 @@ LINK_P = 0.05                   # enlazados si no coincidir nunca sería así de
 LEARN_MIN = 30                  # observaciones con hora de recogida conocida para dar un mapa por «medido»
 LEARN_TEST = 0.3                # parte de las observaciones (las últimas) con que se comprueba lo aprendido
 PARAMS_FILE = "ruta_params.json"
+# Parámetros por mapa (25/12): lo que se puede fijar a mano en el editor (`params` de las ediciones) y sus límites
+PARAM_LIMITS = {"node": (40, 300), "stop": (40, 150), "link_laps": (3, 50), "link_p": (0.001, 0.5)}
+NODE_TRY = (60, 80, 100, 120, 150, 200)     # radios de nodo que se prueban contra tus recogidas
+NODE_PICKS = 100                # recogidas de nodos en un mapa para probar otro radio que el de partida
+OBS_STATES = ("h", "v", "o", "a")
 RAD_MIN = 15                    # radio mínimo de un grupo, en yardas
 MERGE = 60                      # yardas: dos grupos tuyos con el centro más cerca que esto son el mismo sitio
 # La vuelta, en tiempo (23/12): lo que se tarda en recorrerla y lo que da, para casarla con la reaparición
@@ -77,7 +82,7 @@ def _mid(m):
     return {"x": sum(p["x"] for p in m) / len(m), "y": sum(p["y"] for p in m) / len(m)}
 
 
-def find_nodes(picks, w, h):
+def find_nodes(picks, w, h, radius=None):
     """Los nodos de unas recogidas propias: [{"ids": [plantas], "spots": [[recogidas de un punto]]}].
     1. Un nodo es de una planta. Cada punto (SPOT yardas) de cada planta es, de entrada, un nodo.
     2. Dos puntos de la misma planta recogidos en la misma pasada son dos nodos.
@@ -95,7 +100,7 @@ def find_nodes(picks, w, h):
             node = [left.pop(0)]
             first = _mid(node[0])
             for s in sorted(left, key=lambda m: dist(first, _mid(m), w, h)) if nid else []:
-                if dist(first, _mid(s), w, h) >= NODE:
+                if dist(first, _mid(s), w, h) >= (radius or NODE):
                     break
                 if not _together([p for m in node for p in m], s):
                     node.append(s)
@@ -761,6 +766,61 @@ def sweep(groups, seq, via, zg, w, h):
 #   b botón, d deducido)     o = 1: durante una observación (/oro ruta observar)
 # Con ello se descubren los nodos enlazados y se mide la reaparición.
 # ----------------------------------------------------------------------
+def edit_obs(obs, ops):
+    """Lo observado, con lo corregido a mano en el editor (`obs` de las ediciones): {"op": "quitar", "t", "x", "y"}
+    borra una lectura equivocada, {"op": "cambiar", …, "s"} le cambia lo que se vio (por ejemplo vacío → se la llevó
+    otro) y {"op": "poner", "t", "x", "y", "s", "id"} añade una que faltó. Se guardan aparte porque el juego vuelve a
+    mandar sus apuntes en cada exportación."""
+    key = lambda o: (int(o["t"]), round(float(o["x"]), 4), round(float(o["y"]), 4))
+    out = {}
+    for o in obs or []:
+        out.setdefault(key(o), []).append(dict(o))
+    for op in ops or []:
+        k = key(op)
+        if op["op"] == "quitar":
+            out.pop(k, None)
+        elif op["op"] == "cambiar":
+            for o in out.get(k) or []:
+                o["s"], o["w"], o["man"] = op["s"], "b", 1
+        elif op["op"] == "poner":
+            out[k] = [{"t": k[0], "x": k[1], "y": k[2], "s": op["s"], "w": "b", "id": int(op.get("id") or 0), "o": 0, "man": 1}]
+    return sorted((o for v in out.values() for o in v), key=lambda o: (o["t"], o["x"], o["y"]))
+
+
+def learn_node(picks, w, h):
+    """¿Hay que encoger el radio de nodo en este mapa? {"n", "state", "need", "node", "scores": {radio: [aguantan,
+    desmentidas]}, "use"}. Con las primeras recogidas (70 %) se hacen los nodos con cada radio de NODE_TRY; con las
+    últimas se mira cada unión: aguanta si sus dos puntos han vuelto a dar planta y nunca a la vez, y queda desmentida
+    si la dieron en la misma pasada. El radio solo baja: se toma el mayor, sin pasar del de partida, con menos uniones
+    desmentidas. Subirlo no se aprende de las recogidas, porque «nunca coinciden» sale también por casualidad y unir
+    más siempre parece acertar más; los nodos que saltan lejos son cosa de los enlaces (`find_links`), que sí se
+    comprueban con lo que se ve vacío."""
+    ps = sorted((p for p in picks if p.get("id")), key=lambda p: p["t"])
+    out = {"n": len(ps), "state": "medido" if len(ps) >= NODE_PICKS else "aprendiendo", "need": max(0, NODE_PICKS - len(ps)),
+           "node": NODE, "use": False}
+    if len(ps) < NODE_PICKS:
+        return out
+    cut = int(len(ps) * (1 - LEARN_TEST))
+    train, test = ps[:cut], ps[cut:]
+    scores = {}
+    for rad in NODE_TRY:
+        held = broke = 0
+        for nd in find_nodes(train, w, h, rad):
+            later = [[p for p in test if p["id"] in nd["ids"] and dist(_mid(s), p, w, h) <= SPOT] for s in nd["spots"]]
+            for i, a in enumerate(later):
+                for b in later[i + 1:]:
+                    if a and b:
+                        if _together(a, b):
+                            broke += 1
+                        else:
+                            held += 1
+        scores[rad] = [held, broke]
+    small = [r for r in NODE_TRY if r <= NODE]
+    best = max(small, key=lambda r: (-scores[r][1], r))
+    out.update(scores=scores, node=best, use=best != NODE and scores[best][1] < scores[NODE][1])
+    return out
+
+
 def read_obs(archive, market):
     """{mapa: [{"t", "x", "y", "s", "w", "id", "o"}]} del archivo; vacío si aún no tiene la tabla."""
     out = {}
@@ -801,7 +861,7 @@ def timelines(groups, obs, w, h):
     return out
 
 
-def find_links(groups, tl, w, h, ops=None):
+def find_links(groups, tl, w, h, ops=None, laps=None, rare=None):
     """Nodos enlazados: [{"nodes": [(grupo, nodo)], "manual", "pairs": [{"a", "b", "n", "both", "p"}]}] y los pares
     candidatos con sus números (para enseñarlos). Dos nodos de la misma planta a menos de LINK yardas están enlazados
     si se han visto los dos en la misma vuelta LINK_LAPS veces, nunca con planta a la vez, y eso sería raro por
@@ -849,7 +909,7 @@ def find_links(groups, tl, w, h, ops=None):
                 continue
             p = (1 - (pa / n) * (pb / n)) ** n          # lo probable que es no coincidir nunca, si fueran sueltos
             c = {"a": a, "b": b, "n": n, "both": both, "p": round(p, 4),
-                 "linked": n >= LINK_LAPS and both == 0 and p < LINK_P and (a, b) not in banned}
+                 "linked": n >= (laps or LINK_LAPS) and both == 0 and p < (rare or LINK_P) and (a, b) not in banned}
             cands.append(c)
             if c["linked"]:
                 parent[find(a)] = find(b)
@@ -950,6 +1010,9 @@ def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=Non
     roam += [{"x": x, "y": y, "type": t, "prof": prof} for prof, pts in by_prof.items() for x, y, t in pts if roams(t)]
     nodes = {prof: [{"x": x, "y": y, "type": t} for x, y, t in pts if not roams(t)] for prof, pts in by_prof.items()}
     mine, nodes_by = {}, {}     # recogidas propias por profesión, y sus nodos
+    edits = edits or {}
+    fixed = edits.get("params") or {}       # lo fijado a mano manda; después lo aprendido, si mejora; si no, lo de partida
+    obs = edit_obs(obs, edits.get("obs"))
     for p in picks:
         if p["kind"] != "n":
             continue
@@ -958,8 +1021,10 @@ def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=Non
     # Los nodos se deciden con todas las recogidas de la profesión en el mapa (reglas de `find_nodes`) y cada uno va
     # entero a una parada: lo que se agrupa por cercanía es el centro del nodo, no cada recogida.
     k = 0
+    lnode = learn_node([p for ps in mine.values() for p in ps], w, h)
+    node_rad = fixed.get("node") or (lnode["node"] if lnode["use"] else NODE)
     for prof, ps in sorted(mine.items()):
-        for nd in find_nodes(ps, w, h):
+        for nd in find_nodes(ps, w, h, node_rad):
             k += 1
             mem = []
             for j, m in enumerate(nd["spots"]):
@@ -974,7 +1039,7 @@ def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=Non
     parts = []
     for prof in sorted(set(nodes) | set(nodes_by)):
         # una parada es lo que se ve a la vez: los puntos conocidos y tus nodos a STOP yardas del centro
-        for m in cluster((nodes.get(prof) or []) + (nodes_by.get(prof) or []), w, h, STOP):
+        for m in cluster((nodes.get(prof) or []) + (nodes_by.get(prof) or []), w, h, fixed.get("stop") or STOP):
             parts.append({"prof": prof, "m": [q for p in m for q in (p["node"] if "node" in p else [p])], "pool": False})
     # un sitio es una parada: los grupos tuyos que se pisan se juntan, sea cual sea la planta; después, lo editado
     # a mano
@@ -1030,11 +1095,16 @@ def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=Non
     stale = sorted(set(stale) | set(edit_groups(groups, edits.get("ops"), w, h)))
     # lo observado: nodos enlazados (un contador para todos) y la reaparición medida, si acierta más que la supuesta
     tl = timelines(groups, obs, w, h)
-    links, cands = find_links(groups, tl, w, h, edits.get("ops"))
+    links, cands = find_links(groups, tl, w, h, edits.get("ops"), fixed.get("link_laps"), fixed.get("link_p"))
     for n, l in enumerate(links):
         for gi, ki in l["nodes"]:
             groups[gi]["nodes"][ki]["lk"] = n + 1
     params = learn_resp(groups, tl, links)
+    # la tabla de parámetros del mapa: lo que vale cada uno y de dónde sale (a mano, aprendido o de partida)
+    params["node"] = {"value": node_rad, "from": "mano" if fixed.get("node") else "aprendido" if lnode["use"] else "partida",
+                      "learn": lnode}
+    params["rules"] = {"stop": fixed.get("stop") or STOP, "link_laps": fixed.get("link_laps") or LINK_LAPS,
+                       "link_p": fixed.get("link_p") or LINK_P, "fixed": sorted(fixed)}
     if params.get("use"):
         for g in groups:
             if g["kind"] == "n" and not g.get("rare"):      # vale más que el hueco entre pasadas de cada grupo
@@ -1211,6 +1281,34 @@ def clean_edits(e):
                 out["bajadas"].append(z)
         except (TypeError, ValueError, IndexError):
             continue
+    obs = []
+    for op in (e or {}).get("obs") or []:       # correcciones a lo observado (ver `edit_obs`)
+        try:
+            x, y = xy([op["x"], op["y"]])
+            o = {"op": op["op"], "t": int(op["t"]), "x": x, "y": y}
+            if o["op"] not in ("quitar", "cambiar", "poner") or o["t"] <= 0:
+                continue
+            if o["op"] != "quitar":
+                if op["s"] not in OBS_STATES:
+                    continue
+                o["s"] = op["s"]
+            if o["op"] == "poner":
+                o["id"] = int(op.get("id") or 0)
+            obs.append(o)
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+    if obs:
+        out["obs"] = obs
+    params = {}
+    for k, (lo, hi) in PARAM_LIMITS.items():    # parámetros fijados a mano, dentro de sus límites
+        try:
+            v = float(((e or {}).get("params") or {}).get(k))
+        except (TypeError, ValueError):
+            continue
+        if lo <= v <= hi:
+            params[k] = v if k == "link_p" else int(v)
+    if params:
+        out["params"] = params
     return out
 
 
@@ -1218,7 +1316,7 @@ def save_edits(work_dir, mapid, e):
     """Guarda las ediciones de un mapa (saneadas) y devuelve todas."""
     all_ = load_edits(work_dir)
     e = clean_edits(e)
-    if e["ops"] or e["orden"] or e["zonas"] or e["bajadas"] or e["ajuste"]:
+    if e["ops"] or e["orden"] or e["zonas"] or e["bajadas"] or e["ajuste"] or e.get("obs") or e.get("params"):
         all_[str(mapid)] = e
     else:
         all_.pop(str(mapid), None)
@@ -1258,7 +1356,8 @@ def save_params(work_dir, ruta):
     nodos enlazados, para verlo fuera del juego. Devuelve lo escrito."""
     out = {}
     for m, r in sorted((ruta or {}).items()):
-        if not (r.get("params") or {}).get("n") and not r.get("links"):
+        p = r.get("params") or {}
+        if not p.get("n") and not r.get("links") and not ((p.get("node") or {}).get("learn") or {}).get("n"):
             continue
         g = r["groups"]
         out[str(m)] = {"params": r.get("params"),
