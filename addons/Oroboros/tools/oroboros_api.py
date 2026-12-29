@@ -42,6 +42,7 @@ from email.utils import parsedate_to_datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from oroboros_archive import open_archive, market_id  # noqa: E402
+import oroboros_vaciadas  # noqa: E402
 
 API_HOST = "https://eu.api.blizzard.com"
 TOKEN_URL = "https://oauth.battle.net/token"
@@ -1175,6 +1176,7 @@ def run_once(archive, client, houses=DEFAULT_HOUSES, realm=DEFAULT_REALM, log=_l
                     if r["skipped"]:
                         st = "sin cambios"
                     else:
+                        note_drains(con, h, t, log)
                         log(f"casa {h}: foto de las {time.strftime('%H:%M', time.localtime(t))}, "
                             f"{r['auctions']} subastas, {r['items']} objetos" + (" (hueco: sin clasificar)" if r["gap"] else ""))
                     out.append({"house": h, "status": st, "t": t, **r})
@@ -1187,6 +1189,21 @@ def run_once(archive, client, houses=DEFAULT_HOUSES, realm=DEFAULT_REALM, log=_l
     finally:
         con.close()
     return out
+
+
+def note_drains(con, house, t, log=_log):
+    """Tras una foto nueva: apunta las vaciadas (docs/vaciadas.md) antes de que el detalle por hora se borre.
+    La primera vez repasa los 14 días de la casa; después, solo los 3 últimos. Nunca lanza."""
+    try:
+        key = f"api_drain_{house}"
+        done = con.execute("SELECT 1 FROM meta WHERE key=?", (key,)).fetchone()
+        n = oroboros_vaciadas.detect(con, house, t - oroboros_vaciadas.RECENT if done else None)
+        if not done:
+            con.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (key,))
+            con.commit()
+            log(f"casa {house}: vaciadas apuntadas por primera vez ({n})")
+    except sqlite3.Error as e:
+        log(f"casa {house}: vaciadas: {e}")
 
 
 def maintenance(archive, client, now=None, log=_log, names_limit=2000, plan_db=None):

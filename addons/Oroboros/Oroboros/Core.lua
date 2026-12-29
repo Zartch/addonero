@@ -44,6 +44,7 @@ ns.HELP = {
         { "nodos boton", "quita o pone el botón de los nodos" },
         { "ruta alcance <yardas>", "distancia a la que ves un grupo" },
         { "cebos", "cebos y muros de la subasta" },
+        { "vaciadas", "qué publicar, qué día y a qué hora" },
         { "vigilar", "recetas y objetos a su precio objetivo" },
         { "vigilar <objeto> <oros>", "avisa cuando baje de ese precio" },
         { "import", "pegar una ruta hecha fuera del juego" },
@@ -301,6 +302,8 @@ SlashCmdList.OROBOROS = function(msg)
         ns.Nodos.Command(rest)
     elseif cmd == "cebos" then
         ns.CebosPanel.Toggle()
+    elseif cmd == "vaciadas" then
+        ns.VaciadasPanel.Toggle()
     elseif cmd == "vigilar" then
         ns.Vigilar.Command(rest)
     elseif cmd == "precio" and rest:lower() == "debug" then

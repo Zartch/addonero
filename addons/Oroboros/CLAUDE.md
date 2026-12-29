@@ -8,7 +8,7 @@ Lee `README.md` (uso y funciones) y `docs/arquitectura.md` (decisiones y reglas)
 
 ## Estructura
 
-- `Oroboros/` — el addon (Lua 5.1, API moderna de Midnight, interfaz 16001 de Forever; el TOC también lista 120105). Archivos: `Core`, `DB`, `Scanner`, `Professions`, `Ledger`, `Queue`, `UI`; muros y cebos en `Cebos.lua` (regla, listas, aviso al entrar, compra) y `CebosPanel.lua` (ventana `/oro cebos`).
+- `Oroboros/` — el addon (Lua 5.1, API moderna de Midnight, interfaz 16001 de Forever; el TOC también lista 120105). Archivos: `Core`, `DB`, `Scanner`, `Professions`, `Ledger`, `Queue`, `UI`; muros y cebos en `Cebos.lua` (regla, listas, aviso al entrar, compra) y `CebosPanel.lua` (ventana `/oro cebos`); vaciadas en `VaciadasPanel.lua` (ventana `/oro vaciadas`: qué publicar, qué día y a qué hora; las reglas, en `PriceHistory.lua`).
 - `tools/oroboros_export.py` — SavedVariables → SQLite/JSON (con `--auctionator`, añade los precios de Auctionator).
 - `tools/auctionator_source.py` — lee `Auctionator.lua` (base en CBOR) y la mezcla en el SQLite.
 - `tools/oroboros_archive.py` — añade los últimos 12 escaneos del juego a `work/archivo.sqlite` (permanente).
@@ -27,6 +27,7 @@ Lee `README.md` (uso y funciones) y `docs/arquitectura.md` (decisiones y reglas)
 - `tools/oroboros_auditoria.py` — auditoría de planes: lo que se compra porque lo pedía el plan y lo que deja al venderlo (`plan["auditoria"]`, bloque «Planes hechos» de la Cartera). Tablas `trades` y `plans` del archivo.
 - `tools/oroboros_eventos.py` — eventos que mueven precios: calendario (`events` de `catalog.json`), lo que subió cada objeto la última vez y lo que sube en las dos facciones a la vez (`plan["eventos"]`, pestaña Eventos).
 - `tools/oroboros_noticias.py` — avisos de Blizzard sobre Forever (RSS, tabla `news`); los lee el panel y salen en Inicio. Cuando el usuario pida «mirar las novedades»: leerlos, investigar qué objetos mueven y apuntarlo en `events`, con su fuente.
+- `tools/oroboros_vaciadas.py` — vaciadas (`docs/vaciadas.md`, fase 15): detecta cuándo se llevan lo barato y salta el mínimo, lo apunta en `api_drain` (permanente; lo llama `oroboros_api.note_drains` tras cada foto) y resume por objeto la orden de 24 h. Lo usan el bloque `vaciadas` de `Resumen.lua` (que lee `PriceHistory.lua`, `PH.DrainLines`), la pestaña Vaciadas del panel, Farmear y las ideas del plan (`Data.drains`).
 - `tools/oroboros_ideas.py` — ideas de especulación y cartera.
 - `tools/planner_ui.html` — plantilla de la página (el plan se incrusta en `/*__PLAN__*/null`).
 - `tools/make_synthetic.py` — datos inventados para probar.
@@ -82,6 +83,7 @@ Para probar el addon en el juego, enlaza la carpeta en vez de copiarla (así los
 - Rendimiento del panel (24/12): `Memo` en `oroboros_panel.py` guarda las cuentas lentas de Inicio, Ventas y Cebos hasta la siguiente foto y un hilo las deja hechas; `_Poly` en `oroboros_ruta.py` acelera los cortes con zonas. Medido con datos reales: Cebos de 17 s a instantáneo, Inicio de 6 s a 0,1 s, un mapa de 9 s a 1,6 s.
 - Modo vuelta (22/12, final de `docs/farmeo.md`), por validar en el juego: todo. Que el circuito tiene sentido sobre el terreno, que la flecha sigue la vuelta, el botón «Revés», el aviso de tres paradas vacías, lo que dice `/oro ruta vuelta` tras dos o tres vueltas y la tercera línea de la barra (ritmo de la visita).
 - Destellos (21/12, `Oroboros/Destellos.lua`, `/oro destellos`), por validar en el juego: que el icono de la placa de `softinteract` trae «herb» o «mine» en su textura o atlas, que los destellos se ven sobre el nodo, que los cuatro ajustes (`softTargetInteract`, `SoftTargetIconGameObject`, `SoftTargetInteractArc`, `SoftTargetInteractRange`) se aceptan y se devuelven, y que no aparece ningún marco sobre las placas de los enemigos.
+- Vaciadas (29/12, fase 15, `docs/vaciadas.md`): detección (`api_drain`), líneas en el panel de precios del juego, pestaña Vaciadas del panel (`/api/vaciadas`), extra en Farmear (`drain` de cada zona y mapa) e idea «Vaciada» del plan (`detect_drain`). Hecho con la simulación y con los datos reales fuera del juego (encuentra las de gromsanguina del 20, 27 y 28/12). Por validar: en el juego, que las líneas caben en el panel de precios y que «Vaciada en curso» sale con el precio en vivo; en la ventana del panel, la pestaña y la línea de Farmear. Los umbrales se decidieron sin Zartch (lista al final del documento).
 - Maestro cocinero (17/12), por validar en el juego: la línea nueva del panel de recetas y si el talento vale para lo que no es comida (`NOT_FOOD` en `oroboros_cocina.py`).
 
 ## Fuente de precios: Auctionator (hecho, sin probar en el juego)

@@ -10,6 +10,8 @@ Cadena por objeto, campos separados por «;» (vacío = sin dato), cobre entero,
   vendidasDia = vendidas por día; fuente = de dónde sale (ver sold_estimate): «alta» o «media» (demanda de la
   API con esa confianza), «bajadas» (lo que baja cada día lo publicado, como el plan) o «baja» (demanda de la
   API con pocos días o poco estable). El addon marca «sin confianza» lo que no es «alta» ni «media».
+  Bloque aparte `vaciadas`, por mercado y objeto (oroboros_vaciadas.to_string):
+  base;orden;entra;días;vaciadas;subida %;se llevan;había;días de la semana (0 = lunes);franja;último día;compra
   semanas = 13 medias semanales (ISO) y dias = 14 valores diarios, del más antiguo al más reciente,
   separados por comas. El precio seguido es el valor de mercado diario (daily.mv).
 
@@ -222,6 +224,17 @@ def write_resumen(archive_path, out_path, today=None, uses=None):
                 lines.append(f"[{int(item)}] = {lua_str(s)},")
                 n += 1
         lines.append("},")
+    lines.append("},")
+    # vaciadas (docs/vaciadas.md): cuándo se llevan lo barato, hasta dónde sube y a qué precio poner la orden
+    import oroboros_vaciadas
+    lines.append("vaciadas = {")
+    for mid, key in all_markets:
+        house = oroboros_api.house_for_market(con, key) if key in game_keys else None
+        if house is None:
+            continue
+        vs = oroboros_vaciadas.summary(con, mid, house, time.mktime(today.timetuple()) + 86399)
+        lines.append(f"[{lua_str(key)}] = {{ " + "".join(
+            f"[{int(i)}] = {lua_str(oroboros_vaciadas.to_string(d))}, " for i, d in sorted(vs.items())) + "},")
     lines.append("},")
     lines.append("cebos = {")
     for key, c in sorted(oroboros_cebos.snapshot(con, today, only=set(game_keys)).items()):

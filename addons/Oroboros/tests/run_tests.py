@@ -13,7 +13,7 @@ CAT_TEST = os.path.join(ROOT, "tests", "catalogo_sintetico.json")
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(os.path.join(ROOT, "tests", "mock_wow.lua"), encoding="utf-8").read())
 ns = lua.eval("{}")
-for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "Vigilar.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Ruta.lua", "RutaNodos.lua", "Mirar.lua", "Destellos.lua", "Nodos.lua", "CebosPanel.lua", "Misiones.lua"]:
+for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "Vigilar.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Ruta.lua", "RutaNodos.lua", "Mirar.lua", "Destellos.lua", "Nodos.lua", "CebosPanel.lua", "VaciadasPanel.lua", "Misiones.lua"]:
     chunk = lua.execute("return function(src, name) return assert(loadstring(src, name)) end")(
         open(os.path.join(ADDON, f), encoding="utf-8").read(), "@" + f)
     chunk("Oroboros", ns)
@@ -5391,6 +5391,142 @@ G.SlashCmdList.OROBOROS("ruta mirar auto")
 check(G.OroborosDB.ruta.auto is False and any("ya no leo el minimapa solo" in l for l in G.LOG.values()), "lectura automática: /oro ruta mirar auto la apaga")
 lua.execute("Minimap = nil; C_TooltipInfo = nil; GetCursorPosition = nil; OroborosFarmeo.ruta = _RUTA1; OroborosDB.ruta = _DBR1; WORLD.X, WORLD.Y = 105, 300; time = _TIME1")
 RUTA.Rebuild()
+
+# ---- Vaciadas (docs/vaciadas.md): se llevan lo barato, el mínimo salta y vuelve ----
+import oroboros_vaciadas as VAC
+_vh = lambda k: 1_800_000_000 + k * 3600
+_calm = [(_vh(k), 100, 1000, 5) for k in range(6)]
+_vs = _calm + [(_vh(6), 150, 400, 600), (_vh(7), 160, 500, 50), (_vh(8), 140, 800, 0), (_vh(9), 102, 1000, 0), (_vh(10), 100, 1000, 0)]
+_ve = VAC.find(_vs)
+check(len(_ve) == 1 and (_ve[0]["t0"], _ve[0]["base"], _ve[0]["q0"], _ve[0]["peak"], _ve[0]["t_peak"], _ve[0]["gone"], _ve[0]["t_end"])
+      == (_vh(6), 100, 1000, 160, _vh(7), 665, _vh(9)),
+      f"vaciadas: de qué precio sale, hasta dónde llega, cuánto había, cuánto se llevan y cuándo vuelve ({_ve})")
+check(VAC.find([(t, m, q // 20, mv) for t, m, q, mv in _vs]) == [], "vaciadas: con 50 unidades a la venta es un cebo comprado, no una vaciada")
+check(VAC.find([(t, m / 100, q, mv) for t, m, q, mv in _vs]) == [], "vaciadas: lo que se llevan tiene que valer al menos 1 oro")
+check(VAC.find(_calm + [(_vh(6), 150, 1000, 0), (_vh(7), 150, 1000, 0)]) == [], "vaciadas: si sube sin que se lleven nada, no es una vaciada")
+check(VAC.find(_calm[:3] + [_vs[6]]) == [], "vaciadas: sin 4 fotos tranquilas antes no hay base")
+_vl = VAC.find(_calm + [(_vh(6), 150, 400, 600)] + [(_vh(k), 150, 900, 0) for k in range(7, 40)])
+check(len(_vl) == 1 and _vl[0]["t_end"] == _vh(31), f"vaciadas: si a las 24 h no ha vuelto, se cierra y ese es el precio nuevo (no se apunta otra) ({_vl})")
+check(VAC.find(_vs[:8])[0]["t_end"] is None, "vaciadas: la que sigue arriba se apunta sin final")
+_vd0 = _tf.mkdtemp(); _va0 = os.path.join(_vd0, "v.sqlite")
+_vc = API.open_api(_va0); API.set_house(_vc, 111, "Casa de subastas de la Alianza", market="V-Alliance")
+_vc.executemany("INSERT INTO api_item_hour (house, t, item_id, min, qty, sold, partial) VALUES (111,?,7,?,?,?,0)", _vs)
+_vc.execute("INSERT INTO api_item_resold VALUES (111, ?, 7, 40)", (_vh(6),))
+_vc.executemany("INSERT INTO api_snaps (house, t) VALUES (111, ?)", [(x[0],) for x in _vs]); _vc.commit()
+check(VAC.detect(_vc) == 1 and VAC.detect(_vc) == 1 and _vc.execute("SELECT COUNT(*), MAX(gone) FROM api_drain").fetchone() == (1, 705),
+      "vaciadas: repasar dos veces no duplica, y la reventa cuenta como unidades que se llevaron")
+check(VAC.detect(_vc, 111, _vh(8)) == 0 and _vc.execute("SELECT COUNT(*) FROM api_drain").fetchone()[0] == 1,
+      "vaciadas: el repaso de lo reciente no borra las de antes")
+_vn = []
+API.note_drains(_vc, 111, _vh(10), _vn.append); API.note_drains(_vc, 111, _vh(10), _vn.append)
+check(len(_vn) == 1 and _vc.execute("SELECT value FROM meta WHERE key='api_drain_111'").fetchone() == ("1",),
+      f"vaciadas: la descarga las apunta enteras la primera vez y después solo lo reciente ({_vn})")
+# la orden de 24 h: la subida que más deja de media con lo que pasó estos días
+_vdays = [(f"2026-12-{d:02d}", 100, 130 if d in (3, 6, 9, 12) else (200 if d == 10 else 101)) for d in range(1, 15)]
+_vo = VAC.order_price(_vdays)
+check(_vo is not None and (round(_vo[0]), round(_vo[1]), _vo[2], _vo[3]) == (100, 130, 5, 13),
+      f"vaciadas: orden a 1s 30c (entra 5 de 13 días); el día suelto a 2s no manda, entró una sola vez ({_vo})")
+check(VAC.order_price(_vdays[:5]) is None and VAC.order_price([(d, mv, 102) for d, mv, _ in _vdays]) is None,
+      "vaciadas: sin 7 días, o sin subidas de un 5 %, no hay orden")
+# resumen → Resumen.lua → panel del juego
+_vm = _vc.execute("SELECT market_id FROM api_houses WHERE house=111").fetchone()[0]
+_vc.execute("INSERT INTO api_drain VALUES (111, 7, ?, 100, 1000, 140, ?, 300, ?)", (_vh(40), _vh(40), _vh(42)))
+_vc.executemany("INSERT INTO daily VALUES (?,7,?,?,?,?,1000,'obs',NULL)", [(_vm, d, 100, hi, mv) for d, mv, hi in _vdays]); _vc.commit()
+_vnow = datetime.datetime(2026, 12, 14, 23).timestamp()
+_vsum = VAC.summary(_vc, _vm, 111, _vnow)
+_vt = VAC.to_string(_vsum[7]) if 7 in _vsum else None
+_vw = datetime.datetime.fromtimestamp(_vh(7))
+check(_vt is not None and _vt.split(";")[:8] == ["100", "130", "5", "13", "2", "50", "503", "1000"] and _vt.split(";")[11] == "104",
+      f"vaciadas: resumen por objeto: base, orden, veces que entra, subida mediana, lo que se llevan y precio de compra ({_vt})")
+check(VAC.summary(_vc, _vm, 111, _vnow + 200 * 86400) == {}, "vaciadas: las de hace más de 60 días no cuentan")
+_vc.close()
+_vr = os.path.join(_vd0, "Resumen.lua")
+write_resumen(_va0, _vr, datetime.date(2026, 12, 14))
+_lv2 = LuaRuntime(unpack_returned_tuples=True); _lv2.execute(open(_vr, encoding="utf-8").read())
+check(_lv2.eval("OroborosResumen.vaciadas['V-Alliance'][7]") == _vt, "Resumen.lua: lleva el bloque de vaciadas del mercado del juego")
+_VS = "3690;4349;9;21;3;30;6449;9135;60;4;20261228;3774"
+lua.execute("_RES_ANTES = OroborosResumen; OroborosResumen = { v = 1, t = 0, markets = {}, vaciadas = { [\"" + ns.MarketKey() + "\"] = { [8846] = [[" + _VS + "]] } } }")
+_dl = list(PH.DrainLines(8846, 3500)[0].values())
+check(_dl == ["Vaciadas: 3 en 60 días · sube un 30 % y se llevan unas 6449 de 9135 · dom y lun, de 16 a 20 h",
+              "Orden de 24 h: 43s 49c · habría entrado 9 de 21 días (si no entra, pierdes el depósito)",
+              "Publícala dom y lun a las 14 h (2 h antes de que se vacíe)",
+              "Para revender en la vaciada: compra solo por debajo de 37s 74c"], f"panel: líneas de las vaciadas {_dl}")
+_dn = PH.DrainLines(8846, 5025)
+check(_dn[1] is True and _dn[0][1] == "Vaciada en curso: un 36 % sobre su base (36s 90c). Vende ahora.",
+      f"panel: con el precio en vivo un 20 % sobre la base, avisa de la vaciada en curso ({_dn[0][1]})")
+check(PH.DrainLines(8846, 3000)[0][4].endswith("(hoy lo está; es una apuesta)") and not PH.DrainLines(8846, 3500)[0][4].endswith(")") and PH.DrainLines(2589, 100) is None
+      and PH.ParseDrain("1;;") is None, "panel: avisa si hoy está barato para guardar; sin vaciadas no dice nada")
+check(PH.Model(8846, 5025).drainText is None, "panel: sin historial del objeto no se pintan las vaciadas")
+# ventana /oro vaciadas: qué publicar, qué día y a qué hora
+_pw = lambda s: (list(PH.PostWhen(PH.ParseDrain(s))[0].values()), PH.PostWhen(PH.ParseDrain(s))[1], PH.PostText(PH.ParseDrain(s)))
+check(_pw(_VS) == ([6, 0], 14, "dom y lun a las 14 h") and _pw("100;130;5;13;3;30;500;900;13;0;20261228;104") == ([0, 2], 22, "lun y mié a las 22 h")
+      and _pw("100;130;5;13;3;30;500;900;;4;20261228;104")[2] == "cualquier día a las 14 h" and _pw("100;130;5;13;3;30;500;900;;;20261228;104")[2] is None,
+      f"vaciadas: se publica 2 h antes de la franja; la de madrugada, la noche anterior ({_pw(_VS)})")
+VPN = ns.VaciadasPanel
+_mkv = ns.MarketKey()
+lua.execute("OroborosResumen.vaciadas[ns_mk] = nil" if False else "local m = OroborosResumen.vaciadas; for k in pairs(m) do m[k][4625] = [[810;1450;4;21;6;78;2918;4000;2;4;20261228;827]]; m[k][13464] = [[1300;2350;5;21;6;81;5856;9000;61;4;20261228;1400]]; m[k][765] = [[100;90;5;21;6;81;5856;9000;61;4;20261228;1400]] end; COUNTS[8846] = 240; COUNTS[4625] = 50")
+_dom15 = datetime.datetime(2026, 12, 27, 15).timestamp()
+_ven = lambda now: [(e.head or e.note or (e.id, e.have, bool(e.today), bool(e.late))) for e in VPN.Entries(_mkv, now).values()]
+check(_ven(_dom15) == ["PUBLICAR HOY (dom)", (8846, 240, True, False), "LO QUE LLEVAS, OTRO DÍA", (4625, 50, False, False),
+                       "PARA RECOGER O COMPRAR (las 1 que más dejan)", (13464, 0, True, False)],
+      f"ventana de vaciadas: lo que llevas y toca hoy, lo que llevas otro día y lo que no llevas; sin subida no sale ({_ven(_dom15)})")
+check(_ven(_dom15 + 6 * 3600)[1] == (8846, 240, True, True) and _ven(_dom15 + 3 * 86400)[:2] == ["PUBLICAR HOY (mié)", (4625, 50, True, False)],
+      "ventana de vaciadas: pasada la franja lo dice; cada día enseña lo suyo")
+_ve1 = VPN.Entries(_mkv, _dom15)[2]
+check(abs(_ve1.gain - (4349 * 0.95 - 3690) * 8 / 21 * 240) < 1e-6 and abs(VPN.Gain(_ve1.d, 0) - (4349 * 0.95 - 3690) * 8 / 21 * 6449 * 0.25) < 1e-6,
+      f"ventana de vaciadas: lo que deja de más cuenta lo que llevas, y como mucho la cuarta parte de lo que se llevan ({_ve1.gain})")
+_vt12 = VPN.RowText(_ve1)
+check("orden 43" in _vt12[0] and "(+18 %)" in _vt12[0] and "entra 9 de 21 días" in _vt12[0] and "Publica dom y lun a las 14 h, a 24 h" in _vt12[1]
+      and "se vacía de 16 a 20 h" in _vt12[1] and "llevas 240" in _vt12[1], f"ventana de vaciadas: las dos líneas de un objeto ({_vt12})")
+G.SlashCmdList.OROBOROS("vaciadas")
+check(VPN.frame is not None and VPN.frame.shown and len(VPN.entries) >= 5, "ventana de vaciadas: /oro vaciadas la abre")
+G.SlashCmdList.OROBOROS("vaciadas")
+check(not VPN.frame.shown, "ventana de vaciadas: /oro vaciadas otra vez la cierra")
+lua.execute("_RV = OroborosResumen; OroborosResumen = nil")
+check("Sin datos" in VPN.Entries(_mkv, _dom15)[2].note, "ventana de vaciadas: sin Resumen.lua avisa y no falla")
+lua.execute("OroborosResumen = _RV; COUNTS[8846] = nil; COUNTS[4625] = nil")
+lua.execute("OroborosResumen = _RES_ANTES")
+
+# ---- Vaciadas, entrega 2: extra en el farmeo, idea de compra y pestaña del panel ----
+_vdr = {7: {"base": 100.0, "order": 130.0, "fill": 5, "days": 13, "n": 3, "up": 1.3, "gone": 503.0, "q0": 1000, "wd": [6, 0], "band": 4, "last": "20261228", "buy": 106.0}}
+_vx = VAC.extra({7: 500, 8: 10}, _vdr, {7: 100, 8: 50})
+check(abs(_vx[0] - 125.75 * 30 * 4 / 13) < 1e-6 and [(r[0], round(r[1], 2)) + r[2:] for r in _vx[1]] == [(7, 125.75, 130.0, 5, 13)],
+      f"vaciadas: el extra cuenta solo la cuarta parte de lo que se llevan y las veces que la orden entra ({_vx})")
+check(VAC.extra({7: 500}, _vdr, {7: 140}) == (0.0, []), "vaciadas: si ya lo valoras por encima de la orden, no hay extra")
+_zdr = {z["zone"]: z for z in OF.measured_zones(_mq, None, {8846: {"value": 500}, 4625: {"value": 300}},
+                                                 {8846: dict(_vdr[7], order=600.0, gone=1000.0, fill=2, days=2)})}
+check(_zdr["Zona B"]["drain"] == {"extra": 1000.0, "items": [[8846, 20, 600.0, 2, 2]]} and _zq["Zona B"]["drain"] is None
+      and _zdr["Zona B"]["gph"] == _zq["Zona B"]["gph"],
+      f"farmeo: cada zona dice lo que dejaría de más la vaciada, sin cambiar su oro por hora ({_zdr['Zona B']['drain']})")
+def _idr(mn, gone=20000.0, hist=None):
+    d = _I9(hist or [(100, 100, 100)] * 8, mn, mn)
+    d.now = datetime.datetime(2026, 11, 25, 12).timestamp()      # miércoles
+    d.drains = {5: dict(_vdr[7], gone=gone)}
+    return _OI.detect_drain(d)
+_id1 = _idr(90)
+check(len(_id1) == 1 and _id1[0]["type"] == "vaciada" and abs(_id1[0]["target"] - (4 / 13 * 130 + 9 / 13 * 100)) < 1e-6
+      and _id1[0]["want"] == 5000 and _id1[0]["horizon"] == 4 and _id1[0]["risk"] == "alto",
+      f"ideas: vaciada: comprar barato para la orden de 24 h; objetivo = media de lo que entra y lo que no, hasta el domingo ({_id1})")
+check(_idr(98) == [] and _idr(90, gone=200.0) == [] and _idr(60, hist=[(180, 180, 1), (108, 108, 1), (94, 99, 1), (87, 88, 1), (79, 89, 1), (76, 79, 1), (73, 73, 1), (66, 66, 1)]) == [],
+      "ideas: vaciada: no si hoy no está barato, si deja menos que farmear el rato o si el precio viene bajando")
+check("vaciada" in _OI.LABEL, "ideas: la vaciada tiene su etiqueta")
+_vc2 = sqlite3.connect(_va0)
+_pv = PNL.vaciadas(_vc2, _vnow)
+check(len(_pv["houses"]) == 1 and [(r["id"], r["order"], r["fill"], r["mine"], r["state"], r["now"]) for r in _pv["houses"][0]["rows"]] == [(7, 130.0, 5, False, None, 100)],
+      f"panel: pestaña Vaciadas: objetos con su orden y su precio de ahora ({_pv['houses'][0]['rows'][:1] if _pv['houses'] else _pv})")
+_vc2.execute("INSERT INTO farm_gather (market_id, sub, items) VALUES (?, 'x', '{\"7\": 3}')", (_vm,))
+_vc2.execute("UPDATE api_item_hour SET min = 125 WHERE t = ?", (_vh(10),)); _vc2.commit()
+_pv2 = PNL.vaciadas(_vc2, _vnow)["houses"][0]["rows"][0]
+check(_pv2["mine"] is True and _pv2["state"] == "curso", f"panel: marca lo que farmeas y la vaciada en curso ({_pv2['mine']}, {_pv2['state']})")
+_vc2.execute("UPDATE api_item_hour SET min = 88, mv = 90 WHERE t = ?", (_vh(10),)); _vc2.commit()
+check(PNL.vaciadas(_vc2, _vnow)["houses"][0]["rows"][0]["state"] is None and VAC.cheap(dict(_vdr[7], buy=104.0, gone=20000.0), 90)
+      and not VAC.cheap(dict(_vdr[7], buy=104.0, gone=20000.0), 98),
+      "panel: barato para guardar solo si está un 10 % bajo lo que compensa y la apuesta deja al menos 1 oro")
+_vc2.close()
+check(PNL.vaciadas(sqlite3.connect(arch_s)) ["houses"] == [], "panel: sin tablas de la API, la pestaña Vaciadas sale vacía sin error")
+check(VAC.for_market(arch_s, "M") == {} and 7 in VAC.for_market(_va0, "V-Alliance", _vnow), "vaciadas: el plan las lee por mercado, y sin casa de la API no hay ninguna")
+_ui = open(os.path.join(TOOLS, "planner_ui.html"), encoding="utf-8").read() if "TOOLS" in globals() else open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "planner_ui.html"), encoding="utf-8").read()
+check("renderVaciadas" in _ui and '["vaciadas", "Vaciadas"]' in _ui and "fDrain(z.drain" in _ui, "página: pestaña Vaciadas y línea de la vaciada en Farmear")
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

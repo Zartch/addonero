@@ -457,6 +457,65 @@ def cebos(con, plan_db, now=None):
     return {"now": int(now or time.time()), "houses": out}
 
 
+def vaciadas(con, now=None):
+    """Pestaña Vaciadas (docs/vaciadas.md): por casa, los objetos con vaciadas, su orden de 24 h y cómo están ahora
+    («curso»: un 20 % sobre su base; «barato»: un 10 % bajo el precio que compensa comprar). `mine`: lo que has
+    sacado farmeando. Ordenado por lo que mueve una vaciada (unidades que se llevan × lo que sube)."""
+    import oroboros_vaciadas as V
+    now = int(now or time.time())
+    try:
+        houses = con.execute("SELECT house, name, faction, market_id FROM api_houses ORDER BY house").fetchall()
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='api_drain'").fetchone():
+            houses = []
+    except sqlite3.OperationalError:
+        houses = []
+    mine = set()
+    for table in ("farm_gather", "farm_mobs"):
+        try:
+            for (items,) in con.execute(f"SELECT items FROM {table}"):
+                mine.update(int(k) for k in (json.loads(items or "{}") or {}))
+        except (sqlite3.OperationalError, ValueError):
+            pass
+    try:
+        for (subs,) in con.execute("SELECT subs FROM farm_visits"):
+            for s in (json.loads(subs or "{}") or {}).values():
+                mine.update(int(k) for k in (s.get("items") or {}))
+                for m in (s.get("mobs") or {}).values():
+                    mine.update(int(k) for k in (m.get("items") or {}))
+    except (sqlite3.OperationalError, ValueError, AttributeError):
+        pass
+    out, ids = [], set()
+    for h, name, fac, mid in houses:
+        t, live = API.latest_prices(con, h)
+        rows = []
+        for i, d in V.summary(con, mid, h, now, create=False).items():
+            cur, mv = (live.get(i) or (None, None))[:2]
+            state = None
+            if cur and d["base"] > 0 and cur >= d["base"] * V.RISE:
+                state = "curso"
+            elif V.cheap(d, mv):
+                state = "barato"
+            ids.add(i)
+            rows.append({"id": i, "now": cur, "state": state, "mine": i in mine, "base": d["base"], "order": d["order"],
+                         "fill": d["fill"], "days": d["days"], "n": d["n"], "up": d["up"] - 1, "gone": d["gone"],
+                         "q0": d["q0"], "wd": d["wd"], "band": d["band"], "last": d["last"], "buy": d["buy"],
+                         "moves": d["gone"] * (d["order"] - d["base"])})
+        rows.sort(key=lambda r: (-r["moves"], r["id"]))
+        out.append({"house": h, "name": name, "faction": fac, "t": t, "rows": rows})
+    names = {}
+    if ids:
+        ids = list(ids)
+        for k in range(0, len(ids), 900):
+            part = ids[k:k + 900]
+            for i, n, q in con.execute(f"SELECT item_id, name, quality FROM items WHERE item_id IN ({','.join('?' * len(part))})", part):
+                names[i] = (n, q)
+    for hh in out:
+        for r in hh["rows"]:
+            n, q = names.get(r["id"], (None, None))
+            r["name"], r["quality"] = n or f"objeto {r['id']}", q
+    return {"now": now, "houses": out}
+
+
 def _calib_saved(con, h):
     r = con.execute("SELECT value FROM meta WHERE key=?", (f"api_calibration_{h}",)).fetchone()
     try:
@@ -563,6 +622,8 @@ def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None
                         return self._send(200, objeto(con, plan_db, int(m.group(1))))
                     if u.path == "/api/cebos":
                         return self._send(200, memo.get(con, ("cebos",), lambda: cebos(con, plan_db)))
+                    if u.path == "/api/vaciadas":
+                        return self._send(200, memo.get(con, ("vaciadas",), lambda: vaciadas(con)))
                     if u.path == "/api/ventas":
                         dias = int((qs.get("dias") or ["7"])[0])
                         return self._send(200, memo.get(con, ("ventas", dias), lambda: ventas(con, dias)))
@@ -637,6 +698,7 @@ def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None
             inicio(con, state, work_dir, sv_path=sv_path, memo=memo)
             memo.get(con, ("ventas", 7), lambda: ventas(con, 7))
             memo.get(con, ("cebos",), lambda: cebos(con, plan_db))
+            memo.get(con, ("vaciadas",), lambda: vaciadas(con))
         finally:
             con.close()
     srv.warm = warm

@@ -66,7 +66,7 @@ nav .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; }
 nav a { font-family: var(--font-display); padding: 7px 16px 8px; color: var(--ink-2); text-decoration: none; white-space: nowrap; font-size: 14px;
         background: #121110; border: 1px solid var(--edge); border-top: none; box-shadow: inset 0 0 0 1px #2a2622; }
 nav a:hover { color: var(--ink-hi); }
-nav a:not([data-v="inicio"]):not([data-v="subasta"]):not([data-v="ventas"]):not([data-v="cebos"]) { color: var(--gold); box-shadow: inset 0 0 0 1px #8a6d1c; }
+nav a:not([data-v="inicio"]):not([data-v="subasta"]):not([data-v="ventas"]):not([data-v="cebos"]):not([data-v="vaciadas"]) { color: var(--gold); box-shadow: inset 0 0 0 1px #8a6d1c; }
 nav a[aria-current="page"] { color: var(--ink-hi) !important; background: #1c1a18; box-shadow: inset 0 0 0 1px #3a3631, inset 0 -2px 0 var(--gold) !important; }
 
 section.view { display: none; gap: 14px; }
@@ -241,6 +241,7 @@ input[type="search"], input[type="text"], input[type="number"], select { font: i
   <section class="view" id="v-subasta"></section>
   <section class="view" id="v-ventas"></section>
   <section class="view" id="v-cebos"></section>
+  <section class="view" id="v-vaciadas"></section>
   <section class="view" id="v-mapas"></section>
 </main>
 <div class="tip" id="tip"></div>
@@ -250,7 +251,7 @@ const PLAN = /*__PLAN__*/null;
 const PANEL = /*__PANEL__*/false;
 
 // Con el panel, sus pestañas van primero (Inicio, Subasta, Ventas); sin él, Subasta y Ventas al final
-const API_VIEWS = [["subasta", "Subasta"], ["ventas", "Ventas"], ["cebos", "Cebos"], ["mapas", "Mapas"]];
+const API_VIEWS = [["subasta", "Subasta"], ["ventas", "Ventas"], ["cebos", "Cebos"], ["vaciadas", "Vaciadas"], ["mapas", "Mapas"]];
 const VIEWS = (PANEL ? [["inicio", "Inicio"]].concat(API_VIEWS) : []).concat(PLAN ? [
   ["resumen", "Resumen"], ["ruta", "Ruta"], ["recetas", "Qué ganas y por qué"],
   ["transformar", "Transformaciones"], ["aprender", "Qué aprender"], ["ideas", "Ideas"], ["eventos", "Eventos"], ["cartera", "Cartera"], ["inventario", "Qué tienes"], ["mercado", "Mercado"], ["horas", "Horas"], ["farmear", "Farmear"],
@@ -903,6 +904,8 @@ let farmChar = null;
 const CONTINENT = { 0: "Reinos del Este", 1: "Kalimdor" };
 const fItem = id => (PLAN.farm && PLAN.farm.names && PLAN.farm.names[id]) || itemName(id);
 const fTime = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 60)} min`;
+// Lo que dejaría de más vender en la vaciada (docs/vaciadas.md); secs: tiempo de la zona, o null si d.extra ya es por hora
+const fDrain = (d, secs) => !d ? "" : `<p class="lead"><span class="pill gold">vaciada</span> Con una orden de 24 h dejaría <b>${money(d.extra)}</b> más${secs === null ? " a la hora" : secs ? ` (${money(d.extra * 3600 / secs)}/h más)` : ""}, contando las veces que no entra: ${d.items.map(([id, n, o, f, days]) => `${esc(fItem(id))} a ${money(o)} <span class="sub">(entra ${f} de ${days} días)</span>`).join(", ")}.</p>`;
 const fTop = items => (items || []).map(([id, q, v]) => `<li>${esc(fItem(id))} <span class="sub">×${fmtN(q)}</span> ${money(v)}</li>`).join("");
 const SOURCE = { medido: ["medido", "good"], mixto: ["medido en parte", "info"], estimado: ["aproximado: solo materiales", "mute"] };
 // Nombre del sitio: el juego lo resuelve (OroborosDB.farmPlaces) y el exportador lo trae; si no, continente y coordenadas
@@ -926,6 +929,7 @@ function renderFarmear() {
       ${rate(z.gph)} · ganado <b>${money(z.value)}</b> en ${fTime(z.secs)}${z.visits ? ` (${fmtN(z.visits)} ${z.visits === 1 ? "visita" : "visitas"})` : ""} · ${fmtN(z.kills)} muertes, ${fmtN(z.nodes)} nodos ${confPill(z.confidence)}</summary>
       <div class="tablewrap"><table><thead><tr><th>Subzona</th><th class="n">Oro/h</th><th class="n">Ganado</th><th class="n">Tiempo</th><th class="n">Muertes</th><th class="n">Nodos</th><th>Lo que más te dejó</th></tr></thead><tbody>${
       z.subs.map(s => `<tr><td><b>${esc(s.sub)}</b></td><td class="n">${rate(s.gph)}</td><td class="n">${money(s.value)}</td><td class="n">${s.secs ? fTime(s.secs) : '<span class="sub">sin medir</span>'}</td><td class="n">${fmtN(s.kills)}</td><td class="n">${fmtN(s.nodes)}</td><td><ul class="why">${fTop(s.top_items)}</ul></td></tr>`).join("")}</tbody></table></div>
+      ${fDrain(z.drain, z.secs)}
       ${z.gather.nodes ? `<p class="lead">Plantas y minerales: ${fmtN(z.gather.nodes)} nodos, ${money(z.gather.value)}</p><ul class="why">${fTop(z.gather.items)}</ul>` : ""}
       ${z.mobs.length ? `<div class="tablewrap"><table><thead><tr><th>Criatura</th><th class="n">Muertes</th><th class="n">Por muerte</th><th class="n">Ganado</th><th>Lo que más te dejó</th></tr></thead><tbody>${
       z.mobs.map(m => `<tr><td><b>${esc(m.name)}</b>${m.level ? ` <span class="sub">niv. ${m.level}</span>` : ""}${m.cls && m.cls !== "normal" ? ` <span class="pill warn">${esc(m.cls)}</span>` : ""}</td>
@@ -954,7 +958,7 @@ function renderFarmear() {
     : !F.has_gm ? `<p class="lead">No encuentro GatherMate2_Data (carpeta Forever) en la carpeta de addons del juego.</p>`
     : `<div class="tablewrap"><table><thead><tr><th>Mapa</th><th>Profesión</th><th class="n">Nodos conocidos</th><th class="n">Nodos/h</th><th class="n">Oro/h</th><th>Qué sacas</th></tr></thead><tbody>${
       C.gather.map(g => `<tr><td><b>${esc(mapName(g.map))}</b></td><td>${KIND[g.kind]}</td><td class="n">${g.nodes}</td><td class="n">${Math.round(g.nph)}</td>
-        <td class="n">${money(g.gph)}${g.saturated ? ' <span class="pill warn">satura</span>' : ""}</td>
+        <td class="n">${money(g.gph)}${g.saturated ? ' <span class="pill warn">satura</span>' : ""}${g.drain ? `<div class="sub" title="${esc(g.drain.items.map(([id, n, o]) => fItem(id) + " a " + (o / 100).toFixed(0) + " p").join(", "))}">+${money(g.drain.extra)} en vaciada</div>` : ""}</td>
         <td><ul class="why">${fTop(g.top_items)}</ul>${g.unvalued.length ? `<div class="sub">Sin valorar: ${g.unvalued.map(esc).join(", ")}</div>` : ""}${g.above_skill.length ? `<div class="sub">Por encima de tu nivel (${g.skill}): ${g.above_skill.map(esc).join(", ")}</div>` : ""}${g.rare.length ? `<div class="sub">Raros, no estimados: ${g.rare.map(esc).join(", ")}</div>` : ""}${g.unchecked.length ? `<div class="sub">Nivel sin comprobar: ${g.unchecked.map(esc).join(", ")}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   $("#v-farmear").innerHTML = `<div class="panel"><header><h2>Farmear</h2><div class="route-tabs">${keys.map(k => `<button class="seg" aria-pressed="${k === farmChar}" data-fch="${esc(k)}">${esc(short(k))}${F.chars[k].level ? ` · ${F.chars[k].level}` : ""}</button>`).join("")}</div></header>
     <p class="lead">Criaturas de mundo abierto (sin élites ni zonas de élites), de tu nivel o hasta 12 por debajo. Lo que mides en el juego manda: con 30 muertes sustituye a la estimación.</p></div>
@@ -1261,6 +1265,39 @@ async function renderCebos() {
         <details><summary>Lista negra (${h.negra.length})</summary>${h.negra.length ? table(h.negra) : '<p class="sub">Ninguno con cebo ahora.</p>'}</details></div>`).join("")
         : '<div class="panel"><p class="sub">Sin fotos de la API todavía.</p></div>');
     el.querySelectorAll("[data-goto]").forEach(a => a.onclick = () => { apiItem = +a.dataset.goto; apiResults = []; });
+  } catch (err) { el.innerHTML = `<div class="panel"><p class="sub">Error: ${esc(err.message)}</p></div>`; }
+}
+
+// ---- Vaciadas (docs/vaciadas.md): cuándo se llevan lo barato, hasta dónde sube y a qué precio poner la orden ----
+let vacMine = false, vacFind = "";
+async function renderVaciadas() {
+  if (!PANEL) return needPanel("#v-vaciadas", "Vaciadas");
+  const el = $("#v-vaciadas");
+  if (!el.dataset.ready) el.innerHTML = '<div class="panel"><p class="sub">Cargando…</p></div>';
+  try {
+    const v = await apiGet("/api/vaciadas");
+    const WD = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+    const when = r => (r.wd.length ? r.wd.map(w => WD[w]).join(" y ") + ", " : "") + `${r.band * 4}–${r.band * 4 + 4} h`;
+    const day = d => `${d.slice(6, 8)}/${d.slice(4, 6)}`;
+    const pill = r => r.state === "curso" ? ' <span class="pill good">vaciada en curso: vende</span>' : r.state === "barato" ? ' <span class="pill gold">barato para guardar</span>' : "";
+    const table = rows => `<div class="tablewrap"><table><thead><tr><th>Objeto</th><th class="n">Ahora</th><th class="n">Base</th><th class="n">Orden de 24 h</th><th class="n">Habría entrado</th><th class="n">Vaciadas</th><th class="n">Sube</th><th class="n">Se llevan</th><th>Cuándo</th><th class="n">Última</th><th class="n">Compra por debajo de</th></tr></thead><tbody>${rows.map(r =>
+      `<tr><td style="color:${qualTxt(r.quality)}"><a href="#subasta" data-goto="${r.id}">${esc(r.name)}</a>${r.mine ? ' <span class="pill mute">lo farmeas</span>' : ""}${pill(r)}</td><td class="n">${r.now ? money(r.now) : "—"}</td><td class="n">${money(r.base)}</td><td class="n"><b>${money(r.order)}</b></td><td class="n">${r.fill} de ${r.days} días</td><td class="n">${r.n}</td><td class="n">+${Math.round(r.up * 100)} %</td><td class="n">${fmtN(Math.round(r.gone))} <span class="sub">de ${fmtN(Math.round(r.q0))}</span></td><td>${when(r)}</td><td class="n">${day(r.last)}</td><td class="n">${money(r.buy)}</td></tr>`).join("")}</tbody></table></div>`;
+    const q = vacFind.trim().toLowerCase();
+    const pick = rows => rows.filter(r => (!vacMine || r.mine) && (!q || r.name.toLowerCase().includes(q)));
+    el.innerHTML = `<div class="panel"><header><h2>Vaciadas</h2></header>
+      <p class="lead">Una vaciada es cuando se llevan lo barato de un objeto y su mínimo salta (la gente preparando la raid). La orden de 24 h es el precio que más habría dejado de media estos días; si no entra, pierdes el depósito. Es lo que ya pasó, no una predicción.</p>
+      <p><label><input type="checkbox" id="vac-mine"${vacMine ? " checked" : ""}> Solo lo que farmeo</label> &nbsp; <input type="search" id="vac-find" placeholder="Buscar objeto" value="${esc(vacFind)}"></p></div>` +
+      (v.houses.length ? v.houses.map(h => {
+        const rows = pick(h.rows), hot = rows.filter(r => r.state);
+        return `<div class="panel" style="border-left:4px solid ${facCol(h.faction)}"><header><h2>${esc(facTxt(h.faction))} (${h.house})</h2><span class="sub">${esc(h.name || "")} · foto ${h.t ? fmtAgo(h.t, v.now) : "—"} · ${rows.length} objetos</span></header>
+          ${hot.length ? `<h3>Ahora mismo</h3>${table(hot)}` : ""}
+          <h3>Todos, por lo que mueve una vaciada</h3>${rows.length ? table(rows.slice(0, 150)) : '<p class="sub">Nada con ese filtro.</p>'}
+          ${rows.length > 150 ? `<p class="sub">Salen los 150 primeros de ${rows.length}: usa el buscador.</p>` : ""}</div>`;
+      }).join("") : '<div class="panel"><p class="sub">Sin vaciadas apuntadas todavía: hacen falta fotos de la API.</p></div>');
+    el.dataset.ready = "1";
+    el.querySelectorAll("[data-goto]").forEach(a => a.onclick = () => { apiItem = +a.dataset.goto; apiResults = []; });
+    $("#vac-mine").onchange = e => { vacMine = e.target.checked; renderVaciadas(); };
+    $("#vac-find").onchange = e => { vacFind = e.target.value; renderVaciadas(); };
   } catch (err) { el.innerHTML = `<div class="panel"><p class="sub">Error: ${esc(err.message)}</p></div>`; }
 }
 
@@ -1612,7 +1649,7 @@ async function renderMapas() {
 }
 
 const RENDER = PLAN ? { resumen: renderResumen, ruta: renderRuta, recetas: renderRecetas, transformar: renderTransformar, aprender: renderAprender, ideas: renderIdeas, eventos: renderEventos, cartera: renderCartera, inventario: renderInventario, mercado: renderMercado, horas: renderHoras, farmear: renderFarmear } : {};
-RENDER.mapas = renderMapas; RENDER.subasta = renderSubasta; RENDER.ventas = renderVentas; RENDER.cebos = renderCebos; RENDER.inicio = renderInicio;
+RENDER.mapas = renderMapas; RENDER.subasta = renderSubasta; RENDER.ventas = renderVentas; RENDER.cebos = renderCebos; RENDER.vaciadas = renderVaciadas; RENDER.inicio = renderInicio;
 function show() {
   const h = location.hash.replace("#", "");
   const v = RENDER[h] ? h : (PANEL ? "inicio" : PLAN ? "resumen" : "subasta");

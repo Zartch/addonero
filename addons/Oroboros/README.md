@@ -175,6 +175,7 @@ pythonw tools/oroboros_panel.py --find "F:/World of Warcraft/_forever_"
   - todas las del plan;
   - **Subasta**: estado de la descarga, buscador, precio en las tres casas, gráficas por hora (14 días) y por día (todo), franjas, lo que tienes y tus compras y ventas de ese objeto;
   - **Ventas**: lo más vendido (estimado) en cada casa y la calibración.
+  - **Vaciadas**: por casa, los objetos a los que se les llevan lo barato y les salta el precio (la gente preparando la raid): cuántas veces, cuánto sube, qué días y a qué hora, y a qué precio publicar una orden de 24 h. Marca lo que farmeas, la vaciada en curso y lo que hoy está barato para guardar. Las mismas cifras salen en el panel de precios del juego. Detalle en `docs/vaciadas.md`.
   - **Cebos**: por casa, lo que hay muy por debajo del muro (ver «Muros y cebos»). Solo lee: no tiene botones y las listas se cambian en el juego. Es una foto de hasta una hora.
 - Aspecto: el de la subasta moderna del juego (ventana casi negra, etiquetas doradas, botones planos y pestañas colgando abajo; las del plan, con borde dorado). Solo CSS y una fuente libre (Tenor Sans): nada copiado del juego.
 - Cerrar la ventana **no** para la descarga. Para pararla, botón «Parar el panel». Abrirlo otra vez mientras sigue en marcha solo abre la ventana.
@@ -358,6 +359,7 @@ El tooltip de cada objeto muestra el precio guardado y qué personaje tuyo lo fa
 | `/oro ruta vuelta` | Lo que mide el circuito del mapa y cómo fueron tus últimas vueltas: cuántas paradas tenían algo. |
 | `/oro ruta modo` | Cambia entre la vuelta fija (por defecto) y lo mejor de cada momento. |
 | `/oro cebos` | Ventana de muros y cebos: lista blanca, sin clasificar y lista negra. |
+| `/oro vaciadas` | Ventana de vaciadas: qué publicar hoy, qué día y a qué hora toca lo demás que llevas, y las 40 que más dejan de lo que no llevas. Clic en un objeto: su panel de precios. Necesita `Resumen.lua`. |
 | `/oro cliente` | Versión, interfaz, reino, conjunto de reglas y clave de mercado. También se guarda al entrar en `OroborosDB.client`. |
 | `/oro price <itemID o enlace>` | Precio guardado: mínimo, valor de mercado, cantidad y hora. |
 | `/oro prof` | Profesiones de todos tus personajes, con recetas aprendidas y vistas. |

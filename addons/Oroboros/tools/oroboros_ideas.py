@@ -24,7 +24,7 @@ import oroboros_eventos
 AH_CUT = 0.05
 RISK_FACTOR = {"bajo": 1.0, "medio": 0.7, "alto": 0.45}
 LABEL = {"despensa": "Despensa", "rebote": "Rebote", "semanal": "Ciclo semanal", "sequia": "Oferta que se seca",
-         "evento": "Evento", "progresion": "Progresión del servidor"}
+         "evento": "Evento", "progresion": "Progresión del servidor", "vaciada": "Vaciada"}
 WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 SUNK = 0.85           # por debajo del 85 % de su mediana, un objeto cuenta como hundido
 STOP = 0.8            # si cae un 20 % desde la entrada, se sale
@@ -33,6 +33,7 @@ LATE = 1.25           # sequía: si hoy ya está un 25 % sobre su mediana de 7 d
 STREAK = 3            # tres bajadas seguidas de un día a otro son una racha, no un bache
 FRESH = 1.10          # si ayer lo más barato ya estaba a menos de un 10 % de hoy, ese precio no es de hoy
 MAX_PER_TYPE = 4
+DRAIN_SECONDS = 30    # comprar y publicar una apuesta de vaciada (como BUY_SECONDS + POST_SECONDS del plan)
 
 
 def _money(c):
@@ -339,6 +340,42 @@ def detect_drought(data, uses):
     return out
 
 
+def detect_drain(data):
+    """Comprar en un día barato para vender en la vaciada (docs/vaciadas.md) con una orden de 24 h.
+    El objetivo es el precio medio esperado: la orden las veces que habría entrado y la base el resto. Solo si
+    hoy está barato (oroboros_vaciadas.cheap), no viene bajando y deja más que farmear el rato."""
+    from oroboros_plan import farm_value
+    import oroboros_vaciadas
+    out = []
+    today_wd = time.localtime(data.now).tm_wday
+    for item, d in (getattr(data, "drains", None) or {}).items():
+        if item not in data.prices:
+            continue
+        st = data.stats(item)
+        now = st.get("min") or st["mv"]
+        if not now or not oroboros_vaciadas.cheap(d, st["mv"]) or falling(_lows(data, item), now):
+            continue
+        f = oroboros_vaciadas.chance(d["fill"], d["days"])
+        expected = f * d["order"] + (1 - f) * d["base"]
+        want = int(d["gone"] * oroboros_vaciadas.SHARE)
+        if want < 1 or (expected * (1 - AH_CUT) - now) * want < farm_value(data, DRAIN_SECONDS):
+            continue
+        days = min(((w - today_wd) % 7 or 7) for w in d["wd"]) if d["wd"] else 7
+        when = " y ".join(WEEKDAYS[w] for w in d["wd"]) or "sin día fijo"
+        out.append(_cand(
+            data, "vaciada", item, expected, days, "alto",
+            f"{data.name(item)}: compra hoy y ponlo a {_money(d['order'])} con 24 h",
+            [f"En 60 días se han llevado lo barato {d['n']} veces ({when}, de {d['band'] * 4} a {d['band'] * 4 + 4} h): "
+             f"sube un {(d['up'] - 1) * 100:.0f} % y se llevan unas {d['gone']:.0f} unidades.",
+             f"Una orden a {_money(d['order'])} habría entrado {d['fill']} de {d['days']} días; el objetivo cuenta una entrada "
+             f"menos y vender a su base ({_money(d['base'])}) lo que no entre.",
+             f"Hoy lo más barato está a {_money(now)}, por debajo de lo que compensa ({_money(d['buy'])}).",
+             f"Cuento como mucho con {want} unidades: la cuarta parte de lo que se llevan.",
+             "Riesgo: es lo que ya pasó, no una predicción. Si no entra, pierdes el depósito y vuelves a publicar."],
+            want=want))
+    return out
+
+
 def detect_event(data):
     """Compras para un evento que está por llegar. Cuánto puede subir sale de lo medido la última vez
     (oroboros_eventos.learn, en data.event_memory); sin medir, de la suposición del catálogo si la hay."""
@@ -479,7 +516,7 @@ def build_ideas(data, budget, buyer, storages, route_buys, skip_items, horizon_h
     look = outlook(data, uses)
     cands = (detect_pantry(data, route_buys, horizon_h) + detect_event(data) + detect_weekly(data)
              + detect_drought(data, uses) + detect_progression(data, uses, look)
-             + detect_rebound(data, skip_items))
+             + detect_rebound(data, skip_items) + detect_drain(data))
     # equipo con variantes: su precio por número de objeto mezcla productos distintos
     cands = [c for c in cands if c["item"] not in getattr(data, "variants", ())]
     apply_caps(data, cands)

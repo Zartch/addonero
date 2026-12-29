@@ -28,6 +28,7 @@ El usuario quiere ganar oro con la subasta de WoW Forever sabiendo **cuándo** c
 | 8 | Pasada de corrección: las «vendidas» de la API no se dan por buenas sin más | ✅ Hecho (25/11); falta medir la precisión con tus subastas caducadas |
 | 9 | Ventas fiables (reventa aparte, demanda con confianza propia) y Aguasnegras en los dos sentidos con curva de inversión | ✅ Hecho fuera del juego (28/11); faltan 3 días de fotos con la regla nueva y comprobar la comisión de Aguasnegras |
 | 13 | Ruta de reaparición: grupos de nodos y bichos con temporizador y ruta en el mapa | ✅ Hecho fuera del juego (21/12); falta verlo en el juego |
+| 15 | Vaciadas: cuándo se llevan lo barato, hasta dónde sube y a qué precio poner la orden de 24 h | ✅ Hecho fuera del juego (29/12): detección y tabla permanente, líneas en el panel de precios del juego, pestaña Vaciadas del panel de escritorio, extra en Farmear e idea de compra en el plan. Falta verlo en el juego y en la ventana del panel, y repasar los umbrales con Zartch. Ver `docs/vaciadas.md` |
 | — | Muros y cebos (precio de venta desde el muro, aviso y compra por la cola, pestaña en el panel) | ✅ Hecho fuera del juego (12/12); falta verlo en el juego, ver `docs/cebos.md` y `CLAUDE.md`. Plan en `docs/planes/2026-12-12-cebos.md` |
 
 ## Fase 1: modelo de datos

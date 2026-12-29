@@ -113,6 +113,17 @@ def _sell(ac, qty_h, prices):
     return items_h, saturated
 
 
+def _drain(qty, drains, ac, prices):
+    """Lo que dejaría de más vender en la vaciada (docs/vaciadas.md): {"extra", "items"} o None. No cambia el
+    orden de las zonas: es una orden de 24 h que puede no entrar."""
+    if not drains:
+        return None
+    import oroboros_vaciadas
+    val = {it: unit_value(it, ac, prices) for it in qty if it in drains}
+    total, rows = oroboros_vaciadas.extra(qty, drains, val)
+    return {"extra": total, "items": [list(r) for r in rows[:3]]} if total > 0 else None
+
+
 def node_qty(ac, name):
     """{itemID: cantidad esperada} por nodo con ese nombre, o None si AzerothCore no lo conoce."""
     lids = ac["nodes"].get(name)
@@ -138,7 +149,7 @@ def gather_skills():
     return _SKILLS
 
 
-def gathering(gm, ac, prices, profs):
+def gathering(gm, ac, prices, profs, drains=None):
     """Mapas de recolección ordenados por oro por hora. gm: gathermate.load.
     profs: {"herb": nivel, "mine": nivel} (nivel None = sin comprobar) o un conjunto {"herb", "mine"}.
     Fuera: los nodos por encima de tu nivel y los raros (Loto negro). Nodos por hora: GATHER_NPH, menos si el mapa
@@ -176,7 +187,7 @@ def gathering(gm, ac, prices, profs):
                 for it, x in q.items():
                     qty_h[it] = qty_h.get(it, 0) + nph * n / total * x
             items_h, saturated = _sell(ac, qty_h, prices)
-            out.append({"map": mapid, "kind": kind, "nodes": total, "nph": nph,
+            out.append({"map": mapid, "kind": kind, "nodes": total, "nph": nph, "drain": _drain(qty_h, drains, ac, prices),
                         "gph": sum(v for _, _, v in items_h), "top_items": items_h[:3],
                         "unvalued": sorted(unvalued), "saturated": saturated, "skill": skill,
                         "above_skill": sorted(above), "rare": sorted(rare), "unchecked": sorted(unchecked)})
@@ -388,7 +399,7 @@ def _top(qty, ac, prices, n=3):
     return sorted(rows, key=lambda x: -x[2])[:n]
 
 
-def measured_zones(meas, ac, prices):
+def measured_zones(meas, ac, prices, drains=None):
     """«Donde ya has farmeado»: por zona y, dentro, por subzona, criatura y lo recogido. Oro por hora = lo que cayó entre
     el tiempo desde que entras hasta que sales. Lo del método anterior va en filas aparte (old), siempre de confianza baja.
     Es la misma lista en la página y en /oro farmear."""
@@ -433,6 +444,7 @@ def measured_zones(meas, ac, prices):
         conf = "baja" if z["old"] or z["secs"] < RATE_LOW_SECS else "media" if z["secs"] < RATE_HIGH_SECS else "alta"
         out.append({"zone": z["zone"], "old": z["old"], "map": z["map"], "value": z["value"], "secs": z["secs"],
                     "kills": z["kills"], "nodes": z["nodes"], "gph": _gph(z["timed"], z["secs"]), "confidence": conf,
+                    "drain": _drain(z["qty"], drains, ac, prices),
                     "visits": sum(1 for v in meas.get("visits") or [] if v["zone"] == z["zone"]) if not z["old"] else 0,
                     "top_items": _top(z["qty"], ac, prices), "subs": subs[:SUBS_MAX], "mobs": mobs,
                     "gather": {"nodes": z["nodes"], "value": z["gathered"], "items": _top(z["gqty"], ac, prices, 20)}})
@@ -539,16 +551,16 @@ def gather_kinds(professions):
     return out
 
 
-def farm_plan(ac, gm, prices, chars, meas, explore_n=10, gather_n=5):
+def farm_plan(ac, gm, prices, chars, meas, explore_n=10, gather_n=5, drains=None):
     """Bloque «farm» del plan: lo medido (común) y, por personaje, «por explorar» y «recolección»."""
     by = per_npc(mob_rows(meas))
-    out = {"zones": measured_zones(meas, ac, prices), "visits": last_visits(meas, ac, prices),
+    out = {"zones": measured_zones(meas, ac, prices, drains), "visits": last_visits(meas, ac, prices),
            "has_ac": ac is not None, "has_gm": gm is not None, "chars": {}}
     for ck, c in chars.items():
         level = c.get("level")
         explore = combine(estimate(ac, prices, level), by, ac, prices)[:explore_n] if ac and level else []
         kinds = gather_kinds(c.get("professions"))
-        gather = gathering(gm, ac, prices, kinds)[:gather_n] if ac and gm and kinds else []
+        gather = gathering(gm, ac, prices, kinds, drains)[:gather_n] if ac and gm and kinds else []
         out["chars"][ck] = {"level": level, "kinds": sorted(kinds), "skills": kinds, "explore": explore, "gather": gather}
     return out
 
@@ -644,6 +656,7 @@ def item_ids(farm):
         rows += c["explore"] + c["gather"]
     for r in rows:
         ids.update(it for it, _, _ in r["top_items"])
+        ids.update(x[0] for x in (r.get("drain") or {}).get("items", ()))
     return ids
 
 
@@ -718,7 +731,7 @@ def for_plan(data, archive, ac_dir=None, wow_path=None, farmeo_path=None):
         prices.setdefault(i, {"value": None, "vol": None}).update(vendor=it.get("vendor_sell"), quality=it.get("quality"))
     meas = read_measured(archive, data.market)
     farm = farm_plan(ac, gm, prices, {k: {"level": c["level"], "professions": data.professions.get(k, {})}
-                                      for k, c in data.chars.items()}, meas)
+                                      for k, c in data.chars.items()}, meas, drains=getattr(data, "drains", None))
     farm["places"], farm["maps"] = meas["places"], meas["maps"]
     farm["rate"] = farm_rate(meas, ac, prices, (getattr(data, "catalog", None) or {}).get("farm_overhead"))
     ruta = route(archive, data.market, base, ac, prices, farm, meas)

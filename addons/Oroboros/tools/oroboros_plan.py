@@ -300,6 +300,7 @@ class Data:
         self._src = {}
         # lo que subió cada objeto las veces que ya ha habido cada evento, y lo que sube ahora sin saber por qué
         self.event_memory, self.moves = {}, {"rows": [], "day": None}
+        self.drains = {}                            # vaciadas por objeto (docs/vaciadas.md)
         if archive and os.path.exists(archive) and self.market:
             acon = sqlite3.connect(archive, timeout=30)
             try:
@@ -307,6 +308,8 @@ class Data:
                 self.moves = oroboros_eventos.moves(acon, self.market, self.today, self.name, self.variants, self.catalog)
             except sqlite3.OperationalError:
                 pass                                    # archivo de una versión anterior
+            import oroboros_vaciadas
+            self.drains = oroboros_vaciadas.for_market(acon, self.market, self.now)
             acon.close()
 
     def name(self, item_id):
