@@ -286,11 +286,18 @@ def read_measured(archive, market):
     cls}}, …} y los totales del método anterior al 16/12, sin entrada ni salida: "mobs" y "gather"."""
     import json
     import sqlite3
-    out = {"mobs": [], "npcs": {}, "places": {}, "maps": {}, "gather": [], "visits": []}
+    out = {"mobs": [], "npcs": {}, "places": {}, "maps": {}, "gather": [], "visits": [], "qfix": None, "sales": {}}
     if not archive or not os.path.exists(archive):
         return out
+    import oroboros_ruta
     con = sqlite3.connect(archive)
     try:
+        out["qfix"] = oroboros_ruta.qfix(con)
+        try:        # lo cobrado en la subasta (libro del juego, todos los personajes): {objeto: [(t, unidades, cobre)]}
+            for it, t, q, total in con.execute("SELECT item_id, t, qty, total FROM trades WHERE op = 'SELL' ORDER BY t"):
+                out["sales"].setdefault(int(it), []).append((t, q or 0, total or 0))
+        except sqlite3.OperationalError:
+            pass
         for key, field in (("farm_places", "places"), ("farm_maps", "maps")):
             row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
             if row:
@@ -321,15 +328,19 @@ def read_measured(archive, market):
                             "copper": copper or 0, "items": {int(k): v for k, v in json.loads(items or "{}").items()},
                             "span": sp or 0})
     out["npcs"] = {n: {"name": name, "lvl": lvl, "cls": cls} for n, name, lvl, cls in npcs}
+    # lo recogido de nodos antes del arreglo del 26/12 estaba a la mitad (ver oroboros_ruta.qfix): se corrige aquí
+    cut = (out["qfix"] or {}).get("t") or 0
+    X = oroboros_ruta.GATHER_X
     for sub, zone, mapid, nodes, secs, items, sp in gat:
-        out["gather"].append({"sub": sub, "zone": zone, "map": mapid, "nodes": nodes or 0, "secs": secs or 0,
-                              "items": {int(k): v for k, v in json.loads(items or "{}").items()}, "span": sp or 0})
-    ints = lambda d: {int(k): v for k, v in (d or {}).items()}
+        out["gather"].append({"sub": sub, "zone": zone, "map": mapid, "nodes": nodes or 0, "secs": secs or 0, "span": sp or 0,
+                              "items": {int(k): v * (X if cut else 1) for k, v in json.loads(items or "{}").items()}})
+    ints = lambda d, x=1: {int(k): v * x for k, v in (d or {}).items()}
     for char, t0, t1, zone, mapid, secs, kills, nodes, subs in vis:
-        subs = {name: dict(b, items=ints(b["items"]), mobs={int(n): dict(m, items=ints(m["items"])) for n, m in b["mobs"].items()})
+        x = X if t0 < cut else 1
+        subs = {name: dict(b, items=ints(b["items"], x), mobs={int(n): dict(m, items=ints(m["items"])) for n, m in b["mobs"].items()})
                 for name, b in json.loads(subs or "{}").items()}
         out["visits"].append({"char": char, "t0": t0, "t1": t1, "zone": zone, "map": mapid, "secs": secs or 0,
-                              "kills": kills or 0, "nodes": nodes or 0, "subs": subs})
+                              "kills": kills or 0, "nodes": nodes or 0, "subs": subs, "x2": x > 1})
     return out
 
 
@@ -347,6 +358,7 @@ def chunks(meas):
     for v in meas.get("visits") or []:
         for name, b in v["subs"].items():
             out.append({"zone": v["zone"], "map": v["map"], "sub": name, "old": False, "secs": b["secs"], "kills": b["kills"],
+                        "x2": v.get("x2"),
                         "nodes": b["nodes"], "mobs": b["mobs"], "copper": b["copper"], "items": b["items"]})
     for m in meas.get("mobs") or []:
         out.append({"zone": m["zone"], "map": m.get("map"), "sub": m["sub"], "old": True, "kills": m["kills"], "nodes": 0,
@@ -407,7 +419,9 @@ def measured_zones(meas, ac, prices, drains=None):
     for c in chunks(meas):
         z = zones.setdefault((c["zone"] or "?", c["old"]), {
             "zone": c["zone"] or "?", "old": c["old"], "map": c["map"], "value": 0.0, "timed": 0.0, "secs": 0, "kills": 0,
-            "nodes": 0, "gathered": 0.0, "qty": {}, "gqty": {}, "subs": {}, "mobs": {}})
+            "nodes": 0, "gathered": 0.0, "qty": {}, "gqty": {}, "subs": {}, "mobs": {}, "copper": 0, "x2": False})
+        z["copper"] += c["copper"]
+        z["x2"] = z["x2"] or bool(c.get("x2"))
         vm, vg = chunk_value(c, ac, prices)
         s = z["subs"].setdefault(c["sub"] or z["zone"], {"sub": c["sub"] or z["zone"], "value": 0.0, "timed": 0.0, "secs": 0,
                                                        "kills": 0, "nodes": 0, "qty": {}})
@@ -426,6 +440,33 @@ def measured_zones(meas, ac, prices, drains=None):
             for it, q in m["items"].items():
                 for d in (z["qty"], s["qty"], r["qty"]):
                     d[it] = d.get(it, 0) + q
+    # Lo cobrado de verdad (26/12): cada venta de la subasta desde la primera visita se reparte entre las zonas en
+    # proporción a lo que se sacó allí de ese objeto. Si se vendió más de lo sacado (comprado, fabricado), el resto no
+    # es de ninguna zona. Lo sacado y aún sin vender cuenta al precio de hoy.
+    first = min((v["t0"] for v in meas.get("visits") or []), default=None)
+    sold = {}
+    for it, rows in (meas.get("sales") or {}).items():
+        rows = [r for r in rows if first is not None and r[0] >= first]
+        if rows:
+            sold[it] = (sum(r[1] for r in rows), sum(r[2] for r in rows))
+    got = {}
+    for z in zones.values():
+        if not z["old"]:
+            for it, q in z["qty"].items():
+                got[it] = got.get(it, 0) + q
+    for z in zones.values():
+        z["sold"] = z["unsold"] = 0.0
+        z["sold_items"] = {}
+        if z["old"]:
+            continue
+        for it, q in z["qty"].items():
+            units, total = sold.get(it, (0, 0))
+            cash = total * q / max(got[it], units) if units else 0.0
+            left = max(0, got[it] - units) * q / got[it]
+            z["sold"] += cash
+            z["unsold"] += left * unit_value(it, ac, prices)
+            if cash:
+                z["sold_items"][it] = cash
     out = []
     for z in zones.values():
         mobs = []
@@ -444,7 +485,12 @@ def measured_zones(meas, ac, prices, drains=None):
         conf = "baja" if z["old"] or z["secs"] < RATE_LOW_SECS else "media" if z["secs"] < RATE_HIGH_SECS else "alta"
         out.append({"zone": z["zone"], "old": z["old"], "map": z["map"], "value": z["value"], "secs": z["secs"],
                     "kills": z["kills"], "nodes": z["nodes"], "gph": _gph(z["timed"], z["secs"]), "confidence": conf,
-                    "drain": _drain(z["qty"], drains, ac, prices),
+                    # cobrado + sin vender + las monedas que cayeron; None en lo antiguo, que no tiene fechas
+                    "sold": z["sold"], "unsold": z["unsold"],
+                    "real": None if z["old"] else z["sold"] + z["unsold"] + z["copper"],
+                    "gph_real": None if z["old"] else _gph(z["sold"] + z["unsold"] + z["copper"], z["secs"]),
+                    "sold_items": sorted(([it, round(c)] for it, c in z["sold_items"].items()), key=lambda r: -r[1])[:5],
+                    "x2": z["x2"], "drain": _drain(z["qty"], drains, ac, prices),
                     "visits": sum(1 for v in meas.get("visits") or [] if v["zone"] == z["zone"]) if not z["old"] else 0,
                     "top_items": _top(z["qty"], ac, prices), "subs": subs[:SUBS_MAX], "mobs": mobs,
                     "gather": {"nodes": z["nodes"], "value": z["gathered"], "items": _top(z["gqty"], ac, prices, 20)}})

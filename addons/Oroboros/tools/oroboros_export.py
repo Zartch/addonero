@@ -329,6 +329,7 @@ def update_archive(archive_path, db, atr_arg, oroboros_path):
     con = A.open_archive(archive_path)
     A.update_daily(con, db)
     n_farm = A.append_farm(con, db, _main_market(db))
+    A.append_carrera(con, db, _main_market(db))
     oroboros_auditoria.add_trades(con, ledger_rows(db))
     n_atr = 0
     if atr_arg:

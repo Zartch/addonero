@@ -81,6 +81,10 @@ C_Item = { GetItemInfo = function(id)
     return it[1], nil, it[2], it[4] or 25, nil, nil, nil, it[3], nil, nil, 5
 end, RequestLoadItemDataByID = function(id) call("RequestLoadItemDataByID", id) end }
 
+-- Cuánto llevas de cada objeto (para la comprobación por bolsas del farmeo)
+COUNTS = {}
+function GetItemCount(id) return COUNTS[id] or 0 end
+
 -- Bolsas
 BAGS = { [-1] = { [1] = { itemID = 14047, stackCount = 20 }, [2] = { itemID = 14047, stackCount = 20 } },
          [6] = { [1] = { itemID = 4306, stackCount = 7 } },

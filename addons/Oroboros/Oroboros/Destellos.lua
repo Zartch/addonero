@@ -1,7 +1,8 @@
--- Oroboros: destellos sobre la planta o la veta que tienes al lado (/oro destellos).
+-- Oroboros: destellos sobre lo que tienes al lado y se puede coger (/oro destellos): plantas, vetas, objetos de
+-- misión y botín suelto. Lo que solo se usa o se lee (libros, palancas, buzones) no brilla.
 -- El juego tiene una «tecla de interacción» que elige sola el objeto más cercano con el que puedes interactuar
 -- (unidad "softinteract") y le pone una placa con el icono de lo que es. Aquí se mira ese icono: si es de recoger
--- hierbas o de picar, se dibujan destellos sobre su placa. Solo se usan funciones normales del juego.
+-- hierbas, de picar, de misión o de coger, se dibujan destellos sobre su placa. Solo se usan funciones normales del juego.
 -- Límites del juego: brilla un solo objeto a la vez, y las plantas no se eligen a más de unas 15 yardas.
 -- Para que el juego elija objetos en todo tu alrededor hay que cambiar cuatro ajustes suyos: se guarda lo que
 -- había (OroborosDB.destellos.saved) y se devuelve al apagar. No se toca la placa de los cadáveres ni la de los PNJ.
@@ -18,7 +19,8 @@ local WANTED = {
     { "SoftTargetInteractRange", tostring(RANGE), 15 },
 }
 local STAR = "Interface\\Cooldown\\star4"
-local COLOR = { herb = { 0.55, 1, 0.45 }, mine = { 1, 0.85, 0.4 } }
+local COLOR = { herb = { 0.55, 1, 0.45 }, mine = { 1, 0.85, 0.4 }, quest = { 1, 1, 0.2 }, loot = { 1, 1, 1 } }
+local SEEN_MAX = 40         -- nombres de icono distintos que se apuntan para afinar la regla
 -- dónde va cada destello respecto al centro de la placa, su tamaño y cuánto tarda su parpadeo
 local SPOTS = { { 0, 6, 34, 0.9 }, { -16, -4, 20, 0.7 }, { 15, 0, 22, 1.1 }, { -6, 18, 16, 0.6 }, { 8, -12, 16, 0.8 } }
 
@@ -62,18 +64,38 @@ function D.Setup()
     return true
 end
 
--- "herb", "mine" o nil, por el nombre del icono que el juego pone sobre lo que ha elegido
+-- Qué es lo elegido, por el nombre de su icono: "herb", "mine", "quest" (objeto de misión), "loot" (algo que se
+-- coge) o nil. El icono genérico de usar (el engranaje: libros, palancas, puertas) y los de buzón, lupa y demás no
+-- cuentan. Un objeto de misión al que el juego le ponga el engranaje no se distingue de un libro: no brilla.
+function D.KindOf(name)
+    if secret(name) or type(name) ~= "string" then return nil end
+    name = name:lower()
+    if name:find("herb", 1, true) then return "herb" end
+    if name:find("mine", 1, true) or name:find("mining", 1, true) then return "mine" end
+    if name:find("quest", 1, true) then return "quest" end
+    if name:find("pickup", 1, true) or name:find("loot", 1, true) then return "loot" end
+    return nil
+end
+
+-- Apunta cada nombre de icono visto y lo que se decidió (OroborosDB.destellos.seen), para repasar la regla con
+-- lo que de verdad pone Forever. Tope de SEEN_MAX nombres.
+local function note(name, kind)
+    if secret(name) or type(name) ~= "string" or not OroborosDB then return end
+    local d = db()
+    d.seen = d.seen or {}
+    if d.seen[name] ~= nil then return end
+    local n = 0
+    for _ in pairs(d.seen) do n = n + 1 end
+    if n < SEEN_MAX then d.seen[name] = kind or "no" end
+end
+
 function D.Kind(icon)
     if not icon or not icon.IsShown or not icon:IsShown() then return nil end
     -- el icono puede venir como textura o como atlas; cualquiera de los dos puede faltar
-    local function kindOf(name)
-        if secret(name) or type(name) ~= "string" then return nil end
-        name = name:lower()
-        if name:find("herb", 1, true) then return "herb" end
-        if name:find("mine", 1, true) or name:find("mining", 1, true) then return "mine" end
-        return nil
-    end
-    return kindOf(icon.GetTexture and icon:GetTexture()) or kindOf(icon.GetAtlas and icon:GetAtlas())
+    local tex, atlas = icon.GetTexture and icon:GetTexture(), icon.GetAtlas and icon:GetAtlas()
+    local kind = D.KindOf(tex) or D.KindOf(atlas)
+    note(atlas, kind); if not atlas then note(tex, kind) end
+    return kind
 end
 
 local function build(plate)
@@ -119,7 +141,8 @@ local function hide(plate)
     f:Hide()
 end
 
--- Lo que el juego ha elegido ahora: si es una planta o una veta que este personaje recoge, brilla; lo demás, no
+-- Lo que el juego ha elegido ahora: brilla si es una planta o una veta que este personaje recoge, un objeto de
+-- misión o algo que se coge; lo demás, no
 function D.Update()
     local plate, kind
     if D.On() and UnitExists and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
@@ -129,7 +152,10 @@ function D.Update()
             plate = C_NamePlate.GetNamePlateForUnit("softinteract")
             local uf = plate and plate.UnitFrame
             kind = D.Kind(uf and uf.SoftTargetFrame and uf.SoftTargetFrame.Icon)
-            if kind and ns.Ruta and not ns.Ruta.Usable({ p = kind }) then kind = nil end
+            local kinds = db().kinds                    -- lo que se ha quitado en las opciones
+            if kind and kinds and kinds[kind] == false then kind = nil end
+            local node = kind == "herb" or kind == "mine"
+            if node and ns.Ruta and not ns.Ruta.Usable({ p = kind }) then kind = nil end
         end
     end
     for p in pairs(frames) do if p ~= plate or not kind then hide(p) end end
@@ -138,7 +164,7 @@ function D.Update()
         show(plate, kind)
         D.shown = kind
         -- un nodo visto de verdad: el grupo de la ruta donde estás tiene algo seguro
-        if ns.Ruta and ns.Ruta.Present then pcall(ns.Ruta.Present) end
+        if (kind == "herb" or kind == "mine") and ns.Ruta and ns.Ruta.Present then pcall(ns.Ruta.Present) end
     end
     return D.shown
 end
@@ -151,7 +177,7 @@ function D.Toggle(on)
     D.Update()
     if ns.Nodos then ns.Nodos.Paint() end
     if d.on then
-        ns.Print("Destellos encendidos: brillará la planta o la veta que tengas al lado (el juego no las elige a más de unas 15 yardas)."
+        ns.Print("Destellos encendidos: brillará la planta, la veta, el objeto de misión o el botín que tengas al lado (a unas 15 yardas)."
             .. (done and "" or " Los ajustes del juego se cambian al salir de combate."))
     else
         ns.Print("Destellos apagados. Los ajustes del juego vuelven a como los tenías." .. (done and "" or " (Al salir de combate.)"))

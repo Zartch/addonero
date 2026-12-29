@@ -267,7 +267,7 @@ function C.ScheduleLoginAlert()
     C_Timer.After(5, function()
         local ok, text = pcall(C.LoginAlert, time())
         if not ok then ns.Print("cebos: " .. tostring(text)) return end
-        if text then
+        if text and ns.Cfg("avisoCebos") ~= 0 then
             ns.Print(text)
             if ns.CebosPanel then
                 local ok2, err = pcall(ns.CebosPanel.Show)

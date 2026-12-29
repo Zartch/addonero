@@ -24,7 +24,14 @@ Inventory.lua
 Farm.lua
 FarmPanel.lua
 Ruta.lua
+RutaMapa.lua
+RutaBarra.lua
 RutaNodos.lua
+RutaCapa.lua
+GranPremio.lua
+Sonido.lua
+Opciones.lua
+Carrera.lua
 Mirar.lua
 Destellos.lua
 Nodos.lua

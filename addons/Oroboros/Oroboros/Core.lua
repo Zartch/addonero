@@ -10,6 +10,8 @@ local DEFAULTS = {
     undercut      = 1,      -- cobre que se rebaja respecto al más barato ajeno
     ahCut         = 0.05,   -- comisión de la casa de subastas
     autoscan      = 1,      -- 1 = escaneo completo automático al abrir la subasta (si han pasado 15 min)
+    avisoCebos    = 1,      -- 1 = aviso de cebos al entrar con el banco (0 lo quita)
+    avisoVigilar  = 1,      -- 1 = aviso de vigilados al entrar (0 lo quita)
 }
 
 ----------------------------------------------------------------------
@@ -38,9 +40,12 @@ ns.HELP = {
         { "ruta reves", "la vuelta, en el otro sentido" },
         { "ruta vuelta", "lo que mide la vuelta y cómo vas de ritmo" },
         { "ruta modo", "en vuelta fija o a lo mejor de cada momento" },
+        { "carrera", "tus circuitos: tablón · apuesta · rival · copa" },
+        { "gp", "gran premio: /oro gp 5 lo abre · parar · salida · lista" },
+        { "opciones", "todas las opciones (también en Ajustes → Addons)" },
         { "ruta externos", "con o sin los grupos de GatherMate2" },
         { "destellos", "brillo sobre la planta o veta que tienes al lado" },
-        { "nodos", "enciende o apaga la ruta y los destellos a la vez" },
+        { "nodos", "enciende o apaga la ruta (los destellos no)" },
         { "nodos boton", "quita o pone el botón de los nodos" },
         { "ruta alcance <yardas>", "distancia a la que ves un grupo" },
         { "cebos", "cebos y muros de la subasta" },
@@ -296,6 +301,12 @@ SlashCmdList.OROBOROS = function(msg)
         ns.FarmPanel.Toggle()
     elseif cmd == "ruta" then
         ns.Ruta.Command(rest)
+    elseif cmd == "carrera" then
+        ns.Carrera.Command(rest)
+    elseif cmd == "gp" then
+        ns.GP.Command(rest)
+    elseif cmd == "opciones" then
+        ns.Opciones.Command(rest)
     elseif cmd == "destellos" then
         ns.Destellos.Toggle()
     elseif cmd == "nodos" then

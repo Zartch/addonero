@@ -30,6 +30,22 @@ local inside = {}           -- [grupo] = { map, i, t, picked }: grupos que tiene
 local circ, lapS = {}, nil  -- circuito por mapa; vuelta en curso { map, t0, t, i, stops, hits, n, run, seen, hit }
 local lapNote               -- apunta una parada en la vuelta en curso (se define con el modo vuelta)
 
+-- Avisos a la carrera (Carrera.lua): vuelta abierta, parada apuntada, vuelta cerrada o dejada. Un fallo allí no
+-- rompe la ruta.
+local function race(what, ...)
+    local C = ns.Carrera
+    if C and C[what] then pcall(C[what], ...) end
+end
+local function lapNew(map, t)
+    local l = { map = map, t0 = t, stops = 0, hits = 0, n = 0, run = 0, seen = {}, hit = {} }
+    race("Open", l)
+    return l
+end
+local function lapDrop()
+    if lapS then race("Drop") end
+    lapS = nil
+end
+
 local function db()
     OroborosDB.ruta = OroborosDB.ruta or {}
     local d = OroborosDB.ruta
@@ -400,7 +416,8 @@ end
 
 -- Tras cargar (o al cambiar Farmeo.lua): las horas de cada grupo salen de las marcas guardadas, y los tramos medidos
 function Ruta.Rebuild()
-    last, legs, st, circ, lapS = {}, {}, {}, {}, nil
+    lapDrop()
+    last, legs, st, circ = {}, {}, {}, {}
     if not OroborosDB then return end
     liveRebuild()
     for _, m in ipairs(db().marks) do setLast(m.m, m.x, m.y, m.t, m.e, false) end
@@ -548,9 +565,13 @@ local function inLap(g) return g.k == "n" and not g.rare and (g.v or 0) > 0 and 
 function Ruta.Circuit(map)
     local r = Ruta.Map(map)
     if not r then return nil end
+    -- con una zona de carrera dibujada (GranPremio.lua), el circuito son solo las paradas de dentro
+    local zone = ns.GP and ns.GP.Zone and ns.GP.Zone(map) or nil
+    local base = inLap
+    local function inLap(g) return base(g) and (not zone or ns.GP.Inside(zone.pts, g.x, g.y)) end
     local ids = {}
     for i, g in ipairs(r.g) do if inLap(g) then ids[#ids + 1] = i end end
-    local key = #r.g .. ":" .. #ids
+    local key = #r.g .. ":" .. #ids .. ":" .. (zone and zone.t or 0)
     local c = circ[map]
     if c and c.key == key and c.r == r then return c end
     local function d(a, b)
@@ -712,8 +733,9 @@ function Ruta.Elsewhere()
     return ("%s (%d oro/h)"):format(best.zone, math.floor(best.g / 10000 + 0.5))
 end
 
-local function closeLap(t)
-    if lapS.stops < LAP_MIN then return end
+local function closeLap(t, i)
+    if lapS.stops < LAP_MIN then race("Drop") return end
+    race("Close", lapS, i, t)
     local d = db()
     d.laps = d.laps or {}
     d.laps[#d.laps + 1] = { m = lapS.map, t = lapS.t0, secs = t - lapS.t0, stops = lapS.stops, hits = lapS.hits, n = lapS.n }
@@ -725,13 +747,15 @@ end
 lapNote = function(map, i, t, empty)
     local c = Ruta.Circuit(map)
     if not c or not c.pos[i] then return end
-    if lapS and (lapS.map ~= map or t - lapS.t > LAP_IDLE) then lapS = nil end
-    if lapS and i ~= lapS.i and lapS.seen[i] and lapS.stops >= math.max(LAP_MIN, math.floor(#c.ord / 2)) then
-        closeLap(t)
+    -- en un gran premio la vuelta no caduca ni se cierra sola: la cierra cruzar la salida (GranPremio.lua)
+    if lapS and (lapS.map ~= map or (not lapS.gp and t - lapS.t > LAP_IDLE)) then lapDrop() end
+    if lapS and not lapS.gp and i ~= lapS.i and lapS.seen[i] and lapS.stops >= math.max(LAP_MIN, math.floor(#c.ord / 2)) then
+        closeLap(t, i)
         lapS = nil
     end
-    lapS = lapS or { map = map, t0 = t, stops = 0, hits = 0, n = 0, run = 0, seen = {}, hit = {} }
+    lapS = lapS or lapNew(map, t)
     local l = lapS
+    l.start = l.start or i      -- la salida: ahí está la meta
     if not l.seen[i] then
         l.seen[i], l.stops = true, l.stops + 1
         if empty then l.run = l.run + 1 end
@@ -744,6 +768,7 @@ lapNote = function(map, i, t, empty)
     if not (empty and l.passed and l.passed[i] and l.i ~= i) then l.i = i end
     l.t = t
     l.need = math.min(RIVAL, math.max(3, #c.ord - 1))      -- en un circuito corto no caben cinco seguidas
+    race("Stop", l, i, t, empty)
     if l.run >= l.need and not l.warned then
         l.warned = true
         local alt = Ruta.Elsewhere()
@@ -753,14 +778,44 @@ lapNote = function(map, i, t, empty)
 end
 
 function Ruta.LapState() return lapS end
+function Ruta.LapDrop() lapDrop() end
+
+-- Gran premio: abre una vuelta que sale de la parada i a la hora t (la anterior, si la había, se deja)
+function Ruta.LapStart(map, i, t)
+    lapDrop()
+    lapS = lapNew(map, t)
+    lapS.gp, lapS.start, lapS.i, lapS.t = true, i, i, t
+    lapS.seen[i], lapS.stops = true, 1
+    return lapS
+end
+
+-- Gran premio: se cruza la salida (parada i) a la hora t; la vuelta se cierra tenga las paradas que tenga
+function Ruta.LapCross(map, i, t)
+    if not lapS or lapS.map ~= map then return false end
+    race("Close", lapS, i, t)
+    local d = db()
+    d.laps = d.laps or {}
+    d.laps[#d.laps + 1] = { m = lapS.map, t = lapS.t0, secs = t - lapS.t0, stops = lapS.stops, hits = lapS.hits, n = lapS.n }
+    while #d.laps > LAPS_KEEP do table.remove(d.laps, 1) end
+    lapS = nil
+    return true
+end
+
+-- La meta de la vuelta en curso en ese mapa: el grupo de salida, o nil si no hay vuelta abierta
+function Ruta.Meta(map)
+    if ns.GP and ns.GP.Only() then return (ns.GP.StartStop(map)) end       -- la salida fija del circuito, haya carrera o no
+    if not lapS or lapS.map ~= map or not lapS.start then return nil end
+    if time() - (lapS.t or 0) > LAP_IDLE then return nil end
+    return lapS.start
+end
 
 -- La parada i está barrida (has llegado a su punto de barrido y no se ve nada): la vuelta sigue por la siguiente,
 -- sin esperar a que te alejes. No cuenta como vacía: eso lo dirá el minimapa o el pasar de largo.
 function Ruta.Pass(map, i, t)
     local c = Ruta.Circuit(map)
     if not c or not c.pos[i] then return false end
-    if lapS and (lapS.map ~= map or t - lapS.t > LAP_IDLE) then lapS = nil end
-    lapS = lapS or { map = map, t0 = t, stops = 0, hits = 0, n = 0, run = 0, seen = {}, hit = {} }
+    if lapS and (lapS.map ~= map or (not lapS.gp and t - lapS.t > LAP_IDLE)) then lapDrop() end
+    lapS = lapS or lapNew(map, t)
     lapS.passed = lapS.passed or {}
     lapS.passed[i] = t
     lapS.i, lapS.t = i, t
@@ -835,6 +890,9 @@ function Ruta.PaceNum()
     for _, o in ipairs(OroborosFarmeo and OroborosFarmeo.visits or {}) do
         if o.zone == v.zone and o.g and (o.secs or 0) >= PACE_BEST and (not best or o.g > best) then best = o.g end
     end
+    -- con marca de sesión en la carrera (20 minutos, precios del juego), esa es «tu mejor aquí»
+    local okc, cb = pcall(function() return ns.Carrera and ns.Carrera.BestSession(v.map) end)
+    if okc and cb then best = cb end
     return (v.nodes or 0) * 3600 / secs, copper * 3600 / secs / 10000, best
 end
 
@@ -1023,6 +1081,7 @@ function Ruta.Tick(force)
     if not force then arrivals(map, x, y, now) end
     local NN = ns.RutaNodos
     if NN and not force then pcall(NN.Tick, map, x, y, now) end
+    if ns.GP and not force and db().mode ~= "mejor" then pcall(ns.GP.Tick, map, x, y, now) end
     if NN and NN.Watching() then        -- observando: la ruta no te manda a otro sitio
         chain, chainMap = {}, map
         Ruta.pos = { map = map, x = x, y = y }
@@ -1070,16 +1129,12 @@ end
 ----------------------------------------------------------------------
 -- Dibujo: aviso en pantalla, mapa grande y minimapa. Por validar en el juego.
 ----------------------------------------------------------------------
-local GOLD, GREY, GREEN = { 1, 0.82, 0 }, { 0.62, 0.62, 0.62 }, { 0.2, 1, 0.2 }
+local GOLD, GREY, GREEN = ns.Style.Sem.unknown, ns.Style.Sem.far, ns.Style.Sem.ready     -- la paleta común (Style.lua)
 local DOT = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMaskSmall"     -- un círculo blanco: se tiñe
-local hud, overlay, ticker
-local pool = { tex = {}, txt = {}, line = {} }
-local used = { tex = 0, txt = 0, line = 0 }
+local ticker
 
-local function clock(secs)
-    if secs < 60 then return ("%ds"):format(math.max(0, secs)) end
-    return ("%dm"):format(math.floor(secs / 60 + 0.5))
-end
+local function clock(secs) return ns.Style.Clock(secs) end
+Ruta.Clock = clock
 
 -- Lo que falta para que vuelva a haber algo en un grupo: texto («3m-9m», «~8m») y si te lo quitaron. nil si ya
 -- toca o no se sabe nada.
@@ -1101,12 +1156,32 @@ function Ruta.Left(map, i, now)
     return about .. clock(a) .. "-" .. clock(b), s and s.x
 end
 
+-- Lo mismo, lo mínimo, para pintar encima del mapa y del minimapa: «3:01» es lo que falta para que pueda salir;
+-- con la horquilla ya abierta (puede estar ya), «<3:01» es lo que falta como mucho. nil si ya toca o no se sabe.
+function Ruta.Count(map, i, now)
+    local r = Ruta.Map(map)
+    local g = r and r.g[i]
+    if not g then return nil end
+    local w0, w1, s = Ruta.Window(map, i)
+    if not w0 then
+        if ns.RutaNodos and ns.RutaNodos.Multi(map, i) then return nil end
+        local t = last[map] and last[map][i]
+        if not t then return nil end
+        w0, w1 = t + g.r, t + g.r
+    end
+    local a, b = w0 - now, w1 - now
+    if b <= 0 then return nil end
+    if a > 0 then return ns.Style.Time(a), s and s.x end
+    return "<" .. ns.Style.Time(b), s and s.x
+end
+
 local function names(g)
     local out = {}
     for _, id in ipairs(g.it or {}) do out[#out + 1] = ns.DB.ItemName(id) end
     if #out == 0 then return g.k == "k" and "criaturas" or "nodos" end
     return table.concat(out, ", ")
 end
+Ruta.Names = names
 
 ----------------------------------------------------------------------
 -- PathLab (addon aparte, opcional): conoce el terreno y da el camino real a pie. Si está instalado, la siguiente
@@ -1115,7 +1190,9 @@ end
 ----------------------------------------------------------------------
 local OWNER = "Oroboros"
 local CORNER = 15           -- yardas: la flecha apunta a la primera esquina del camino que esté más lejos que esto
+local AT_GOAL = 8            -- yardas: tan cerca del destino ya no se le pide camino a PathLab
 local guide                 -- { key, id, i, yards, cx, cy }: el destino puesto en PathLab y lo que contesta
+local guideDone             -- clave del destino al que ya llegaste (o que quitaste tú): no se vuelve a poner
 
 function Ruta.PathLab()
     local a = PathlabAPI
@@ -1144,12 +1221,23 @@ function Ruta.Guide()
     local okg, g = pcall(a.GetGoal)
     g = okg and type(g) == "table" and g or nil
     if g and g.owner ~= OWNER and not (guide and g.id == guide.id) then guide = nil return nil end
+    -- La vuelta (con sus rodeos por las zonas) la pinta Oroboros; PathLab lleva al siguiente punto: la esquina del
+    -- rodeo mientras quede alguna y, ya sin rodeo, derecho a la planta.
     local tx, ty = Ruta.Target(chainMap, c.i, pos.x, pos.y)
+    local turn = c.path and c.path[1] or nil
+    if turn then tx, ty = turn.x, turn.y end
     local key = chainMap .. ":" .. c.i .. ":" .. math.floor(tx * 1e4) .. ":" .. math.floor(ty * 1e4)
+    -- Al llegar, PathLab quita el destino y lo dice en el chat. Si se le vuelve a poner el mismo, llega otra vez y
+    -- lo repite en cada repaso: ese destino queda hecho hasta que la ruta proponga otro punto. Lo mismo si lo
+    -- quitas tú a mano, o si ya estás encima.
+    if guideDone and guideDone ~= key then guideDone = nil end
+    if guide and guide.key == key and not g then guideDone = key end
+    if not guideDone and Ruta.Yards(r, pos.x, pos.y, tx, ty) <= AT_GOAL then guideDone = key end
+    if guideDone then guideClear() return nil end
     if not guide or guide.key ~= key or not g then
         local ok, done, id = pcall(a.SetGoal, chainMap, tx, ty, ("%d. %s"):format(c.i, names(r.g[c.i])), { owner = OWNER })
         if not (ok and done) then guideClear() return nil end
-        guide = { key = key, id = id, i = c.i }
+        guide = { key = key, id = id, i = c.i, turn = turn and true or nil }
     end
     guide.yards, guide.cx, guide.cy = nil, nil, nil
     local okh, has, yd = pcall(a.HasRoute)
@@ -1169,11 +1257,16 @@ function Ruta.Guide()
     return guide
 end
 
--- Texto del aviso: la siguiente parada y lo que viene detrás
-function Ruta.Summary()
-    if ns.RutaNodos and ns.RutaNodos.Watching() then return ns.RutaNodos.WatchLines(time()) end
+-- Lo que enseña la barra, en datos: o un mensaje ({ msg1, msg2 }) o la siguiente parada
+-- { i, name, shape = "c"/"z"/"f", n = sitios del racimo, pend = plantas que llevas de un racimo a medias, yards, eta,
+--   p = probabilidad, pathlab, rodeo, robbed, nodata, seen, mode = texto de cómo conviene ir, caro }
+function Ruta.Info()
+    if ns.RutaNodos and ns.RutaNodos.Watching() then
+        local a, b2 = ns.RutaNodos.WatchLines(time())
+        return { msg1 = a, msg2 = b2, watch = true }
+    end
     local r = Ruta.Map(chainMap)
-    if not r then return "Sin ruta para este mapa todavía.", "" end
+    if not r then return { msg1 = "Sin ruta para este mapa todavía.", msg2 = "" } end
     local c = chain[1]
     if not c then
         local soon, now = nil, time()
@@ -1181,152 +1274,64 @@ function Ruta.Summary()
             local due = Ruta.Usable(g) and (g.v or 0) > 0 and Ruta.Due(chainMap, i)
             if due and (not soon or due < soon) then soon = due end
         end
-        if soon then return "Nada listo todavía.", ("Lo primero, en %s."):format(clock(math.max(0, soon - now))) end
-        return "Nada que valga la pena ahora mismo.", ""
+        if soon then return { msg1 = "Nada listo todavía.", msg2 = ("Lo primero, en %s."):format(clock(math.max(0, soon - now))) } end
+        return { msg1 = "Nada que valga la pena ahora mismo.", msg2 = "" }
     end
     local g = r.g[c.i]
     local p = Ruta.pos
     local tx, ty = Ruta.Target(chainMap, c.i, p and p.x, p and p.y)
     local yards = p and Ruta.PathYards(r, p.x, p.y, c.path, tx, ty) or 0
-    local kind = g.t == "c" and (" · racimo ×%d"):format(g.n or 2) or g.t == "z" and " · zona" or g.t == "f" and " · punto fijo" or ""
-    if c.more and pend then kind = (" · racimo, llevas %d de %d"):format(pend.n, g.n or 2) end
-    local line1 = ("%d. %s%s"):format(c.i, names(g), kind)
     local _, robbed = Ruta.Left(chainMap, c.i, time())
     local gd, eta = Ruta.Guided(c.i), c.eta
-    if gd then yards, eta = gd.yards, Ruta.Travel(gd.yards) end      -- el camino real, por el terreno
-    local line2 = ("%d yd · %s · %d %%%s"):format(yards, clock(eta), math.floor(c.p * 100 + 0.5),
-        (gd and " · PathLab" or c.path and " · con rodeo" or "") .. (robbed and " · expoliado" or g.o == "gm" and " · sin datos tuyos" or "")
-        .. (c.seen and " · a la vista" or "") .. (Ruta.Form() and (" · " .. Ruta.Mode(yards)) or "")
-        .. (ns.RutaNodos and ns.RutaNodos.Selective(chainMap) and " · se llevan lo caro" or ""))
+    if gd then                                                      -- el camino real, por el terreno
+        yards = gd.yards
+        if gd.turn and c.path and c.path[1] then                    -- PathLab va a la esquina: falta el resto del rodeo
+            local rest = {}
+            for k = 2, #c.path do rest[#rest + 1] = c.path[k] end
+            yards = yards + Ruta.PathYards(r, c.path[1].x, c.path[1].y, rest, tx, ty)
+        end
+        yards = math.floor(yards + 0.5)
+        eta = Ruta.Travel(yards)
+    end
+    return {
+        i = c.i, name = names(g), shape = g.t, n = g.n or 2, pend = c.more and pend and pend.n or nil,
+        yards = yards, eta = eta, p = c.p,
+        pathlab = gd and true or nil, rodeo = not gd and c.path and true or nil,
+        robbed = robbed and true or nil, nodata = not robbed and g.o == "gm" or nil,
+        seen = c.seen and true or nil, mode = Ruta.Form() and Ruta.Mode(yards) or nil,
+        caro = ns.RutaNodos and ns.RutaNodos.Selective(chainMap) and true or nil,
+    }
+end
+
+-- Lo mismo en dos frases (el chat, las pruebas y la explicación de la barra)
+function Ruta.Summary()
+    local o = Ruta.Info()
+    if o.msg1 then return o.msg1, o.msg2 end
+    local kind = o.shape == "c" and (" · racimo ×%d"):format(o.n) or o.shape == "z" and " · zona" or o.shape == "f" and " · punto fijo" or ""
+    if o.pend then kind = (" · racimo, llevas %d de %d"):format(o.pend, o.n) end
+    local line1 = ("%d. %s%s"):format(o.i, o.name, kind)
+    local line2 = ("%d yd · %s · %d %%%s"):format(o.yards, clock(o.eta), math.floor(o.p * 100 + 0.5),
+        (o.pathlab and " · PathLab" or o.rodeo and " · con rodeo" or "") .. (o.robbed and " · expoliado" or o.nodata and " · sin datos tuyos" or "")
+        .. (o.seen and " · a la vista" or "") .. (o.mode and (" · " .. o.mode) or "")
+        .. (o.caro and " · se llevan lo caro" or ""))
     return line1, line2
 end
 
-local function buildHud()
-    hud = CreateFrame("Frame", "OroborosRutaHUD", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    hud:SetSize(576, 62)
-    hud:SetPoint("TOP", UIParent, "TOP", 0, -120)
-    hud:SetMovable(true); hud:EnableMouse(true); hud:RegisterForDrag("LeftButton")
-    hud:SetScript("OnDragStart", hud.StartMoving)
-    hud:SetScript("OnDragStop", hud.StopMovingOrSizing)
-    if hud.SetBackdrop then
-        hud:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
-        hud:SetBackdropColor(0, 0, 0, 0.55)
-    end
-    hud.arrow = hud:CreateTexture(nil, "OVERLAY")          -- apunta a la siguiente parada según hacia dónde miras
-    hud.arrow:SetTexture("Interface\\Minimap\\MiniMap-QuestArrow")
-    hud.arrow:SetSize(36, 36)
-    hud.arrow:SetPoint("LEFT", 4, 0)
-    hud.l1 = hud:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    hud.l1:SetPoint("TOPLEFT", 44, -7); hud.l1:SetWidth(238); hud.l1:SetJustifyH("LEFT"); hud.l1:SetWordWrap(false)
-    hud.l2 = hud:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hud.l2:SetPoint("TOPLEFT", 44, -24); hud.l2:SetWidth(238); hud.l2:SetJustifyH("LEFT"); hud.l2:SetWordWrap(false)
-    hud.l3 = hud:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")        -- el ritmo de la sesión
-    hud.l3:SetPoint("TOPLEFT", 44, -41); hud.l3:SetWidth(238); hud.l3:SetJustifyH("LEFT"); hud.l3:SetWordWrap(false)
-    local rv = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")          -- la vuelta, en el otro sentido
-    rv:SetSize(56, 22); rv:SetPoint("RIGHT", -164, 0); rv:SetText("Revés")
-    rv:SetScript("OnClick", function() Ruta.Reverse() end)
-    hud.rev = rv
-    local b = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
-    b:SetSize(52, 22); b:SetPoint("RIGHT", -28, 0); b:SetText("Vacío")
-    b:SetScript("OnClick", function() Ruta.Empty() end)
-    hud.empty = b
-    -- modo observación: lo que el addon no puede ver se apunta con estos dos (ocupan el sitio de «Revés» y «Vacío»)
-    local wo = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
-    wo:SetSize(66, 22); wo:SetPoint("RIGHT", -164, 0); wo:SetText("Ha salido")
-    wo:SetScript("OnClick", function() ns.RutaNodos.Manual("a") end)
-    wo:Hide()
-    hud.wOut = wo
-    local wt = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
-    wt:SetSize(52, 22); wt:SetPoint("RIGHT", -28, 0); wt:SetText("Otro")
-    wt:SetScript("OnClick", function() ns.RutaNodos.Manual("o") end)
-    wt:Hide()
-    hud.wOther = wt
-    -- el interruptor de todo lo de los nodos (Nodos.lua) va en la misma barra, a la izquierda de «Vacío»
-    local n = ns.Style.Button(hud, "Nodos", 76, 22, "neutral")
-    n:SetPoint("RIGHT", -84, 0)
-    n:SetScript("OnClick", function() ns.Nodos.Toggle() end)
-    hud.nodos = n
-    -- recoge la barra en el icono sin apagar la ruta: el minimapa y el mapa siguen marcándola
-    local f = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
-    f:SetSize(20, 22); f:SetPoint("RIGHT", -4, 0); f:SetText("–")
-    f:SetScript("OnClick", function() Ruta.Fold(true) end)
-    hud.fold = f
-    -- empieza o termina una observación de las paradas que tienes a la vista (lo mismo que /oro ruta observar)
-    local ob = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
-    ob:SetSize(64, 22); ob:SetPoint("RIGHT", -224, 0); ob:SetText("Observar")
-    ob:SetScript("OnClick", function() ns.RutaNodos.Watch() end)
-    hud.watch = ob
-end
-
--- Con la ruta apagada, o plegada con su botón «–», la barra se recoge en un icono; un clic la despliega (y enciende
--- la ruta si estaba apagada). Se arrastra.
-local icon
-local function buildIcon()
-    icon = CreateFrame("Button", "OroborosRutaIcono", UIParent)
-    icon:SetSize(30, 30)
-    icon:SetPoint("TOP", UIParent, "TOP", 0, -120)
-    icon:SetMovable(true); icon:RegisterForDrag("LeftButton")
-    icon:SetScript("OnDragStart", icon.StartMoving)
-    icon:SetScript("OnDragStop", icon.StopMovingOrSizing)
-    local t = icon:CreateTexture(nil, "ARTWORK")
-    t:SetAllPoints(icon)
-    t:SetTexture("Interface\\Icons\\Trade_Herbalism")
-    icon:SetScript("OnClick", function() Ruta.Unfold() end)
-    icon:SetScript("OnEnter", function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Oroboros: ruta de nodos")
-        GameTooltip:AddLine(Ruta.On() and "Clic: desplegar la barra. La ruta sigue encendida." or "Clic: desplegar la barra y encender la ruta.", 1, 1, 1)
-        GameTooltip:AddLine("Arrastrar: mover. /oro nodos boton lo quita.", 0.7, 0.7, 0.7)
-        GameTooltip:Show()
-    end)
-    icon:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-end
-function Ruta.Icon() return icon end
 function Ruta.Unfold()                              -- el clic en el icono
     if not OroborosDB then return end
     db().fold = nil
     if db().on then Ruta.Draw() else Ruta.Toggle(true) end
 end
--- Pliega (o despliega) la barra con la ruta encendida: /oro ruta plegar y el botón «–»
+-- Cierra (o abre) el panel: /oro ruta plegar y el botón «–». Cerrado no pasa nada de los nodos: ni lectura del
+-- minimapa, ni líneas, ni flechas, ni destino en PathLab, ni carrera. Solo queda el icono, y lo recogido se
+-- sigue apuntando (Farm.lua). Los destellos van aparte y no se tocan. Antes plegar dejaba la ruta encendida.
 function Ruta.Fold(on)
     if not OroborosDB then return end
     local d = db()
-    if on == nil then on = not d.fold end
-    d.fold = on and true or nil
-    Ruta.Draw()
-end
-
--- La barra, hecha si hace falta (Nodos.lua pinta su botón en ella)
-function Ruta.Hud()
-    if not hud and OroborosDB then pcall(buildHud) end
-    return hud
-end
-
-local function get(kind, make)
-    used[kind] = used[kind] + 1
-    local o = pool[kind][used[kind]]
-    if not o then o = make(); pool[kind][used[kind]] = o end
-    o:Show()
-    return o
-end
-
-local function dot(cw, ch, g, size, c, alpha)
-    local t = get("tex", function() return overlay:CreateTexture(nil, "ARTWORK") end)
-    t:SetTexture(DOT)
-    t:SetVertexColor(c[1], c[2], c[3], alpha or 1)
-    t:SetSize(size, size)
-    t:ClearAllPoints()
-    t:SetPoint("CENTER", overlay, "TOPLEFT", g.x * cw, -g.y * ch)
-    return t
-end
-
-local function line(cw, ch, a, b, thick, c, alpha)
-    local l = get("line", function() return overlay:CreateLine(nil, "BACKGROUND") end)
-    l:SetColorTexture(c[1], c[2], c[3], alpha)
-    l:SetThickness(thick)
-    l:SetStartPoint("TOPLEFT", overlay, a.x * cw, -a.y * ch)
-    l:SetEndPoint("TOPLEFT", overlay, b.x * cw, -b.y * ch)
+    if on == nil then on = d.on and true or false end
+    d.fold = nil
+    if not on then Ruta.Unfold() return end
+    if d.on then Ruta.Toggle(false) else Ruta.Draw() end
 end
 
 -- ¿Se pinta la ruta en el mapa grande? Solo mientras farmeas: se apaga sola a los MAP_IDLE segundos de la
@@ -1344,147 +1349,6 @@ function Ruta.MapToggle(on)
     if on then d.mapT, d.mapOff = time(), nil else d.mapOff = true end
     pcall(Ruta._drawMap)
     return Ruta.MapShown()
-end
-
--- El botón del mapa grande: fuera del lienzo, para que no cambie de tamaño al acercar el mapa
-local mapBtn
-local function mapButton()
-    if not mapBtn then
-        local host = WorldMapFrame.ScrollContainer or WorldMapFrame
-        mapBtn = CreateFrame("Button", "OroborosRutaMapa", host)
-        mapBtn:SetSize(28, 28)
-        mapBtn:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 10, 10)
-        mapBtn:SetFrameStrata("HIGH")
-        mapBtn.tex = mapBtn:CreateTexture(nil, "ARTWORK")
-        mapBtn.tex:SetAllPoints(mapBtn)
-        mapBtn.tex:SetTexture("Interface\\Icons\\Trade_Herbalism")
-        mapBtn:SetScript("OnClick", function() Ruta.MapToggle() end)
-        mapBtn:SetScript("OnEnter", function(self)
-            if not GameTooltip then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine("Ruta de Oroboros en el mapa")
-            GameTooltip:AddLine(Ruta.MapShown() and "Clic: quitarla del mapa." or "Clic: pintarla en el mapa.", 1, 1, 1)
-            GameTooltip:AddLine("Se quita sola a los 30 min sin recoger y vuelve al recoger.", 0.7, 0.7, 0.7)
-            GameTooltip:Show()
-        end)
-        mapBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    end
-    local on = OroborosDB and db().on
-    if on then mapBtn:Show() else mapBtn:Hide() end
-    local shown = Ruta.MapShown()
-    if mapBtn.tex.SetDesaturated then mapBtn.tex:SetDesaturated(not shown) end
-    mapBtn:SetAlpha(shown and 1 or 0.6)
-    Ruta.mapBtnOn = on and shown or false
-    return mapBtn
-end
-function Ruta.MapButton() return mapBtn end
-
--- El mapa grande: cada grupo con el tiempo que le queda, la vuelta base y las paradas siguientes
-local function drawMap()
-    if not (WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown() and WorldMapFrame.GetMapID) then return end
-    local canvas = WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas()
-    if not canvas then return end
-    if not overlay then
-        overlay = CreateFrame("Frame", nil, canvas)
-        overlay:SetAllPoints(canvas)
-        overlay:SetFrameLevel((canvas:GetFrameLevel() or 1) + 3000)
-    end
-    for kind, list in pairs(pool) do
-        for i = 1, #list do list[i]:Hide() end
-        used[kind] = 0
-    end
-    local map = WorldMapFrame:GetMapID()
-    pcall(mapButton)
-    Ruta.mapLabels = {}
-    local r = OroborosDB and db().on and Ruta.MapShown() and Ruta.Map(map)
-    if not r then overlay:Hide() return end
-    overlay:Show()
-    local cw, ch = canvas:GetWidth() or 0, canvas:GetHeight() or 0
-    if cw <= 0 or ch <= 0 then return end
-    local unit = cw / 1000      -- los tamaños van con el lienzo, que mide unas 1.000 unidades de ancho
-    local now, lasts = time(), last[map] or {}
-    if overlay.CreateLine then
-        local loop, c = {}, Ruta.Circuit(map)           -- la vuelta, en blanco fino
-        for _, i in ipairs(c and c.ord or {}) do loop[#loop + 1] = r.g[i] end
-        Ruta.mapVia = 0                                 -- trozos de rodeo pintados (para las pruebas)
-        for k = 1, #loop do
-            if #loop > 1 then
-                local prev = loop[k]
-                for _, q in ipairs(Ruta.Via(map, c.ord[k], c.ord[k % #loop + 1]) or {}) do
-                    line(cw, ch, prev, q, 1.2 * unit, { 1, 1, 1 }, 0.22)
-                    prev, Ruta.mapVia = q, Ruta.mapVia + 1
-                end
-                line(cw, ch, prev, loop[k % #loop + 1], 1.2 * unit, { 1, 1, 1 }, 0.22)
-            end
-        end
-        if chainMap == map and Ruta.pos and Ruta.pos.map == map then
-            local prev = Ruta.pos
-            for k, c in ipairs(chain) do
-                local g = r.g[c.i]
-                if not (k == 1 and Ruta.Guided(c.i)) then       -- el primer tramo lo pinta PathLab si guía él
-                    for _, q in ipairs(c.path or {}) do
-                        line(cw, ch, prev, q, 3 * unit, GOLD, 0.9)
-                        prev = q
-                    end
-                    line(cw, ch, prev, g, 3 * unit, GOLD, 0.9)
-                end
-                prev = g
-            end
-        end
-    end
-    -- Los textos, siempre del mismo tamaño en pantalla aunque acerques el mapa (el lienzo cambia de escala)
-    local zoom = tonumber(canvas.GetScale and canvas:GetScale()) or 1
-    if zoom <= 0 then zoom = 1 end
-    local function text(str, size, c, anchor, x, y)
-        local f = get("txt", function() return overlay:CreateFontString(nil, "OVERLAY") end)
-        if f.SetFont then f:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size / zoom, "OUTLINE") end
-        f:SetText(str)
-        if f.SetTextColor then f:SetTextColor(c[1], c[2], c[3]) end
-        f:ClearAllPoints()
-        f:SetPoint(anchor, overlay, "TOPLEFT", x, y)
-        return f
-    end
-    local order, etas = {}, {}
-    if chainMap == map then for n, c in ipairs(chain) do order[c.i], etas[c.i] = n, c.eta end end
-    Ruta.mapLabels, Ruta.mapSpots = {}, 0
-    for i, g in ipairs(r.g) do if Ruta.Usable(g) then
-        local left, robbed, ready = Ruta.Left(map, i, now)
-        if ready or order[i] == 1 then dot(cw, ch, g, 15 * unit, GREEN) end
-        dot(cw, ch, g, 10 * unit, g.o == "gm" and GREY or GOLD)
-        -- arriba, en dorado: el orden de la ruta y lo que tardas en llegar. Abajo: cuándo reaparece.
-        local up, down, dc = nil, nil, GREY
-        if order[i] then up = ("%dº · llegas en %s"):format(order[i], clock(etas[i])) end
-        if left then
-            down, dc = (robbed and "expoliado · " or "") .. "sale en " .. left, robbed and { 1, 0.3, 0.3 } or { 1, 0.55, 0.2 }
-        elseif ready then down, dc = "listo", GREEN end
-        -- la forma del grupo: zona (círculo con su radio), racimo (círculo y un punto por sitio) o punto fijo
-        local kind = g.t == "c" and ("racimo ×%d"):format(g.n or 2) or g.t == "z" and "zona" or g.t == "f" and "fijo" or nil
-        if kind then down = kind .. (down and " · " .. down or "") end
-        if (g.t == "z" or g.t == "c") and overlay.CreateLine and (g.rad or 0) > 0 then
-            local rx, ry, prevp = g.rad / r.w, g.rad / r.h, nil
-            for k = 0, 20 do
-                local a = 2 * math.pi * k / 20
-                local pt = { x = g.x + math.cos(a) * rx, y = g.y + math.sin(a) * ry }
-                if prevp then line(cw, ch, prevp, pt, 1 * unit, g.o == "gm" and GREY or GOLD, 0.55) end
-                prevp = pt
-            end
-        end
-        -- cada sitio donde la has cogido: en un racimo y también en una zona (la planta salta de uno a otro, y sin
-        -- esto el sitio donde acabas de recoger no salía en el mapa: solo el centro de la zona, que puede caer lejos)
-        if g.t == "c" or g.t == "z" then
-            for _, sp in ipairs(g.pts or {}) do
-                local ps = ns.RutaNodos and ns.RutaNodos.PointState(map, i, sp[1], sp[2])
-                dot(cw, ch, { x = sp[1], y = sp[2] }, 6 * unit, ps == "here" and GREEN or ps == "empty" and GREY or GOLD)
-                Ruta.mapSpots = (Ruta.mapSpots or 0) + 1
-            end
-        end
-        Ruta.mapLabels[i] = { up = up, down = down }
-        if up then text(up, 12, GOLD, "BOTTOM", g.x * cw, -g.y * ch + 9 * unit) end
-        if down then text(down, 11, dc, "TOP", g.x * cw, -g.y * ch - 9 * unit) end
-    end end
-    local key = text("Ruta de Oroboros · dorado: orden y lo que tardas en llegar · naranja: lo que falta para que reaparezca · rojo: expoliado "
-        .. "(~ supuesto) · verde: listo · sin texto: aún no has pasado", 11, { 1, 1, 1 }, "TOPLEFT", 8 * unit, -8 * unit)
-    if key.SetJustifyH then key:SetJustifyH("LEFT") end
 end
 
 -- Hacia dónde queda un punto respecto a donde miras, en radianes y en sentido antihorario (0 = de frente).
@@ -1513,8 +1377,170 @@ local RING_DOTS, miniRings = 24, {}
 local miniTexts = {}                -- [marco] = su contador
 local AROUND, AROUND_MAX = 300, 20  -- grupos de alrededor que se pintan en el minimapa: hasta estas yardas y este número
 local RING_PX, SPOT_PX = 7, 5       -- radio del aro de un grupo y del de un punto de aparición, en píxeles
+-- El aspecto del minimapa, junto: transparencias de cada cosa, para que se vea lo que hay debajo
+local MINI = { first = 1, chain = 0.85, around = 0.45, way = 0.75, wayPx = 9, count = 0.9, countPx = 10,
+    kerb = 0.6, kerbPx = 5, road = 0.65, roadPx = 3, flag = 0.95, flagPx = 2.5 }     -- la pista y la línea de meta
+Ruta.miniLook = MINI
+-- La vuelta entera en el minimapa, como el plano de un circuito: una banda de asfalto oscuro con un borde fino del
+-- color de la vuelta, recortada al círculo del minimapa, y la línea de meta de cuadros atravesada en la pista (se
+-- queda en el borde si está lejos). Va aparte de las marcas de las paradas (miniInfo), que quedan encima.
+local LAP_NEAR, LAP_SEGS = 320, 60      -- yardas hasta las que se guarda un trozo de la vuelta, y cuántos como mucho
+local lapSegs, lapLines, lapHost, lapFlag, flagCells = {}, {}, nil, nil, {}
+local ASPHALT = { 0.09, 0.10, 0.13 }
+
+-- Una línea de meta: dos filas de `cols` cuadros alternos, atravesada a una pista que lleva el rumbo `ang` (radianes,
+-- en pantalla). put(px, py, lado, blanco) pinta cada cuadro, con px y py desde el centro; side: desplazamiento hacia
+-- delante, para que no tape el punto de la parada. Devuelve cuántos cuadros ha puesto. La usan el mapa y el minimapa.
+function Ruta.Checker(put, ang, cell, cols, ahead)
+    local ux, uy = math.cos(ang), math.sin(ang)         -- a lo largo de la pista
+    local vx, vy = -uy, ux                              -- de lado a lado
+    local n = 0
+    for row = 0, 1 do
+        for col = 0, cols - 1 do
+            local along = (ahead or 0) + (row - 0.5) * cell
+            local across = (col - (cols - 1) / 2) * cell
+            put(ux * along + vx * across, uy * along + vy * across, cell, (row + col) % 2 == 0)
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- Distancia en yardas de un punto a un trozo (para guardar solo lo que tienes alrededor)
+local function segYards(r, px, py, a, b)
+    local ax, ay, bx, by = (a.x - px) * r.w, (a.y - py) * r.h, (b.x - px) * r.w, (b.y - py) * r.h
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    local t = len2 > 0 and math.max(0, math.min(1, -(ax * dx + ay * dy) / len2)) or 0
+    local cx, cy = ax + dx * t, ay + dy * t
+    return math.sqrt(cx * cx + cy * cy)
+end
+
+function Ruta.MiniLapOn() return OroborosDB and db().miniLap ~= false and db().mode ~= "mejor" or false end
+
+local function drawLap(r, pos)
+    for k in pairs(lapSegs) do lapSegs[k] = nil end
+    for _, l in ipairs(lapLines) do l:Hide() end
+    for _, t in ipairs(flagCells) do t:Hide() end
+    lapFlag, Ruta.miniMeta = nil, nil
+    if not r or not pos or not Ruta.MiniLapOn() then return end
+    local c = Ruta.Circuit(chainMap)
+    local N = c and #c.ord or 0
+    if N < 2 then return end
+    for k = 1, N do
+        local a, b = c.ord[k], c.ord[k % N + 1]
+        local pts = { r.g[a] }
+        for _, q in ipairs(Ruta.Via(chainMap, a, b) or {}) do pts[#pts + 1] = q end
+        pts[#pts + 1] = r.g[b]
+        for j = 2, #pts do
+            if #lapSegs < LAP_SEGS and segYards(r, pos.x, pos.y, pts[j - 1], pts[j]) <= LAP_NEAR then
+                lapSegs[#lapSegs + 1] = { a = pts[j - 1], b = pts[j] }
+            end
+        end
+    end
+    local meta = Ruta.Meta(chainMap)
+    local g = meta and r.g[meta]
+    if g then
+        local k = c.pos[meta]
+        local nx = k and r.g[c.ord[k % N + 1]] or nil
+        local via = k and Ruta.Via(chainMap, meta, c.ord[k % N + 1]) or nil
+        if via and via[1] then nx = via[1] end
+        lapFlag = { x = g.x, y = g.y, i = meta, nx = nx ~= g and nx or nil }
+        Ruta.miniMeta = meta
+    end
+end
+Ruta._miniLap = lapSegs
+function Ruta._miniFlag() return lapFlag end
+
+-- Recorta el trozo (ax, ay)-(bx, by), en píxeles desde el centro, al círculo de radio R. nil si queda fuera.
+local function clip(ax, ay, bx, by, R)
+    local dx, dy = bx - ax, by - ay
+    local A = dx * dx + dy * dy
+    if A == 0 then return nil end
+    local B = 2 * (ax * dx + ay * dy)
+    local C = ax * ax + ay * ay - R * R
+    local disc = B * B - 4 * A * C
+    if disc <= 0 then return nil end
+    local sq = math.sqrt(disc)
+    local t0, t1 = math.max(0, (-B - sq) / (2 * A)), math.min(1, (-B + sq) / (2 * A))
+    if t0 >= t1 then return nil end
+    return ax + dx * t0, ay + dy * t0, ax + dx * t1, ay + dy * t1
+end
+Ruta._clip = clip
+
+-- Coloca la pista y la línea de meta (lo llama Ruta.MiniTurn con la escala y el giro ya calculados)
+local function placeLap(r, x, y, scale, cosT, sinT, half)
+    Ruta.miniLapShown = 0
+    if not lapSegs[1] and not lapFlag then return end
+    if not lapHost then
+        lapHost = CreateFrame("Frame", nil, Minimap)
+        lapHost:SetAllPoints(Minimap)
+        if lapHost.SetFrameStrata then lapHost:SetFrameStrata("MEDIUM") end
+        if lapHost.SetFrameLevel and Minimap.GetFrameLevel then lapHost:SetFrameLevel((tonumber(Minimap:GetFrameLevel()) or 1) + 17) end
+    end
+    local function px(p)
+        local east, north = (p.x - x) * r.w, (y - p.y) * r.h
+        return (east * cosT + north * sinT) * scale, (-east * sinT + north * cosT) * scale
+    end
+    local R, c, n = half * EDGE, ns.Style.Sem.lap, 0
+    local function stroke(layer, thick, col, alpha, ax, ay, bx, by)
+        n = n + 1
+        local l = lapLines[n]
+        if not l then
+            if not lapHost.CreateLine then return end
+            l = lapHost:CreateLine(nil, "BACKGROUND")
+            lapLines[n] = l
+        end
+        if l.SetDrawLayer then l:SetDrawLayer(layer, 0) end
+        l:SetColorTexture(col[1], col[2], col[3], alpha)
+        l:SetThickness(thick)
+        l:SetStartPoint("CENTER", lapHost, ax, ay)
+        l:SetEndPoint("CENTER", lapHost, bx, by)
+        l:Show()
+    end
+    for _, sgm in ipairs(lapSegs) do
+        local ax, ay = px(sgm.a)
+        local bx, by = px(sgm.b)
+        local cx, cy, ex, ey = clip(ax, ay, bx, by, R)
+        if cx then
+            stroke("BACKGROUND", MINI.kerbPx, c, MINI.kerb, cx, cy, ex, ey)
+            stroke("BORDER", MINI.roadPx, ASPHALT, MINI.road, cx, cy, ex, ey)
+            Ruta.miniLapShown = Ruta.miniLapShown + 1
+        end
+    end
+    for k = n + 1, #lapLines do lapLines[k]:Hide() end
+    local used = 0
+    if lapFlag then
+        local fx, fy = px(lapFlag)
+        local d = math.sqrt(fx * fx + fy * fy)
+        local ang, ahead = 0, RING_PX + MINI.flagPx
+        if lapFlag.nx then
+            local qx, qy = px(lapFlag.nx)
+            if qx ~= fx or qy ~= fy then ang = math.atan2(qy - fy, qx - fx) end
+        end
+        if d > R then fx, fy, ahead = fx / d * R, fy / d * R, 0 end     -- lejos: en el borde, hacia donde queda
+        lapFlag.px, lapFlag.py, lapFlag.edge = fx, fy, d > R
+        Ruta.Checker(function(ox, oy, cell, white)
+            used = used + 1
+            local t = flagCells[used]
+            if not t then
+                t = lapHost:CreateTexture(nil, "OVERLAY")
+                t:SetTexture("Interface\\Buttons\\WHITE8X8")
+                flagCells[used] = t
+            end
+            local w = white and 0.95 or 0.06
+            t:SetVertexColor(w, w, w, MINI.flag)
+            t:SetSize(cell, cell)
+            if t.SetRotation then t:SetRotation(ang) end
+            t:ClearAllPoints()
+            t:SetPoint("CENTER", lapHost, "CENTER", fx + ox, fy + oy)
+            t:Show()
+        end, ang, MINI.flagPx, 4, ahead)
+    end
+    for k = used + 1, #flagCells do flagCells[k]:Hide() end
+end
 -- rad: radio en píxeles. Un aro pequeño lleva la mitad de los puntitos; uno grande (una zona), todos y más separados.
-local function shape(f, ring, c, rad)
+local function shape(f, ring, c, rad, alpha)
     local dots = miniRings[f]
     if ring and not dots then
         dots = {}
@@ -1534,7 +1560,7 @@ local function shape(f, ring, c, rad)
                 local a = 2 * math.pi * i / use
                 d:ClearAllPoints()
                 d:SetPoint("CENTER", f, "CENTER", math.cos(a) * rad, math.sin(a) * rad)
-                d:SetVertexColor(c[1], c[2], c[3])
+                d:SetVertexColor(c[1], c[2], c[3], alpha or 1)
                 d:Show()
             else
                 d:Hide()
@@ -1555,12 +1581,14 @@ local function miniIcon(n, size, c, tex, x, y, edge, seg, live)
         miniPool[n] = f
     end
     f.t:SetTexture(tex or DOT)
-    miniInfo[n] = { f = f, x = x, y = y, edge = edge, seg = seg, live = live, c = c, ring = not seg and not live }
+    -- lo que se ve de cada marca: la flecha verde entera, las flechitas del camino y los grupos de alrededor, menos
+    local a = live and MINI.first or seg and MINI.way or c == GREY and MINI.around or MINI.chain
+    miniInfo[n] = { f = f, x = x, y = y, edge = edge, seg = seg, live = live, c = c, ring = not seg and not live, a = a }
     if miniTexts[f] then miniTexts[f]:SetText("") end
-    shape(f, not seg and not live, c)
+    shape(f, not seg and not live, c, nil, a)
     if not seg and not live then f.t:SetRotation(0) end
     f:SetSize(size, size)
-    f.t:SetVertexColor(c[1], c[2], c[3])
+    f.t:SetVertexColor(c[1], c[2], c[3], a)
     return f
 end
 
@@ -1581,15 +1609,17 @@ local function drawMini()
     miniWhy = not (Minimap and Minimap.GetWidth) and "no encuentro el minimapa"
         or not (OroborosDB and db().on) and "la ruta está apagada"
         or not r and "no hay grupos para este mapa"
-        or not chain[1] and "no hay ninguna parada propuesta ahora"
         or not pos and "no sé dónde estás"
         or pos.map ~= chainMap and "estás en otro mapa que el de la ruta" or nil
+    -- sin ninguna parada propuesta se pintan igual la vuelta y los grupos de alrededor, con sus contadores
+    Ruta.miniNote = not miniWhy and not chain[1] and "no hay ninguna parada propuesta ahora (solo salen los grupos de alrededor)" or nil
     local key
     if not miniWhy then
         local parts = { chainMap, math.floor(pos.x * r.w / 25), math.floor(pos.y * r.h / 25) }
         for _, c in ipairs(chain) do parts[#parts + 1] = c.i .. (c.path and "v" .. #c.path or "") end
         if chain[1] and Ruta.Guided(chain[1].i) then parts[#parts + 1] = "pl" end
         if ns.RutaNodos then parts[#parts + 1] = "n" .. ns.RutaNodos.ver end
+        parts[#parts + 1] = "m" .. tostring(Ruta.MiniLapOn() and (Ruta.Meta(chainMap) or 0))
         key = table.concat(parts, ":")
     end
     if key == miniKey then return end
@@ -1597,6 +1627,9 @@ local function drawMini()
     miniBuilt = miniBuilt + 1
     for k in pairs(miniInfo) do miniInfo[k] = nil end
     for _, f in pairs(miniPool) do f:Hide() end
+    -- la vuelta va aparte: si fallara, las marcas de las paradas salen igual (y /oro ruta minimapa dice el error)
+    local okl, errl = pcall(drawLap, not miniWhy and r or nil, pos)
+    Ruta.miniErr = not okl and tostring(errl) or nil
     if miniWhy then return end
     local n, prev, inChain = 0, pos, {}
     -- Las marcas de un grupo según su forma: un aro en el centro (pequeño si es un punto fijo, del tamaño de la zona
@@ -1631,23 +1664,22 @@ local function drawMini()
     end
     for k, c in ipairs(chain) do
         local g = r.g[c.i]
-        local legs, guided = {}, k == 1 and Ruta.Guided(c.i)
+        local legs = {}                     -- también el primer tramo aunque guíe PathLab: estas siguen la vuelta
         for _, q in ipairs(c.path or {}) do legs[#legs + 1] = q end
         legs[#legs + 1] = g
-        if guided then legs = {} end        -- el primer tramo lo pinta PathLab con su línea
         for _, q in ipairs(legs) do         -- las flechitas siguen el rodeo, si lo hay
             local steps = math.floor(Ruta.Yards(r, prev.x, prev.y, q.x, q.y) / DOT_YARDS)
             for st = 1, steps - 1 do
                 if n >= DOTS_MAX then break end
                 n = n + 1
                 local f = st / steps
-                miniIcon(n, 11, GOLD, ARROW, prev.x + (q.x - prev.x) * f, prev.y + (q.y - prev.y) * f, false,
+                miniIcon(n, MINI.wayPx, GOLD, ARROW, prev.x + (q.x - prev.x) * f, prev.y + (q.y - prev.y) * f, false,
                     Ruta.Bearing(r, prev.x, prev.y, q.x, q.y, 0))
             end
             prev = q
         end
         prev = g
-        local turn = k == 1 and not guided and c.path and c.path[1]
+        local turn = k == 1 and c.path and c.path[1]
         n = stop(n, c.i, g, k == 1 and GREEN or GOLD, k == 1 and not turn)
         if turn then                        -- con rodeo, la flecha verde apunta al punto por el que hay que pasar
             n = n + 1
@@ -1677,13 +1709,17 @@ function Ruta.MiniCount()
     local now = time()
     for _, m in pairs(miniInfo) do
         if m.gi then
-            local txt = Ruta.Left(chainMap, m.gi, now) or ""
+            local txt = Ruta.Count(chainMap, m.gi, now) or ""
             if txt ~= m.txt then
                 m.txt = txt
                 local fs = miniTexts[m.f]
                 if not fs and txt ~= "" and m.f.CreateFontString then
                     fs = m.f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                    if fs then fs:SetPoint("TOP", m.f, "BOTTOM", 0, 6); miniTexts[m.f] = fs end
+                    if fs then
+                        if fs.SetFont then fs:SetFont(ns.Style.NUM_FONT, MINI.countPx, "OUTLINE") end
+                        if fs.SetAlpha then fs:SetAlpha(MINI.count) end
+                        fs:SetPoint("TOP", m.f, "BOTTOM", 0, 6); miniTexts[m.f] = fs
+                    end
                 end
                 if fs then fs:SetText(txt) end
             end
@@ -1696,10 +1732,12 @@ end
 -- puesto que el minimapa gire contigo, todo gira al revés que tú.
 function Ruta.MiniTurn()
     local r = Ruta.Map(chainMap)
-    if not r or not next(miniInfo) or not (Minimap and Minimap.GetWidth) then return end
+    if not r or not (next(miniInfo) or lapSegs[1] or lapFlag) or not (Minimap and Minimap.GetWidth) then return end
     local map, x, y = ns.Farm.Position()
     if map ~= chainMap or not x then
         for _, m in pairs(miniInfo) do if m.shown ~= false then m.shown = false; m.f:Hide() end end
+        for _, l in ipairs(lapLines) do l:Hide() end
+        for _, t in ipairs(flagCells) do t:Hide() end
         return
     end
     local turn = 0
@@ -1718,9 +1756,9 @@ function Ruta.MiniTurn()
         local want = m.radYd and math.max(RING_PX, m.radYd * scale) or m.px0 or RING_PX       -- radio del aro, en píxeles
         if m.live and not m.only then   -- la primera parada: flecha mientras está fuera del minimapa, aro cuando ya la tienes dentro
             local ring = d <= half * EDGE
-            if ring ~= m.ring then m.ring = ring; m.pxr = ring and want or nil; shape(m.f, ring, m.c, want); m.rot = nil end
+            if ring ~= m.ring then m.ring = ring; m.pxr = ring and want or nil; shape(m.f, ring, m.c, want, m.a); m.rot = nil end
         end
-        if m.ring and m.pxr ~= want then m.pxr = want; shape(m.f, true, m.c, want) end
+        if m.ring and m.pxr ~= want then m.pxr = want; shape(m.f, true, m.c, want, m.a) end
         if m.only and d <= half * EDGE then show = false end     -- en un racimo, dentro del minimapa mandan sus aros
         if d > half * EDGE then
             if m.edge then sx, sy = sx / d * half * EDGE, sy / d * half * EDGE else show = false end
@@ -1741,107 +1779,30 @@ function Ruta.MiniTurn()
             if show then m.f:Show() else m.f:Hide() end
         end
     end
+    placeLap(r, x, y, scale, cosT, sinT, half)
 end
 Ruta._mini = miniInfo
 function Ruta._miniBuilt() return miniBuilt end
 
 -- /oro ruta minimapa: rehace el minimapa a la vista y dice por qué no sale nada, si no sale
-function Ruta.MiniCheck()
+function Ruta.MiniCheck(quiet)
     miniKey = false
     local ok, err = pcall(drawMini)
+    if quiet then return end
     if not ok then ns.Print("Ruta, minimapa: error al dibujar: " .. tostring(err)) return end
     if miniWhy then ns.Print("Ruta, minimapa: no se dibuja porque " .. miniWhy .. ".") return end
     local all, shown = 0, 0
     for _, m in pairs(miniInfo) do all = all + 1; if m.shown then shown = shown + 1 end end
+    if Ruta.miniErr then ns.Print("Ruta, minimapa: la vuelta no se ha podido pintar: " .. Ruta.miniErr) end
+    if Ruta.miniNote then ns.Print("Ruta, minimapa: " .. Ruta.miniNote .. ".") end
     ns.Print(("Ruta, minimapa: %d marcas, %d dentro del minimapa ahora (mapa %s, %d paradas, %d yardas hasta el borde).")
         :format(all, shown, tostring(chainMap), #chain, miniYards()))
 end
 
-Ruta._drawMap, Ruta._drawMini = drawMap, drawMini     -- para las pruebas: sin pcall, los errores se ven
+Ruta._drawMini = drawMini     -- para las pruebas: sin pcall, los errores se ven
 
--- La flecha se mueve más a menudo que el resto: al girarte tiene que seguirte
-function Ruta.Arrow()
-    if not (hud and hud.arrow and hud.IsShown and hud:IsShown()) then return nil end
-    if not (OroborosDB and db().on) then hud.arrow:Hide() return nil end
-    local r, c = Ruta.Map(chainMap), chain[1]
-    local facing = GetPlayerFacing and GetPlayerFacing() or nil
-    if not r or not c or type(facing) ~= "number" or (issecretvalue and issecretvalue(facing)) then
-        hud.arrow:Hide()
-        return nil
-    end
-    local map, x, y = ns.Farm.Position()
-    if map ~= chainMap then hud.arrow:Hide() return nil end
-    local tx, ty = Ruta.Target(chainMap, c.i, x, y)
-    if c.path and c.path[1] then tx, ty = c.path[1].x, c.path[1].y end      -- con rodeo: al punto por el que hay que pasar
-    local a = Ruta.Bearing(r, x, y, tx, ty, facing)
-    local gd = Ruta.Guided(c.i)
-    if gd and gd.cx and UnitPosition then       -- con PathLab: a la siguiente esquina de su camino (x norte, y oeste)
-        local wx, wy = UnitPosition("player")
-        if type(wx) == "number" and type(wy) == "number" and not (issecretvalue and (issecretvalue(wx) or issecretvalue(wy)))
-            and (gd.cx ~= wx or gd.cy ~= wy) then
-            a = math.atan2(gd.cy - wy, gd.cx - wx) - facing
-        end
-    end
-    hud.arrow:SetRotation(a)
-    hud.arrow:Show()
-    return a
-end
-
-function Ruta.Draw()
-    local on = OroborosDB and db().on
-    -- con la ruta apagada la barra se queda, encogida, para poder encenderla con su botón (salvo /oro nodos boton)
-    local keep = OroborosDB and not (OroborosDB.nodos and OroborosDB.nodos.hide)
-    if (on or keep) and not hud then pcall(buildHud) end
-    if hud and hud.l2 then
-        local fold = on and db().fold and true or false
-        Ruta.hudState = fold and "fold" or on and "on" or keep and "off" or "hidden"
-        if on and not fold then
-            local l1, l2 = Ruta.Summary()
-            hud.l1:SetText(l1); hud.l2:SetText(l2)
-            local okp, pace = pcall(Ruta.Pace)
-            Ruta.hudPace = okp and pace or nil
-            hud.l3:SetText(Ruta.hudPace or "")
-            hud:SetHeight(62)
-            Ruta.hudRev = db().mode ~= "mejor" and (Ruta.Rival() and "¡Revés!" or "Revés") or nil
-            if Ruta.hudRev then hud.rev:SetText(Ruta.hudRev); hud.rev:Show() else hud.rev:Hide() end
-            if hud.empty then hud.empty:Show() end
-            Ruta.hudWatch = ns.RutaNodos and ns.RutaNodos.Watching() and true or false
-            if hud.watch then hud.watch:SetText(Ruta.hudWatch and "Terminar" or "Observar") end
-            if hud.wOut then
-                if Ruta.hudWatch then
-                    hud.rev:Hide(); hud.empty:Hide(); hud.wOut:Show(); hud.wOther:Show()
-                    Ruta.hudRev = nil
-                else hud.wOut:Hide(); hud.wOther:Hide() end
-            end
-            hud:Show()
-        else                        -- apagada: la barra se recoge; queda el icono (salvo /oro nodos boton)
-            Ruta.hudPace, Ruta.hudRev = nil, nil
-            hud:Hide()
-        end
-        local want = fold or (keep and not on)
-        if want and not icon then pcall(buildIcon) end
-        Ruta.iconShown = (want and icon) and true or false
-        if icon then if Ruta.iconShown then icon:Show() else icon:Hide() end end
-        if hud.nodos then if keep then hud.nodos:Show() else hud.nodos:Hide() end end
-    end
-    pcall(drawMap)
-    pcall(drawMini)
-    pcall(Ruta.MiniCount)
-    pcall(Ruta.Arrow)
-end
-
--- La ruta del mapa grande se pinta en el momento de abrirlo o de cambiar de mapa, sin esperar al repaso. El mapa
--- puede no existir todavía cuando carga el addon, así que el enganche se intenta cada vez que se enciende la ruta.
-local mapHooked
-function Ruta.HookMap()
-    if mapHooked or not WorldMapFrame then return mapHooked end
-    local function now() pcall(drawMap) end
-    if WorldMapFrame.HookScript then pcall(WorldMapFrame.HookScript, WorldMapFrame, "OnShow", now); mapHooked = true end
-    if hooksecurefunc and WorldMapFrame.OnMapChanged then
-        pcall(hooksecurefunc, WorldMapFrame, "OnMapChanged", now); mapHooked = true
-    end
-    return mapHooked
-end
+-- El mapa grande (RutaMapa.lua) y la barra (RutaBarra.lua) se pintan en sus archivos
+function Ruta.HookMap() return false end
 
 local function start()
     Ruta.HookMap()
@@ -1902,6 +1863,7 @@ function Ruta.Command(rest)
         if d.auto == false then d.auto = nil else d.auto = false end
         ns.Print(d.auto == false and "Ruta: ya no leo el minimapa solo; las paradas se dan por vacías al pasar de largo."
             or "Ruta: leo el minimapa solo, nodo a nodo, cuando tienes el ratón quieto y sin botones pulsados.")
+    elseif rest == "capa" or rest == "capa auto" then ns.RutaCapa.Command(rest)
     elseif rest == "observar" then ns.RutaNodos.Watch()
     elseif rest:match("^sali[oó]") then ns.RutaNodos.Manual("a", tonumber(rest:match("(%d+)$")))
     elseif rest:match("^otro") then ns.RutaNodos.Manual("o", tonumber(rest:match("(%d+)$")))
@@ -1915,7 +1877,7 @@ function Ruta.Command(rest)
             or "Ruta: PathLab no está cargado; en cuanto lo esté, la siguiente parada se le pasa como destino.")
     elseif rest == "plegar" then
         Ruta.Fold()
-        ns.Print(db().fold and "Ruta: barra plegada en el icono; la ruta sigue encendida." or "Ruta: barra desplegada.")
+        if not db().on then ns.Print("Ruta: panel cerrado. No leo el minimapa ni pinto nada hasta que lo abras (clic en el icono).") end
     elseif rest == "modo" then
         local d = db()
         d.mode = d.mode ~= "mejor" and "mejor" or nil
@@ -1952,12 +1914,33 @@ function Ruta.Command(rest)
         if n and n >= 20 and n <= 300 then db().reach = n end
         ns.Print(("Ruta: un grupo se da por visto a %d yardas (lo que alcanza tu rastreo en el minimapa). "
             .. "Para cambiarlo: /oro ruta alcance <20-300>."):format(Ruta.Reach()))
-    else ns.Print("uso: /oro ruta (enciende o apaga) · vacio · reves · vuelta · modo · plegar · pathlab · alcance <yardas> · mirar · mirar auto · observar · salio · otro") end
+        local sight = ns.Mirar and ns.Mirar.Sight and ns.Mirar.Sight() or Ruta.Reach()
+        if not db().reach and sight > Ruta.Reach() then
+            ns.Print(("Ruta: la lectura del minimapa ya ha visto plantas a %d yardas: de ahí para dentro, si no ve nada da el nodo por vacío."):format(sight))
+        end
+    else ns.Print("uso: /oro ruta (enciende o apaga) · vacio · reves · vuelta · modo · plegar · pathlab · alcance <yardas> · capa · capa auto · mirar · mirar auto · observar · salio · otro") end
 end
 
 ns.On("PLAYER_REGEN_DISABLED", function() combatAt = time() end)
 ns.On("PLAYER_REGEN_ENABLED", function() if combatAt then combat = combat + (time() - combatAt); combatAt = nil end end)
+-- El panel abierto o cerrado es de cada personaje: al entrar con otro se guarda cómo lo dejó el anterior y se
+-- pone como lo dejó este (cerrado si es la primera vez que entra).
+function Ruta.CharSwap()
+    if not OroborosDB then return end
+    local d, key = db(), ns.CharKey()
+    if d.char == nil then d.char = key return end
+    if d.char == key then return end
+    d.byChar = d.byChar or {}
+    d.byChar[d.char] = d.on and true or false
+    d.on = d.byChar[key] and true or false
+    d.char = key
+    return true
+end
+
 ns.On("PLAYER_ENTERING_WORLD", function()
+    pcall(Ruta.CharSwap)
+    -- lo guardado con la barra plegada y la ruta encendida (antes del 28/12) pasa a cerrado
+    if OroborosDB and db().fold then Ruta.Fold(true) end
     if OroborosDB and db().on then Ruta.Rebuild(); start(); Ruta.Tick(true) end
 end)
 Ruta.HookMap()

@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS farm_obs (           -- lo que se ve en cada punto de
     id INTEGER,                 -- la planta del nodo, si se sabe
     o INTEGER,                  -- 1 si fue durante una observación (/oro ruta observar)
     PRIMARY KEY (market_id, char, t, x, y, s)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS carrera_laps (       -- vueltas de los circuitos (Carrera.lua, fase 14): para el mapa por tramos
+    market_id INTEGER, map INTEGER, t INTEGER, secs INTEGER, stops INTEGER, n INTEGER, copper INTEGER, dry INTEGER,
+    full INTEGER,               -- 1 si vuelve a la salida (la que puntúa)
+    by TEXT,                    -- JSON [{i, s, n, c, x, y}]: el paso por cada parada, en orden
+    PRIMARY KEY (market_id, map, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS weekly_band (
     market_id INTEGER, item_id INTEGER, week TEXT, band INTEGER,
     gone_total REAL, gone_cheap REAL, hours REAL, n INTEGER, days INTEGER,
@@ -487,6 +492,66 @@ def plan_from_archive(con, plan_path):
 
 
 # ----------------------------------------------------------------------
+# Circuitos (Carrera.lua): las vueltas guardadas en el juego (40 por circuito) se suman al archivo y no se duplican
+# ----------------------------------------------------------------------
+def append_carrera(con, db, market):
+    """Copia OroborosDB.carrera al archivo, en el mercado `market`. Devuelve cuántas vueltas ha leído."""
+    import json
+    car = _as_dict((db or {}).get("carrera"))
+    if not car or not market:
+        return 0
+    mid, n = market_id(con, market), 0
+    for m, d in car.items():
+        for l in _as_dict(_as_dict(d).get("laps")).values():
+            if not isinstance(l, dict) or not l.get("t"):
+                continue
+            by = [{"i": int(b.get("i") or 0), "s": int(b.get("s") or 0), "n": int(b.get("n") or 0), "c": int(b.get("c") or 0),
+                   "x": b.get("x"), "y": b.get("y")} for b in _as_dict(l.get("by")).values() if isinstance(b, dict)]
+            by.sort(key=lambda b: b["s"])
+            con.execute("INSERT OR REPLACE INTO carrera_laps (market_id, map, t, secs, stops, n, copper, dry, full, by) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (mid, int(m), int(l["t"]), int(l.get("secs") or 0), int(l.get("N") or 0), int(l.get("n") or 0),
+                         int(l.get("c") or 0), int(l.get("dry") or 0), 1 if l.get("full") else 0, json.dumps(by)))
+            n += 1
+    append_gps(con, car, mid)
+    con.commit()
+    return n
+
+
+GPS_TABLE = """CREATE TABLE IF NOT EXISTS carrera_gps (  -- grandes premios (GranPremio.lua): una carrera de N vueltas
+    market_id INTEGER, map INTEGER, t INTEGER, secs INTEGER, laps_n INTEGER, n INTEGER, copper INTEGER,
+    ab INTEGER,                 -- 1 si se abandonó antes de la última vuelta (no entra en la clasificación)
+    zone INTEGER,               -- la zona de carrera con la que se corrió (hora en que se dibujó; 0 = el mapa entero)
+    laps TEXT,                  -- JSON [{t, secs, n, c, st, dry, sec: [{n, c, secs}]}]: vuelta a vuelta, con sus sectores
+    PRIMARY KEY (market_id, map, t)) WITHOUT ROWID"""
+
+
+def append_gps(con, car, mid):
+    """Copia los grandes premios de OroborosDB.carrera al archivo. Devuelve cuántos ha leído."""
+    import json
+    con.execute(GPS_TABLE)
+    n = 0
+    for m, d in car.items():
+        for e in _as_dict(_as_dict(d).get("gps")).values():
+            if not isinstance(e, dict) or not e.get("t"):
+                continue
+            laps = []
+            for l in _as_dict(e.get("laps")).values():
+                if not isinstance(l, dict):
+                    continue
+                sec = [{"n": int(x.get("n") or 0), "c": int(x.get("c") or 0), "secs": int(x.get("secs") or 0)}
+                       for x in _as_dict(l.get("sec")).values() if isinstance(x, dict)]
+                laps.append({"t": int(l.get("t") or 0), "secs": int(l.get("secs") or 0), "n": int(l.get("n") or 0),
+                             "c": int(l.get("c") or 0), "st": int(l.get("st") or 0), "dry": int(l.get("dry") or 0), "sec": sec})
+            con.execute("INSERT OR REPLACE INTO carrera_gps (market_id, map, t, secs, laps_n, n, copper, ab, zone, laps) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (mid, int(m), int(e["t"]), int(e.get("secs") or 0), int(e.get("N") or 0), int(e.get("n") or 0),
+                         int(e.get("c") or 0), 1 if e.get("ab") else 0, int(e.get("z") or 0), json.dumps(laps)))
+            n += 1
+    return n
+
+
+# ----------------------------------------------------------------------
 # Farmeo medido (docs/farmeo.md, sección 5): visitas (cada una se sustituye por su versión más reciente) y los totales
 # del método anterior
 # ----------------------------------------------------------------------
@@ -548,6 +613,13 @@ def append_farm(con, db, market):
     for npc, n in _as_dict(farm.get("npcs")).items():
         if isinstance(n, dict):
             con.execute("INSERT OR REPLACE INTO farm_npcs VALUES (?,?,?,?)", (int(npc), n.get("name"), n.get("lvl"), n.get("cls")))
+    # desde cuándo el juego cuenta bien lo recogido (Farm.lua, 26/12): lo anterior se corrige al leerlo. Vale la primera fecha.
+    qfix = _as_dict(farm.get("qfix"))
+    if qfix.get("t"):
+        row = con.execute("SELECT value FROM meta WHERE key = 'farm_qfix'").fetchone()
+        old = json.loads(row[0]) if row else {}
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('farm_qfix', ?)", (json.dumps({
+            "t": min(int(qfix["t"]), old.get("t") or int(qfix["t"])), "slot": qfix.get("slot") or 0, "bag": qfix.get("bag") or 0}),))
     # nombres que el juego resolvió para los sitios de Farmeo.lua (FarmPanel.lua): para la página
     for key, field in (("farm_places", "farmPlaces"), ("farm_maps", "farmMaps")):
         val = _as_dict((db or {}).get(field))

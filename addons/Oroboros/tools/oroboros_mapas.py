@@ -141,6 +141,67 @@ def mapas(work_dir, archive):
     return {"ok": True, "maps": rows}
 
 
+# Tramos de la carrera (Carrera.lua, fase 14, entrega 2): lo que da cada parada en las vueltas guardadas. Las mismas
+# reglas y constantes que Carrera.Sectors y Carrera.Cursed en el juego.
+SEC_NEAR, SEC_MIN, SEC_STOPS = 120, 4, 3
+
+
+def read_carrera(archive, market, mapid):
+    """Las vueltas del circuito de un mapa que hay en el archivo: [{"t", "n", "full", "by": [{i, s, n, c, x, y}]}]."""
+    import json
+    out = []
+    if not archive or not os.path.exists(archive):
+        return out
+    con = sqlite3.connect(archive, timeout=30)
+    try:
+        for t, n, full, by in con.execute(
+                "SELECT l.t, l.n, l.full, l.by FROM carrera_laps l JOIN markets k ON k.market_id = l.market_id "
+                "WHERE k.key = ? AND l.map = ? ORDER BY l.t", (market, int(mapid))):
+            out.append({"t": t, "n": n, "full": bool(full), "by": json.loads(by or "[]")})
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        con.close()
+    return out
+
+
+def tramos(r, laps):
+    """Lo que ha dado cada parada de la vuelta en las vueltas de la carrera: {"laps", "rows": [{i, v = pasos,
+    n = plantas, dry = pasos en blanco, c = cobre, avg = plantas por paso}], "mean", "mal" = el grupo maldito o None}.
+    Cada paso va a la parada más cercana a su centro (hasta SEC_NEAR yardas); los pasos sin centro (vueltas del
+    26/12) no se pueden situar y se saltan."""
+    gs, w, h = r["groups"], r["w"], r["h"]
+    rows = {i: {"i": i, "v": 0, "n": 0, "dry": 0, "c": 0, "avg": 0.0} for i in r["lap"]["seq"]}
+    used = 0
+    for l in laps or []:
+        hit = False
+        for b in l.get("by") or []:
+            if b.get("x") is None or b.get("y") is None:
+                continue
+            best, near = None, None
+            for i in rows:
+                yd = (((b["x"] - gs[i]["x"]) * w) ** 2 + ((b["y"] - gs[i]["y"]) * h) ** 2) ** 0.5
+                if yd <= SEC_NEAR and (near is None or yd < near):
+                    best, near = rows[i], yd
+            if best:
+                hit = True
+                best["v"] += 1
+                best["n"] += b.get("n") or 0
+                best["c"] += b.get("c") or 0
+                best["dry"] += 0 if b.get("n") else 1
+        used += 1 if hit else 0
+    for s in rows.values():
+        s["avg"] = round(s["n"] / s["v"], 2) if s["v"] else 0.0
+    ok = [s for s in rows.values() if s["v"] >= SEC_MIN]
+    mean = sum(s["n"] / s["v"] for s in ok) / len(ok) if ok else 0.0
+    mal = None
+    if len(ok) >= SEC_STOPS:
+        worst = min(ok, key=lambda s: (s["n"] / s["v"], -s["dry"]))
+        if worst["n"] / worst["v"] < mean:
+            mal = worst["i"]
+    return {"laps": used, "rows": list(rows.values()), "mean": round(mean, 2), "mal": mal, "min": SEC_MIN}
+
+
 OBS_SHOWN = 60                  # observaciones que se enseñan en el editor (las últimas)
 
 
@@ -203,6 +264,7 @@ def mapa(work_dir, archive, mapid, edits=None):
     v["obs"] = [{k: o.get(k) for k in ("t", "x", "y", "s", "w", "id", "o", "man")} for o in seen[-OBS_SHOWN:]][::-1]
     v["obs_n"] = len(seen)
     v["limits"] = {k: list(lim) for k, lim in R.PARAM_LIMITS.items()}
+    v["tramos"] = tramos(r, read_carrera(archive, base["market"], mapid))
     return v
 
 

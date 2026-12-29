@@ -1114,6 +1114,20 @@ def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=Non
             "links": links, "link_cands": cands, "params": params}
 
 
+GATHER_X = 2                    # Forever dobla lo que dan las plantas y hasta el 26/12 el juego apuntaba la mitad
+
+
+def qfix(con):
+    """{"t", "slot", "bag"}: desde cuándo el juego cuenta bien lo recogido de los nodos y cuántas unidades añadieron la
+    ventana de botín y las bolsas; None si aún no ha llegado ninguna exportación con el arreglo (entonces no se corrige
+    nada: no se sabe dónde acaba lo viejo). Lo recogido de nodos antes de "t" se multiplica por GATHER_X al leerlo."""
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = 'farm_qfix'").fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return json.loads(row[0]) if row else None
+
+
 def read_picks(archive, market):
     """({mapa: [apuntes]}, {mapa: {"w", "h"}}) del archivo. Vacío si el archivo es anterior a los apuntes."""
     picks, sizes = {}, {}
@@ -1124,11 +1138,13 @@ def read_picks(archive, market):
         row = con.execute("SELECT value FROM meta WHERE key = 'farm_mapsize'").fetchone()
         if row:
             sizes = {int(k): v for k, v in json.loads(row[0]).items()}
+        cut = (qfix(con) or {}).get("t") or 0
         for t, m, x, y, kind, pid, copper, items in con.execute(
                 "SELECT p.t, p.map, p.x, p.y, p.kind, p.id, p.copper, p.items FROM farm_picks p "
                 "JOIN markets k ON k.market_id = p.market_id WHERE k.key = ? ORDER BY p.t", (market,)):
+            x2 = GATHER_X if kind == "n" and t < cut else 1
             picks.setdefault(m, []).append({"t": t, "x": x, "y": y, "kind": kind, "id": pid, "copper": copper or 0,
-                                            "items": {int(i): q for i, q in json.loads(items or "{}").items()}})
+                                            "items": {int(i): q * x2 for i, q in json.loads(items or "{}").items()}})
     except sqlite3.OperationalError:
         pass
     finally:

@@ -1,5 +1,5 @@
--- Oroboros: un botón para encender o apagar de golpe todo lo de los nodos (la ruta y los destellos).
--- Al apagar recuerda qué estaba encendido y al encender vuelve a eso; la primera vez enciende las dos cosas.
+-- Oroboros: el botón «Nodos» enciende o apaga la ruta. Los destellos no los apaga nunca (solo /oro destellos);
+-- la primera vez que se enciende, enciende también los destellos.
 -- El botón va en la barra de la ruta (Ruta.lua), junto a «Vacío»; con la ruta apagada la barra se queda, encogida,
 -- para poder encender. /oro nodos boton lo quita o lo pone.
 local _, ns = ...
@@ -14,7 +14,7 @@ local function db()
 end
 
 function N.On()
-    return OroborosDB and ((ns.Ruta.On and ns.Ruta.On()) or ns.Destellos.On()) and true or false
+    return OroborosDB and ns.Ruta.On and ns.Ruta.On() and true or false
 end
 
 function N.Paint()
@@ -23,27 +23,23 @@ function N.Paint()
     button = hud and hud.nodos or nil
     local on = N.On()
     N.label = on and "Nodos: sí" or "Nodos: no"
-    if button then
-        button:SetText(N.label)
-        local label = button.GetFontString and button:GetFontString()
-        if type(label) == "table" then label:SetTextColor(on and 0.45 or 0.6, on and 1 or 0.6, on and 0.45 or 0.6) end
+    if button and button.SetOn then        -- un icono: a color con la ruta encendida, gris apagada
+        button:SetOn(on)
+        button.tipTitle = on and "Ruta: encendida" or "Ruta: apagada"
     end
     ns.Ruta.Draw()          -- la barra se encoge o se quita según lo que quede encendido
 end
 
--- Apaga todo si hay algo encendido; si no, enciende lo que había (o las dos cosas)
+-- Apaga la ruta si está encendida; si no, la enciende (y, la primera vez, también los destellos)
 function N.Toggle()
     local d = db()
-    local ruta, dest = ns.Ruta.On(), ns.Destellos.On()
-    if ruta or dest then
-        d.prev = { ruta = ruta, dest = dest }
-        if ruta then ns.Ruta.Toggle(false) end
-        if dest then ns.Destellos.Toggle(false) end
+    if ns.Ruta.On() then
+        ns.Ruta.Toggle(false)
     else
-        local p = d.prev or { ruta = true, dest = true }
-        if p.ruta then ns.Ruta.Toggle(true) end
-        if p.dest then ns.Destellos.Toggle(true) end
+        if not d.prev and not ns.Destellos.On() then ns.Destellos.Toggle(true) end
+        ns.Ruta.Toggle(true)
     end
+    d.prev = { ruta = true }
     N.Paint()
     return N.On()
 end

@@ -23,6 +23,7 @@ local UNSEEN = 0.6          -- probabilidad de un nodo del que no se sabe nada
 local NMARK_KEEP, NMARK_MAX = 7200, 600
 local OBS_MAX, OBS_DAYS = 4000, 14
 local READ_AGAIN, READ_WATCH = 45, 8        -- s entre dos lecturas del mismo punto: en ruta y observando
+local FAR_CLOSER = 30       -- yardas que hay que acercarse para repetir una lectura lejana que no vio nada
 local READ_ALL = 90         -- s: todos los puntos de un nodo leídos vacíos en este rato = el nodo está vacío
 local LINK_ALL = 300        -- s: lo mismo para todos los nodos de un enlace
 local PASS_AT = 15          -- yardas: llegar así de cerca del punto de barrido sin ver nada da la parada por barrida
@@ -32,7 +33,8 @@ local nst = {}              -- [mapa][clave del nodo] = estado { k = "mine" | "g
 local vis = {}              -- [mapa:grupo] = visita en curso { map, i, t, got = {}, seen = {}, ev = {} }
 local reads = {}            -- [mapa:grupo:nodo:punto] = hora de la última lectura vacía
 local doneAt = {}           -- [mapa:grupo] = hora en que la lectura dio la parada por vacía
-local readAt = {}           -- [mapa:grupo:nodo:punto] = hora de la última lectura, con algo o sin nada
+local readAt = {}           -- [mapa:grupo:nodo:punto] = hora de la última lectura que vale, con algo o sin nada
+local farAt = {}            -- [mapa:grupo:nodo:punto] = yardas desde las que se leyó de lejos sin ver nada (no prueba nada)
 local watch                 -- observación en curso
 N.ver = 0                   -- cambia con cada novedad de un nodo: el minimapa se repinta
 
@@ -385,13 +387,19 @@ end
 -- Lo que contesta el minimapa de un punto de un nodo (la llama Mirar.lua): hay algo o no
 -- far: el punto está más lejos que tu alcance del rastreo (/oro ruta alcance). Ahí «hay algo» vale, pero «no hay
 -- nada» no prueba que esté vacío: puede que el juego aún no lo enseñe.
-function N.Read(map, i, k, pi, present, t, far)
+-- yd: yardas desde las que se ha leído. Una lectura lejana vacía no gasta la espera del punto: se repite en cuanto
+-- entras en el alcance o te acercas FAR_CLOSER yardas (antes esperaba 45 s y llegabas al nodo sin saber nada).
+function N.Read(map, i, k, pi, present, t, far, yd)
     local nodes, g = N.Nodes(map, i)
     local n = nodes and nodes[k]
     if not n or not n.pts[pi] then return end
     local id = map .. ":" .. i .. ":" .. k
-    readAt[id .. ":" .. pi] = t
-    if far and not present then return end
+    if far and not present then
+        farAt[id .. ":" .. pi] = yd or 0
+        if not yd then readAt[id .. ":" .. pi] = t end
+        return
+    end
+    readAt[id .. ":" .. pi], farAt[id .. ":" .. pi] = t, nil
     local v = visit(map, i, t)
     local before = state(map, i, k, n)
     local was = before and before.h and t - before.h <= HERE_SECS
@@ -441,6 +449,7 @@ function N.Wants(map, x, y, now, sight, max)
     local out = {}
     if not r then return out end
     local again = watch and READ_WATCH or READ_AGAIN
+    local sure = ns.Mirar and ns.Mirar.Sight and ns.Mirar.Sight() or Ruta.Reach()
     for i, g in ipairs(r.g) do
         if g.k == "n" and not g.rare and Ruta.Usable(g) and Ruta.Yards(r, x, y, g.x, g.y) <= sight + (g.rad or 0) then
             local v = vis[map .. ":" .. i]
@@ -450,8 +459,10 @@ function N.Wants(map, x, y, now, sight, max)
                     local wait = sn and sn.h and not sn.man and now - sn.h <= HERE_SECS and READ_WATCH or again
                     for pi, s in ipairs(n.pts) do
                         local yd = Ruta.Yards(r, x, y, s[1], s[2])
-                        local last = readAt[map .. ":" .. i .. ":" .. k .. ":" .. pi]
-                        if yd <= sight and not (last and now - last < wait) then
+                        local id = map .. ":" .. i .. ":" .. k .. ":" .. pi
+                        local last, lf = readAt[id], farAt[id]
+                        local farWait = lf and yd > sure and yd > lf - FAR_CLOSER
+                        if yd <= sight and not (last and now - last < wait) and not farWait then
                             out[#out + 1] = { i = i, k = k, pi = pi, x = s[1], y = s[2], yd = yd }
                         end
                     end
@@ -814,7 +825,7 @@ end
 
 function N.Rebuild()
     N.WatchEnd()
-    nst, vis, reads, readAt, doneAt, watch = {}, {}, {}, {}, {}, nil
+    nst, vis, reads, readAt, farAt, doneAt, watch = {}, {}, {}, {}, {}, {}, nil
     if not OroborosDB then return end
     for _, m in ipairs(db().nmarks) do
         local i, d = Ruta.Nearest(m.m, m.x, m.y)

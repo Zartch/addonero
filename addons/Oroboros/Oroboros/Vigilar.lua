@@ -121,7 +121,7 @@ function V.ScheduleLoginAlert()
     C_Timer.After(6, function()
         local ok, text = pcall(V.LoginAlert, time())
         if not ok then ns.Print("vigilar: " .. tostring(text)) return end
-        if text then ns.Print(text) end
+        if text and ns.Cfg("avisoVigilar") ~= 0 then ns.Print(text) end
     end)
 end
 

@@ -126,6 +126,31 @@ local function note(s, res, err)
     while #log > LOG_KEEP do table.remove(log, 1) end
 end
 
+-- Hasta dónde enseña el juego un nodo en el minimapa. No lo dice: se aprende. Cada lectura automática se apunta por
+-- su distancia (tramos de 10 yardas) en OroborosDB.mirarYd = { a = { [tramo] = veces con algo }, v = { vacías } }.
+-- El tramo más lejano en el que ya se ha visto algo tres veces marca el alcance: de ahí para dentro, «no hay
+-- nada» es que el nodo está vacío. Hasta entonces vale el alcance del rastreo (/oro ruta alcance, 80 yardas),
+-- y si lo has puesto tú a mano, manda el tuyo.
+local BAND, SIGHT_SURE, SIGHT_MAX = 10, 3, 180
+local function learn(yd, present)
+    if not OroborosDB or type(yd) ~= "number" then return end
+    OroborosDB.mirarYd = OroborosDB.mirarYd or { a = {}, v = {} }
+    local h = OroborosDB.mirarYd
+    local t = present and h.a or h.v
+    local b = math.floor(yd / BAND)
+    t[b] = (t[b] or 0) + 1
+end
+
+function Mirar.Sight()
+    local base = ns.Ruta.Reach()
+    if not OroborosDB or (OroborosDB.ruta and OroborosDB.ruta.reach) then return base end
+    local h, far = OroborosDB.mirarYd, nil
+    for b, n in pairs(h and h.a or {}) do
+        if n >= SIGHT_SURE and (not far or b > far) then far = b end
+    end
+    return far and math.max(base, math.min(SIGHT_MAX, far * BAND)) or base
+end
+
 local function say(what, res, err)
     if not res then ns.Print(("Mirar, %s: no vale (%s)."):format(what, err)) return end
     local extra = ""
@@ -158,7 +183,9 @@ local function step()
         pcall(note, s, res, err)
         if job.auto then
             if res then
-                pcall(ns.RutaNodos.Read, job.map, s.g, s.k, s.pi, res.n > 0, time(), s.yd > ns.Ruta.Reach())
+                local far = s.yd > Mirar.Sight()        -- antes de apuntar esta: no se da la razón a sí misma
+                pcall(learn, s.yd, res.n > 0)
+                pcall(ns.RutaNodos.Read, job.map, s.g, s.k, s.pi, res.n > 0, time(), far, s.yd)
             else
                 job.i = #job.steps      -- el ratón se ha movido o hay un botón pulsado: se deja para la próxima
             end
@@ -197,7 +224,7 @@ end
 -- alcance del rastreo, de uno en uno. El juego solo contesta con el ratón quieto, sin botones pulsados y sobre el
 -- mundo (no sobre una ventana): si no se cumple, no se lee y vale la regla de pasar de largo.
 local POINT_YARDS = 12      -- lo que cubre la lectura de un punto, a cada lado
-local AUTO_EVERY = 3        -- s mínimos entre dos tandas de lecturas
+local AUTO_EVERY = 2        -- s mínimos entre dos tandas de lecturas
 local still = { n = 0 }
 
 local function overWorld()

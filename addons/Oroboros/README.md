@@ -347,17 +347,25 @@ El tooltip de cada objeto muestra el precio guardado y qué personaje tuyo lo fa
 | `/oro inventario` | Lo que tienes en todos tus personajes, como las bolsas: iconos grandes, tooltip, valor y tendencia. |
 | `/oro banco` | Lo mismo, abierto en la pestaña Banco (lo último que se vio al abrir el banco con cada personaje). |
 | `/oro farmear` | Dónde farmear a tu nivel: lo que has medido, lo que puedes explorar y la recolección. |
-| `/oro ruta` | Enciende o apaga la ruta de reaparición: la siguiente parada en pantalla, los grupos y la ruta en el mapa grande y una marca en el minimapa. |
+| `/oro ruta` | Abre o cierra el panel de la ruta de reaparición: la siguiente parada en pantalla, la ruta en el mapa grande y las marcas del minimapa. Cerrado no se lee el minimapa ni se pinta nada; queda un icono (clic: abrir; clic derecho: menú). Se recuerda por personaje. `/oro ruta plegar` y el botón de cerrar hacen lo mismo. |
+| `/oro opciones` | Todas las opciones del addon. Están también en Ajustes → Addons → Oroboros; `/oro opciones ventana` abre la ventana propia. |
 | `/oro ruta alcance <yardas>` | A qué distancia se da un grupo por visto (80 por defecto): lo que alcanza tu rastreo de hierbas en el minimapa. |
-| `/oro nodos` | Enciende o apaga a la vez la ruta y los destellos; es lo mismo que el botón «Nodos» de la barra de la ruta, junto a «Vacío» (`/oro nodos boton` lo quita o lo pone). |
-| `/oro destellos` | Enciende o apaga el brillo sobre la planta o la veta que tienes al lado. Cambia cuatro ajustes de la tecla de interacción del juego y los devuelve al apagar. |
+| `/oro nodos` | Enciende o apaga la ruta (lo mismo que su botón del panel). Los destellos no los toca. `/oro nodos boton` quita o pone el icono que queda con el panel cerrado. |
+| `/oro destellos` | Enciende o apaga el brillo sobre lo que tienes al lado y se puede coger: plantas, vetas, objetos de misión y botín suelto (no libros ni palancas). Cambia cuatro ajustes de la tecla de interacción del juego y los devuelve al apagar. Nada más los apaga. |
 | `/oro ruta externos` | Mete o saca de la ruta los grupos que solo vienen de GatherMate2. Por defecto fuera: la ruta usa solo donde has recogido o cazado tú. |
 | `/oro ruta vacio` | Apunta que la siguiente parada no tiene nada (se lo ha llevado otro). |
 | `/oro ruta reves` | Da la vuelta en el otro sentido (también el botón «Revés» de la barra). |
 | `/oro ruta mirar auto` | Enciende o apaga la lectura automática del minimapa (encendida por defecto): con el ratón quieto, dice de cada nodo a la vista si tiene planta. |
+| `/oro ruta capa` | Pone a cero los contadores de reaparición de todas las paradas (has cambiado de capa y las plantas son otras). Oroboros lo hace solo cuando nota el cambio; `/oro ruta capa auto` enciende o apaga eso. |
+| `/oro gp 5` | Abre un gran premio de cinco vueltas en el circuito donde estás: salida fija, calentamiento hasta llegar a ella y totales al acabar. Fuera de un gran premio nada cuenta. `/oro gp parar` lo deja, `/oro gp salida` mueve la salida aquí, `/oro gp zona` dibuja en el mapa la zona de carrera (`zona borrar` la quita) y `/oro gp lista` (o `lista detalle`) enseña los corridos por días. |
 | `/oro ruta observar` | Empieza o termina una observación de las paradas que tienes a la vista: apunta cuándo sale cada planta y quién se la lleva. `/oro ruta salio` y `/oro ruta otro` (o los botones de la barra) apuntan lo que el addon no ve. |
 | `/oro ruta vuelta` | Lo que mide el circuito del mapa y cómo fueron tus últimas vueltas: cuántas paradas tenían algo. |
 | `/oro ruta modo` | Cambia entre la vuelta fija (por defecto) y lo mejor de cada momento. |
+| `/oro carrera` | Tablón de tus circuitos: podio (plantas y oro de una vuelta, oro por hora de una sesión) y antipodio (Correr para nada, Paseo dominical, Vuelta de la miseria, Racha seca). Con la ruta encendida y en modo vuelta, la barra lleva la vuelta en curso frente a tu mejor vuelta, avisa en el último tramo y saca un resumen al volver a la salida. Además te persigue tu peor vuelta (el fantasma) y la parada que peor se te da es el sector maldito: tiene nombre, avisa al entrar y celebra la venganza. En el panel de escritorio, el botón «Ver tramos» de Mapas pinta cada parada por lo que da. El tablón dibuja además el circuito por tramos y la última vuelta parada a parada. |
+| `/oro carrera apuesta <n>` | Apuesta de salida: cuántas plantas sacarás en la vuelta (en sus dos primeras paradas, o para la siguiente). Clavarla hace racha; apostar por debajo de tu media no cuenta. |
+| `/oro carrera rival [nombre]` | Apunta un cruce con otro jugador (el seleccionado, o por nombre). Es privado. El que más te cruzas es tu némesis. `/oro carrera rivales` los lista y `/oro carrera rival olvidar <nombre>` borra uno. |
+| `/oro carrera avisos [todo\|marcas\|silencio]` | Cuánto escribe la carrera en el chat: todo, solo la meta y el último tramo, o nada. Sin decir cuál, pasa al siguiente. |
+| `/oro carrera copa` | Abre una copa; cada vuelta entera suma y, con dos circuitos o más, el mismo comando la cierra y da el resultado conjunto. `/oro carrera copa cancelar` la deja. |
 | `/oro cebos` | Ventana de muros y cebos: lista blanca, sin clasificar y lista negra. |
 | `/oro vaciadas` | Ventana de vaciadas: qué publicar hoy, qué día y a qué hora toca lo demás que llevas, y las 40 que más dejan de lo que no llevas. Clic en un objeto: su panel de precios. Necesita `Resumen.lua`. |
 | `/oro cliente` | Versión, interfaz, reino, conjunto de reglas y clave de mercado. También se guarda al entrar en `OroborosDB.client`. |

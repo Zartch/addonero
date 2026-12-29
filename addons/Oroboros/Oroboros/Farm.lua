@@ -99,6 +99,7 @@ function Farm.Current() return cur end
 function Farm.Close()
     if not cur then return end
     Farm.Touch()
+    if ns.Carrera and ns.Carrera.Session then pcall(ns.Carrera.Session, cur) end   -- la sesión, al tablón de su circuito
     local list = data().visits
     if not cur.inst and cur.kills + cur.nodes == 0 and list[#list] == cur then table.remove(list) end
     cur, at, lastT = nil, nil, nil
@@ -333,6 +334,42 @@ local function pick(guid, kind, id)
     return p
 end
 
+-- Comprobación por bolsas (26/12): Forever dobla lo que dan las plantas y la cantidad por origen del botín
+-- (GetLootSourceInfo) se quedaba en la mitad. De cada objeto recogido de un nodo se guarda cuánto había en las
+-- bolsas antes; al cerrar el botín, si ha entrado más de lo contado, la diferencia se suma al mismo nodo.
+-- farm.qfix = { t = desde cuándo se cuenta así, slot = unidades que añadió la ventana, bag = las que añadió la bolsa }
+local pend, lootClosed, bagged = {}, false, false
+
+local function have(id)
+    local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
+    if not fn then return nil end
+    local ok, n = pcall(fn, id)
+    if not ok or secret(n) or type(n) ~= "number" then return nil end
+    return n
+end
+
+local function qfix()
+    local f = data()
+    f.qfix = f.qfix or { t = time(), slot = 0, bag = 0 }
+    return f.qfix
+end
+
+local function settleBags()
+    if not (lootClosed and bagged) then return end
+    for id, e in pairs(pend) do
+        local now = have(id)
+        local extra = now and (now - e.before - e.n) or 0
+        if extra > 0 then
+            e.s.items[id] = (e.s.items[id] or 0) + extra
+            if e.p then e.p.it[id] = (e.p.it[id] or 0) + extra end
+            qfix().bag = qfix().bag + extra
+        end
+    end
+    pend, lootClosed, bagged = {}, false, false
+end
+ns.On("LOOT_CLOSED", function() if next(pend) then lootClosed = true; settleBags() end end)
+ns.On("BAG_UPDATE_DELAYED", function() if next(pend) then bagged = true; settleBags() end end)
+
 local function add(guid, id, qty)
     local npc = Farm.NpcFromGUID(guid)
     local node = not npc and guid:match("^GameObject")
@@ -351,6 +388,14 @@ local function add(guid, id, qty)
         else m.copper, s.copper = m.copper + n, s.copper + n end
     else
         if first then s.nodes, cur.nodes = s.nodes + 1, cur.nodes + 1 end
+        if id and n > 0 then
+            local e = pend[id]
+            if not e then
+                local before = have(id)
+                if before then e = { before = before, n = 0, s = s, p = p }; pend[id] = e end
+            end
+            if e then e.n = e.n + n end
+        end
         if id and n > 0 then s.items[id] = (s.items[id] or 0) + n
         elseif not id then s.copper = s.copper + n end
     end
@@ -362,12 +407,30 @@ local function onLoot()
     if not OroborosDB or not GetLootSourceInfo or Farm.InInstance() then return end
     Farm.Here()
     if not cur then return end
+    if lootClosed then pend, lootClosed, bagged = {}, false, false end     -- un botín anterior que no llegó a las bolsas
+    local fix = qfix()
     local sums, order = {}, {}
     for slot = 1, GetNumLootItems() do
         local money = GetLootSlotType and GetLootSlotType(slot) == LOOT_MONEY
         local link = not money and GetLootSlotLink(slot) or nil
         local id = link and not secret(link) and tonumber((link:match("item:(%d+)"))) or nil
         local src = { GetLootSourceInfo(slot) }
+        -- lo que enseña la ventana manda si es más que la suma de los orígenes: lo que falta va al primero
+        if id and GetLootSlotInfo then
+            local _, _, shown = GetLootSlotInfo(slot)
+            local total = 0
+            for i = 2, #src, 2 do
+                if secret(src[i]) or type(src[i]) ~= "number" then total = nil break end
+                total = total + src[i]
+            end
+            if total and #src >= 2 and not secret(shown) and type(shown) == "number" and shown > total then
+                -- LOOT_READY y LOOT_OPENED traen lo mismo: el contador solo sube la primera vez
+                if type(src[1]) == "string" and not secret(src[1]) and not seen[src[1] .. ":" .. id] then
+                    fix.slot = fix.slot + (shown - total)
+                end
+                src[2] = src[2] + (shown - total)
+            end
+        end
         for i = 1, #src, 2 do
             local guid, qty = src[i], src[i + 1] or 0
             if (money or id) and not secret(guid) and not secret(qty) and type(guid) == "string" then

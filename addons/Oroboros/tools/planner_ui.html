@@ -926,9 +926,10 @@ function renderFarmear() {
   const rate = v => v != null ? money(v) + '<span class="sub">/h</span>' : '<span class="sub">poco tiempo</span>';
   const dt = t => new Date(t * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const zoneHtml = (z, i) => `<details class="zone"${i === 0 ? " open" : ""}><summary><b>${esc(z.zone)}</b>${z.old ? ' <span class="pill mute">antes del 16/12, aproximado</span>' : ""}:
-      ${rate(z.gph)} · ganado <b>${money(z.value)}</b> en ${fTime(z.secs)}${z.visits ? ` (${fmtN(z.visits)} ${z.visits === 1 ? "visita" : "visitas"})` : ""} · ${fmtN(z.kills)} muertes, ${fmtN(z.nodes)} nodos ${confPill(z.confidence)}</summary>
+      ${z.real != null && z.sold ? `${rate(z.gph_real)} de verdad · ` : ""}${rate(z.gph)}${z.real != null && z.sold ? " a precio de hoy" : ""} · ganado <b>${money(z.value)}</b> en ${fTime(z.secs)}${z.visits ? ` (${fmtN(z.visits)} ${z.visits === 1 ? "visita" : "visitas"})` : ""} · ${fmtN(z.kills)} muertes, ${fmtN(z.nodes)} nodos ${confPill(z.confidence)}</summary>
       <div class="tablewrap"><table><thead><tr><th>Subzona</th><th class="n">Oro/h</th><th class="n">Ganado</th><th class="n">Tiempo</th><th class="n">Muertes</th><th class="n">Nodos</th><th>Lo que más te dejó</th></tr></thead><tbody>${
       z.subs.map(s => `<tr><td><b>${esc(s.sub)}</b></td><td class="n">${rate(s.gph)}</td><td class="n">${money(s.value)}</td><td class="n">${s.secs ? fTime(s.secs) : '<span class="sub">sin medir</span>'}</td><td class="n">${fmtN(s.kills)}</td><td class="n">${fmtN(s.nodes)}</td><td><ul class="why">${fTop(s.top_items)}</ul></td></tr>`).join("")}</tbody></table></div>
+      ${z.real != null ? `<p class="lead">De verdad: cobrado en la subasta <b>${money(z.sold)}</b> + sin vender <b>${money(z.unsold)}</b> (a precio de hoy) = <b>${money(z.real)}</b>${z.sold_items.length ? `. Lo cobrado: ${z.sold_items.map(r => `${esc(fItem(r[0]))} ${money(r[1])}`).join(", ")}` : ""}.${z.x2 ? ' <span class="pill warn" title="Hasta el 26/12 el juego apuntaba la mitad de las plantas (Forever dobla la recolección): esas visitas van multiplicadas por dos">plantas ×2 corregido</span>' : ""}</p>` : ""}
       ${fDrain(z.drain, z.secs)}
       ${z.gather.nodes ? `<p class="lead">Plantas y minerales: ${fmtN(z.gather.nodes)} nodos, ${money(z.gather.value)}</p><ul class="why">${fTop(z.gather.items)}</ul>` : ""}
       ${z.mobs.length ? `<div class="tablewrap"><table><thead><tr><th>Criatura</th><th class="n">Muertes</th><th class="n">Por muerte</th><th class="n">Ganado</th><th>Lo que más te dejó</th></tr></thead><tbody>${
@@ -962,7 +963,7 @@ function renderFarmear() {
         <td><ul class="why">${fTop(g.top_items)}</ul>${g.unvalued.length ? `<div class="sub">Sin valorar: ${g.unvalued.map(esc).join(", ")}</div>` : ""}${g.above_skill.length ? `<div class="sub">Por encima de tu nivel (${g.skill}): ${g.above_skill.map(esc).join(", ")}</div>` : ""}${g.rare.length ? `<div class="sub">Raros, no estimados: ${g.rare.map(esc).join(", ")}</div>` : ""}${g.unchecked.length ? `<div class="sub">Nivel sin comprobar: ${g.unchecked.map(esc).join(", ")}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   $("#v-farmear").innerHTML = `<div class="panel"><header><h2>Farmear</h2><div class="route-tabs">${keys.map(k => `<button class="seg" aria-pressed="${k === farmChar}" data-fch="${esc(k)}">${esc(short(k))}${F.chars[k].level ? ` · ${F.chars[k].level}` : ""}</button>`).join("")}</div></header>
     <p class="lead">Criaturas de mundo abierto (sin élites ni zonas de élites), de tu nivel o hasta 12 por debajo. Lo que mides en el juego manda: con 30 muertes sustituye a la estimación.</p></div>
-    <div class="panel"><header><h2>Donde ya has farmeado</h2></header><p class="lead">Oro por hora = lo que cayó (oro, botín, plantas y minerales, al precio de hoy) entre el tiempo desde que entras en la zona hasta que sales. Es lo mismo que enseña <code>/oro farmear</code>.</p>${measured}</div>
+    <div class="panel"><header><h2>Donde ya has farmeado</h2></header><p class="lead">Oro por hora = lo que cayó (oro, botín, plantas y minerales, al precio de hoy) entre el tiempo desde que entras en la zona hasta que sales. Es lo mismo que enseña <code>/oro farmear</code>. «De verdad» = lo que la subasta te ha pagado ya por lo sacado allí (cada venta se reparte entre las zonas según lo que sacaste en cada una) más lo que aún no has vendido, al precio de hoy.</p>${measured}</div>
     <div class="panel"><header><h2>Últimas visitas</h2></header>${visits}</div>
     <div class="panel"><header><h2>Por explorar</h2></header><p class="lead">Estimación inicial con la base de AzerothCore (WotLK): solo oro y materiales, sin equipo. El botín de Forever cambió, así que es aproximado hasta que lo midas.</p>${explore}</div>
     <div class="panel"><header><h2>Recolección</h2></header><p class="lead">Nodos de GatherMate2 (Forever) valorados con lo que suelta cada nodo; 30 nodos/h en un mapa denso. Solo los nodos de tu nivel de profesión (niveles del juego clásico, sin comprobar en Forever).</p>${gather}</div>`;
@@ -1302,7 +1303,7 @@ async function renderVaciadas() {
 }
 
 // ---- Mapas de farmeo: editor de grupos y rutas (solo con el panel; tools/oroboros_mapas.py) ----
-let mpMap = null, mpData = null, mpList = null, mpTool = "sel", mpSel = [], mpPts = [], mpView = null, mpGM = false, mpMsg = "";
+let mpMap = null, mpData = null, mpList = null, mpTool = "sel", mpSel = [], mpPts = [], mpView = null, mpGM = false, mpTramos = false, mpMsg = "";
 const MP_TOOLS = [["sel", "Mirar", "Clic en un grupo para ver sus datos. Arrastra para mover el mapa y usa la rueda para acercar."],
   ["unir", "Unir", "Clic en los grupos que son el mismo sitio y pulsa «Unir»."],
   ["enlazar", "Enlazar", "Nodos de la misma planta que comparten reaparición aunque estén lejos (sale en uno o en otro, nunca en los dos): clic en sus grupos y pulsa «Enlazar». Llevarán un solo contador en el juego."],
@@ -1469,10 +1470,28 @@ function mpBajada(z, W, H, u, color) {
   }
   return s;
 }
+// Tramos de la carrera (Carrera.lua): color de una parada según las plantas que da por paso, de rojo (nada) a verde
+// (el doble de la media del circuito); gris si aún tiene pocos pasos para juzgarla.
+function mpTramoCol(r, T) {
+  if (!r || r.v < T.min) return "#8c8579";
+  return `hsl(${Math.round(120 * Math.min(1, r.avg / (2 * T.mean || 1)))},78%,48%)`;
+}
+function mpTramosHtml(D) {
+  const T = D.tramos;
+  if (!T || !T.laps) return `<h3>Tramos de la carrera</h3><p class="sub">Aún no hay vueltas de la carrera en este mapa (<code>/oro carrera</code> en el juego). Llegan con el siguiente <code>/reload</code>.</p>`;
+  const pos = {}; D.groups.forEach(g => pos[g.i] = g.pos);
+  const rows = T.rows.filter(r => r.v).sort((a, b) => a.avg - b.avg || b.dry - a.dry);
+  let h = `<h3>Tramos de la carrera</h3><p class="sub">${T.laps} ${T.laps === 1 ? "vuelta" : "vueltas"} · media del circuito: ${T.mean.toFixed(1).replace(".", ",")} plantas por parada. De peor a mejor; hacen falta ${T.min} pasos para juzgar una parada.</p>`;
+  h += `<div class="tablewrap"><table><thead><tr><th>Parada</th><th class="n">Pasos</th><th class="n">En blanco</th><th class="n">Plantas/paso</th><th class="n">Oro/paso</th></tr></thead><tbody>${rows.map(r =>
+    `<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${mpTramoCol(r, T)}"></span> ${pos[r.i] === null || pos[r.i] === undefined ? "—" : pos[r.i] + 1}${r.i === T.mal ? ' <span class="pill warn">sector maldito</span>' : ""}</td><td class="n">${r.v}</td><td class="n">${r.dry}</td><td class="n">${r.avg.toFixed(1).replace(".", ",")}</td><td class="n">${money(Math.round(r.c / r.v))}</td></tr>`).join("")}</tbody></table></div>`;
+  return h;
+}
 function mpSvg() {
   const D = mpData, W = D.w, H = D.h, V = mpView, u = V.w / 900;
   const X = g => g.x * W, Y = g => g.y * H;
   const byI = {}; D.groups.forEach(g => byI[g.i] = g);
+  const TR = mpTramos && D.tramos ? D.tramos : null, trBy = {};
+  if (TR) TR.rows.forEach(r => trBy[r.i] = r);
   let s = `<rect x="0" y="0" width="${W}" height="${H}" fill="#14120f" stroke="#3a3631" stroke-width="${2 * u}"/>`;
   const B = mpBox || D.caja || [0, 0, 1, 1];
   if (D.fondo) s += `<image id="mp-img" href="/api/mapas/${D.map}/fondo?v=${D.fondo_v}" x="${B[0] * W}" y="${B[1] * H}" width="${B[2] * W}" height="${B[3] * H}" preserveAspectRatio="none" opacity="${mpTool === "fondo" ? ".6" : ".85"}"/>`;
@@ -1497,7 +1516,8 @@ function mpSvg() {
     }
     const sel = mpSel.indexOf(g.i);
     (g.nodes || []).forEach(n => { if (n.pts.length > 1) n.pts.slice(1).forEach(p => { s += `<line x1="${n.pts[0][0] * W}" y1="${n.pts[0][1] * H}" x2="${p[0] * W}" y2="${p[1] * H}" stroke="#ffffff" stroke-opacity=".45" stroke-width="${0.8 * u}"/>`; }); });
-    const col = g.off ? "#6b635a" : g.rare ? "#b56bff" : g.kind === "k" ? "#ff9d2a" : g.pos === null || g.pos === undefined ? "#a89a6a" : g.b ? "#4a8cff" : "#ffd100";
+    const col = g.off ? "#6b635a" : g.rare ? "#b56bff" : g.kind === "k" ? "#ff9d2a" : g.pos === null || g.pos === undefined ? "#a89a6a" : TR && trBy[g.i] ? mpTramoCol(trBy[g.i], TR) : g.b ? "#4a8cff" : "#ffd100";
+    if (TR && TR.mal === g.i) s += `<circle cx="${X(g)}" cy="${Y(g)}" r="${11 * u}" fill="none" stroke="#ff4b3a" stroke-width="${2 * u}" stroke-dasharray="${3 * u} ${2 * u}"><title>Sector maldito</title></circle>`;
     (g.mem || []).forEach(m => { s += `<line x1="${m[0] * W}" y1="${m[1] * H}" x2="${X(g)}" y2="${Y(g)}" stroke="${col}" stroke-opacity=".18" stroke-width="${0.7 * u}"/>`; });
     (g.mem || []).forEach(m => { s += `<circle cx="${m[0] * W}" cy="${m[1] * H}" r="${1.8 * u}" fill="${mpHue(m[2])}"/>`; });
     s += `<circle cx="${X(g)}" cy="${Y(g)}" r="${Math.max(g.rad, 6 * u)}" fill="${col}" fill-opacity=".10" stroke="${col}" stroke-opacity=".5" stroke-width="${u}"/>`;
@@ -1524,6 +1544,7 @@ function mpSide() {
     h += `<p class="sub">${L.ajuste && P.add.length ? `<b>Segundo circuito aplicado</b> (en azul): ${P.add.length} puntos conocidos sin comprobar. El ciclo completo dura ${mpDur(P.secs)}.` : `La vuelta dura menos que la reaparición: llegarías unos ${mpDur(P.wait)} antes de tiempo. ${P.add.length ? `Alternándola con un segundo circuito de ${P.add.length} puntos conocidos sin comprobar (GatherMate2), el ciclo duraría <b>${mpDur(P.secs)}</b>.` : "No hay más puntos conocidos en este mapa: alterna con otro mapa."}`}</p>`;
   } else if (L.n) h += `<p class="sub">La vuelta casa con la reaparición.</p>`;
   h += mpLearn(D);
+  if (mpTramos) h += mpTramosHtml(D);
   if (P.kind && (L.ajuste || P.kind === "corta" || (P.add || []).length)) h += `<p><button class="seg" id="mp-ajuste" aria-pressed="${L.ajuste}">${L.ajuste ? "Quitar el ajuste" : P.kind === "corta" ? "Quedarme con las mejores paradas" : "Añadir el segundo circuito"}</button></p>`;
   const g = mpSel.length === 1 && mpTool !== "orden" ? byI[mpSel[0]] : null;
   if (g && !g.gm) {
@@ -1535,7 +1556,7 @@ function mpSide() {
   (E.zonas || []).forEach((z, k) => rows.push(`<li>Zona prohibida ${k + 1} (${z.length} esquinas) <button class="seg" data-del="zona:${k}">borrar</button></li>`));
   (E.bajadas || []).forEach((z, k) => rows.push(`<li>Bajada ${k + 1} (${z.length} puntos) <button class="seg" data-inv="${k}">invertir</button> <button class="seg" data-del="bajada:${k}">borrar</button></li>`));
   h += `<h3>Lo editado a mano</h3>${rows.length ? `<ul class="why">${rows.join("")}</ul>` : '<p class="sub">Nada todavía. Lo que cambies aquí manda sobre lo calculado y no se pierde al rehacer los datos.</p>'}`;
-  h += `<p class="sub">Colores: dorado, la vuelta · azul, segundo circuito · naranja, criaturas · morado, loto negro · gris, fuera de la ruta. Los puntitos son tus recogidas (un color por planta).${D.fondo ? "" : `<br>Para ver el terreno debajo: abre el mapa en el juego, captura solo el mapa (Win+Mayús+S) y pégalo aquí con Ctrl+V. Se guarda en <code>work/mapas/${D.map}.png</code>.`}</p>`;
+  h += `<p class="sub">Colores: dorado, la vuelta (con «Ver tramos», de rojo a verde según las plantas que da cada parada en la carrera; gris, pocos pasos; aro rojo, el sector maldito) · azul, segundo circuito · naranja, criaturas · morado, loto negro · gris, fuera de la ruta. Los puntitos son tus recogidas (un color por planta).${D.fondo ? "" : `<br>Para ver el terreno debajo: abre el mapa en el juego, captura solo el mapa (Win+Mayús+S) y pégalo aquí con Ctrl+V. Se guarda en <code>work/mapas/${D.map}.png</code>.`}</p>`;
   return h;
 }
 function mpDraw() {
@@ -1552,13 +1573,14 @@ function mpDraw() {
   if (mpSel.length || mpPts.length) act += ` <button class="seg" id="mp-clear">Cancelar</button>`;
   el.innerHTML = `<div class="panel"><header><h2>Mapas de farmeo</h2><div class="route-tabs">${mpList.maps.map(m => `<button class="seg" aria-pressed="${m.id === mpMap}" data-map="${m.id}">${esc(m.name)} (${m.picks})${m.edited ? " ✎" : ""}</button>`).join("")}</div></header>
     <p class="lead">Tus grupos, tus recogidas y la vuelta de cada mapa. Lo que cambies se guarda aparte y manda sobre lo calculado; el juego lo ve con el siguiente /reload.</p>
-    <div class="route-tabs">${MP_TOOLS.map(t => `<button class="seg" aria-pressed="${t[0] === mpTool}" data-tool="${t[0]}">${t[1]}</button>`).join("")}<button class="seg" aria-pressed="${mpGM}" id="mp-gm">Ver puntos sin comprobar</button><button class="seg" id="mp-fit">Encajar</button></div>
+    <div class="route-tabs">${MP_TOOLS.map(t => `<button class="seg" aria-pressed="${t[0] === mpTool}" data-tool="${t[0]}">${t[1]}</button>`).join("")}<button class="seg" aria-pressed="${mpGM}" id="mp-gm">Ver puntos sin comprobar</button><button class="seg" aria-pressed="${mpTramos}" id="mp-tramos" title="Colorea cada parada de la vuelta por las plantas que te da en la carrera">Ver tramos</button><button class="seg" id="mp-fit">Encajar</button></div>
     <p class="sub" style="min-height:1.5em">${esc(tool[2])} ${act} <span id="mp-xy" style="float:right"></span></p>
     ${mpMsg ? `<p class="sub"><b>${esc(mpMsg)}</b></p>` : ""}
     <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start"><div>${mpSvg()}</div><div>${mpSide()}</div></div></div>`;
   el.querySelectorAll("[data-map]").forEach(b => b.onclick = () => mpOpen(+b.dataset.map));
   el.querySelectorAll("[data-tool]").forEach(b => b.onclick = () => { mpTool = b.dataset.tool; mpSel = []; mpPts = []; mpDraw(); });
   $("#mp-gm").onclick = () => { mpGM = !mpGM; mpDraw(); };
+  $("#mp-tramos").onclick = () => { mpTramos = !mpTramos; mpDraw(); };
   $("#mp-fit").onclick = () => { mpFit(); mpDraw(); };
   const fi = $("#mp-file"); if (fi) fi.onchange = () => { if (fi.files[0]) mpFondo(fi.files[0]); };
   const bx = $("#mp-box"); if (bx) bx.onclick = async () => { try { await apiPost(`/api/mapas/${mpMap}/fondo/caja`, mpBox); D.caja = mpBox; mpBoxDirty = false; mpMsg = "Encaje guardado."; } catch (err) { mpMsg = "Error: " + err.message; } mpDraw(); };
