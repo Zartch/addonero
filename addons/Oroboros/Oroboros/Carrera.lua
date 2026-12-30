@@ -44,16 +44,22 @@ local GHOST_MIN = 2         -- paradas completas antes de que el fantasma pueda 
 -- Titulares de la meta, por caso. Son de arranque: cámbialas por las tuyas. {n} son las plantas y {oro} el oro.
 Carrera.FRASES = {
     record = { "{n} plantas y ni un alma delante", "Marca nueva: que alguien avise a la subasta",
-               "La vuelta que se contará en la taberna" },
-    casi   = { "A un suspiro del récord", "Casi, casi: el récord sigue temblando", "Tan cerca que escuece" },
-    normal = { "Una vuelta honrada", "Ni gloria ni pena: {n} plantas", "Vuelta de oficio" },
-    mala   = { "Hay días de {n} plantas", "El campo estaba pelado", "Mucho paseo para tan poca hierba" },
-    peor   = { "Nuevo fondo del pozo: {oro}", "Para esto, mejor pescar", "El antipodio te saluda" },
+               "La vuelta que se contará en la taberna", "Vuelta de pole: {oro} en el saco",
+               "El circuito ya tiene dueño", "Así se riega un récord: {n} plantas" },
+    casi   = { "A un suspiro del récord", "Casi, casi: el récord sigue temblando", "Tan cerca que escuece",
+               "Por una planta, por una sola", "El récord te ha visto venir", "Segundo cajón, y con rabia" },
+    normal = { "Una vuelta honrada", "Ni gloria ni pena: {n} plantas", "Vuelta de oficio",
+               "Otra más para la saca: {oro}", "Ritmo de carrera, sin sustos", "Ni frío ni calor: {n} plantas" },
+    mala   = { "Hay días de {n} plantas", "El campo estaba pelado", "Mucho paseo para tan poca hierba",
+               "Alguien pasó antes y se lo llevó todo", "Vuelta de reconocimiento, digamos", "{oro}: ni para el herrero" },
+    peor   = { "Nuevo fondo del pozo: {oro}", "Para esto, mejor pescar", "El antipodio te saluda",
+               "Bandera negra: {n} plantas", "Ni las malas hierbas han salido hoy", "Esta vuelta no ha ocurrido" },
 }
 
 -- Nombres del sector maldito, por turno: cada vez que la maldición cambia de parada estrena el siguiente.
 Carrera.MALDITOS = { "El Secarral", "La Curva del Lamento", "El Erial", "La Cuesta de los Suspiros",
-                     "El Pedregal del Olvido", "La Hondonada Pelada" }
+                     "El Pedregal del Olvido", "La Hondonada Pelada", "La Chicane del Hambre", "El Páramo",
+                     "La Recta de Nadie", "El Barbecho", "La Horquilla Yerma", "El Rincón del Segador" }
 
 local cur                   -- vuelta en curso: { map, t0, stops = { { i, t } }, has = { [parada] = orden }, dry, gph0, warned }
 local frame, cartel, token = nil, nil, 0
@@ -316,9 +322,19 @@ end
 --           vueltas = cuántas vueltas enteras había antes de esta,
 --           suerte = { u = unidades, lk = unidades frente a lo normal (1 = lo normal; nil si no se sabe),
 --                      best = { q, id }, worst = { q, id } } }
+-- Los cortes (Carrera.CASO): hasta `min` vueltas enteras no hay con qué comparar y todo lo que no sea récord es
+-- normal; «casi» es quedarse a menos de un 10 % del récord de oro; «peor», la de menos oro de todas; «mala», no
+-- llegar al 70 % de tu media de oro.
+Carrera.CASO = { min = 3, casi = 0.9, mala = 0.7 }
 function Carrera.Caso(lap, ctx)
-    -- TODO(Zartch): los cortes de "casi", "mala" y "peor" son tuyos. Ahora solo distingue el récord.
-    if ctx.rank.pl == 1 or ctx.rank.oro == 1 then return "record" end
+    local K = Carrera.CASO
+    local rank, antes, media = ctx.rank or {}, ctx.antes or {}, ctx.media
+    if rank.pl == 1 or rank.oro == 1 then return "record" end
+    if (ctx.vueltas or 0) < K.min then return "normal" end
+    local c = lap.c or 0
+    if antes.oro and antes.oro > 0 and c >= antes.oro * K.casi then return "casi" end
+    if rank.mis == 1 or (antes.mis and c < antes.mis) then return "peor" end
+    if media and media.oro and media.oro > 0 and c < media.oro * K.mala then return "mala" end
     return "normal"
 end
 
@@ -841,6 +857,7 @@ function Carrera.Rival(name)
     local rec = rivals()[name] or { n = 0, dry = 0 }
     rivals()[name] = rec
     rec.n, rec.t = rec.n + 1, time()
+    if ns.RutaCapa then pcall(ns.RutaCapa.Spot, name, nil, true) end         -- y queda apuntado en la capa en que estás
     if cur then cur.riv = { name = name, left = RIVAL_STOPS, seen = 0, dry = 0 } end
     ns.Print(("Rival apuntado: %s (%d %s)%s."):format(name, rec.n, rec.n == 1 and "cruce" or "cruces",
         Carrera.Nemesis() == name and " · es tu némesis" or ""))

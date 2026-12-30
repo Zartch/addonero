@@ -53,8 +53,8 @@ O.LIST = {
     opt("Ruta de nodos", "auto", "check", "Leer el minimapa solo",
         "Lee el minimapa cuando tienes el ratón quieto, para saber si hay algo sin acercarte. El minimapa parpadea al leer.",
         { get = function() return ruta().auto ~= false end, set = function(v) ruta().auto = off(v) end }),
-    opt("Ruta de nodos", "capaAuto", "check", "Contadores a cero al cambiar de capa",
-        "Al notar que estás en otra capa del mapa, olvida cuándo recogiste cada parada. A mano: /oro ruta capa.",
+    opt("Ruta de nodos", "capaAuto", "check", "Seguir los cambios de capa",
+        "Al notar que estás en otra capa del mapa, guarda cuándo recogiste cada parada en la que dejas y recupera lo de la capa a la que llegas (a cero si es nueva). Las capas y sus competidores: /oro capa.",
         { get = function() return ruta().capaAuto ~= false end, set = function(v) ruta().capaAuto = off(v) end }),
     opt("Ruta de nodos", "pathlab", "check", "Usar PathLab si está instalado",
         "La siguiente parada se le pasa como destino y el camino es el real, por el terreno.",
@@ -106,6 +106,17 @@ O.LIST = {
         { choices = { { "todo", "Todo" }, { "marcas", "Solo marcas" }, { "silencio", "Silencio" } } }),
     opt("Circuitos (la carrera)", "libre", "check", "Contar también fuera de un gran premio",
         "Apagado, solo cuentan las vueltas de un gran premio (/oro gp). Encendido, toda vuelta cuenta, como antes.", car("libre")),
+    opt("Circuitos (la carrera)", "circuito", "choice", "Circuito de este mapa",
+        "El mapa entero, solo una planta (con su propia vuelta y sus récords; lo demás se coge si pilla de camino) o una zona dibujada. Es del mapa en que estás. Con un gran premio en marcha no se cambia.",
+        { get = function() return ns.GP.Choice((ns.Farm.Position())) end,
+          set = function(v)
+              local map = ns.Farm.Position()
+              if ns.GP.Choice(map) == v then return end
+              local n, why = ns.GP.Choose(map, v)
+              if n then ns.Print("Circuito: " .. ns.GP.ZoneName(ns.GP.Zone(map)) .. ".")
+              else ns.Print("Circuito: no se ha cambiado (" .. tostring(why) .. ").") end
+          end },
+        { choices = function() return ns.GP.Choices((ns.Farm.Position())) end }),
     opt("Circuitos (la carrera)", "sonidos", "check", "Efectos de sonido en los grandes premios",
         "El semáforo, lo que da cada planta, la campana de última vuelta y la meta. Solo suenan en carrera.",
         { get = function() return ns.Carrera.Cfg("sonidos") ~= false end, set = function(v) ns.Carrera.Cfg("sonidos", v and true or false) end }),
@@ -132,6 +143,15 @@ O.LIST = {
     opt("Subasta y avisos", "avisoVigilar", "check", "Aviso de vigilados al entrar", "Una línea en el chat si algo vigilado está a su precio.", flag("avisoVigilar")),
 }
 
+-- Las opciones de una de varias: una lista fija o, si dependen de dónde estás (el circuito del mapa), una función
+function O.Choices(o)
+    if type(o.choices) == "function" then
+        local ok, list = pcall(o.choices)
+        return ok and type(list) == "table" and list or {}
+    end
+    return o.choices or {}
+end
+
 function O.Find(id)
     for _, o in ipairs(O.LIST) do if o.id == id then return o end end
 end
@@ -141,7 +161,7 @@ function O.Text(o)
     local v = o.get()
     if o.type == "check" then return v and "Sí" or "No" end
     if o.type == "choice" then
-        for _, c in ipairs(o.choices) do if c[1] == v then return c[2] end end
+        for _, c in ipairs(O.Choices(o)) do if c[1] == v then return c[2] end end
         return tostring(v)
     end
     return tostring(v)
@@ -153,9 +173,9 @@ function O.Step(o, dir)
     local v = o.get()
     if o.type == "check" then o.set(not v)
     elseif o.type == "choice" then
-        local at = 1
-        for k, c in ipairs(o.choices) do if c[1] == v then at = k end end
-        o.set(o.choices[(at - 1 + dir) % #o.choices + 1][1])
+        local list, at = O.Choices(o), 1
+        for k, c in ipairs(list) do if c[1] == v then at = k end end
+        if #list > 0 then o.set(list[(at - 1 + dir) % #list + 1][1]) end
     else
         local n = (tonumber(v) or o.min) + dir * o.step
         if n > o.max then n = o.max elseif n < o.min then n = o.min end
@@ -197,12 +217,13 @@ function O.Register()
                 end
                 St.CreateSlider(category, st, opts, o.tip)
             else
-                local num = type(o.choices[1][1]) == "number"
+                local first = O.Choices(o)[1]
+                local num = first ~= nil and type(first[1]) == "number"
                 local st = St.RegisterProxySetting(category, var, num and St.VarType.Number or St.VarType.String, o.label, o.get(),
                     function() return o.get() end, function(v) o.set(v) end)
                 St.CreateDropdown(category, st, function()
                     local c = St.CreateControlTextContainer()
-                    for _, ch in ipairs(o.choices) do c:Add(ch[1], ch[2]) end
+                    for _, ch in ipairs(O.Choices(o)) do c:Add(ch[1], ch[2]) end
                     return c:GetData()
                 end, o.tip)
             end

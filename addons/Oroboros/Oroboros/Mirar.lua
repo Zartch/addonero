@@ -42,6 +42,7 @@ local function take()
              strata = Minimap:GetFrameStrata(), clamped = Minimap:IsClampedToScreen(),
              clicks = Minimap:IsMouseClickEnabled(), wheel = Minimap:IsMouseWheelEnabled() }
     for i = 1, Minimap:GetNumPoints() do held.points[i] = { Minimap:GetPoint(i) } end
+    if ns.Crumb then ns.Crumb("mirar: mover el minimapa") end
     call("SetAlpha", 0)
     Minimap:SetFrameStrata("TOOLTIP")
     call("SetClampedToScreen", false)
@@ -54,6 +55,7 @@ function Mirar.Restore()
     if not held then return end
     local h = held
     held = nil
+    if ns.Crumb then ns.Crumb("mirar: devolver el minimapa") end
     -- cada paso por separado: si uno falla, los demás se hacen igual. Lo primero, que se vuelva a ver.
     pcall(function() call("SetAlpha", h.alpha) end)
     pcall(function() Minimap:SetFrameStrata(h.strata) end)
@@ -82,6 +84,7 @@ local function place(pixels, east, north)
         end
     end
     local cx, cy = GetCursorPosition()
+    if ns.Crumb then ns.Crumb("mirar: colocar el minimapa") end
     call("ClearAllPoints")
     call("SetPoint", "CENTER", UIParent, "BOTTOMLEFT", cx / scale - sx * k, cy / scale - sy * k)
     if Minimap.UpdateBlips then Minimap:UpdateBlips() end
@@ -161,6 +164,7 @@ end
 
 -- Cada lectura: un fotograma para colocar, otro para que el juego aplique el tamaño y al tercero se pregunta
 local function step()
+    if InCombatLockdown and InCombatLockdown() then Mirar.Abort() return end      -- por si el aviso de combate no llegó
     job.f = job.f + 1
     local s = job.steps[job.i]
     if not s then
@@ -273,6 +277,19 @@ function Mirar.Auto(map, x, y, now)
 end
 
 Mirar._job = function() return job end
+
+-- Una lectura dura varios fotogramas y el combate puede empezar a medias (el bicho que te ve al coger la planta).
+-- En combate el juego puede bloquear que se mueva el minimapa, y se quedaría descolocado. PLAYER_REGEN_DISABLED
+-- llega justo antes del bloqueo: ahí todavía se puede devolver a su sitio, y la lectura se deja para otra vez.
+function Mirar.Abort()
+    if not job and not held then return false end
+    if ns.Crumb then ns.Crumb("mirar: dejar la lectura al entrar en combate") end
+    if frame then frame:Hide() end
+    Mirar.Restore()
+    job = nil
+    return true
+end
+ns.On("PLAYER_REGEN_DISABLED", function() Mirar.Abort() end)
 
 function Mirar.Run()
     if job then ns.Print("Mirar: ya hay una lectura en marcha.") return end

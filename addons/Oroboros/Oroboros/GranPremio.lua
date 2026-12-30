@@ -124,7 +124,25 @@ end
 function GP.Zone(map)
     local d = OroborosDB and OroborosDB.carrera and OroborosDB.carrera[map]
     local z = d and d.zona
-    return z and z.pts and #z.pts >= 3 and z or nil
+    return z and ((z.pts and #z.pts >= 3) or z.item) and z or nil
+end
+
+-- ¿Entra la parada g en la zona z? Una zona es un polígono dibujado (pts) o una sola planta (item: las paradas
+-- que la tienen).
+function GP.InZone(z, g)
+    if not z then return true end
+    if z.item then
+        for _, id in ipairs(g.it or {}) do if id == z.item then return true end end
+        return false
+    end
+    return GP.Inside(z.pts, g.x, g.y)
+end
+
+-- Con una zona de una sola planta puesta: los objetos del juego que la dan ({ [objeto] = true }), o nil.
+-- RutaNodos.lua deja de contar con los demás nodos de cada parada para decidir si toca ir.
+function GP.Focus(map)
+    local z = GP.Zone(map)
+    return z and z.item and z.objs or nil, z and z.item or nil
 end
 
 local function zoneId(map)
@@ -141,6 +159,29 @@ local function stopsIn(map, pts)
     return n
 end
 
+-- Varias zonas por mapa: d.zonas las guarda todas ({ t, pts, start }) y d.zona es una copia de la que está puesta
+-- (nil = el mapa entero, cuya salida se guarda en d.start0 mientras hay una zona puesta).
+local ZONES_MAX = 8
+local function zones(d)
+    if not d.zonas then d.zonas = d.zona and { { t = d.zona.t, pts = d.zona.pts, item = d.zona.item, objs = d.zona.objs } } or {} end     -- la zona única de antes
+    return d.zonas
+end
+local function activate(d, z, forget)        -- forget: la zona puesta se ha borrado, su salida no se guarda
+    local keep = d.start and { x = d.start.x, y = d.start.y } or nil
+    if forget then
+        d.zona = nil
+    elseif d.zona then
+        for _, o in ipairs(zones(d)) do if o.t == d.zona.t then o.start = keep end end
+    else
+        d.start0 = keep
+    end
+    d.zona = z and { t = z.t, pts = z.pts, item = z.item, objs = z.objs } or nil
+    local s = z and z.start or (not z and d.start0) or nil
+    d.start = s and { x = s.x, y = s.y } or nil
+    pcall(ns.Ruta.LapDrop)
+    pcall(ns.Ruta.Tick, true)
+end
+
 -- Guarda la zona (tres puntos o más, con al menos tres paradas dentro). Devuelve las paradas que quedan, o nil y por qué.
 function GP.SetZone(map, pts)
     if OroborosDB.gp then return nil, "con un gran premio en marcha no se cambia la zona" end
@@ -151,20 +192,195 @@ function GP.SetZone(map, pts)
     local copy = {}
     for k, p in ipairs(pts) do copy[k] = { p[1], p[2] } end
     local d = cdb(map)
-    d.zona = { t = time(), pts = copy }
-    if d.start and not GP.Inside(copy, d.start.x, d.start.y) then d.start = nil end     -- la salida quedó fuera: se elegirá otra
-    pcall(ns.Ruta.LapDrop)
-    pcall(ns.Ruta.Tick, true)
-    return n
+    local list = zones(d)
+    if #list >= ZONES_MAX then return nil, ("ya hay %d zonas en este mapa: borra alguna antes"):format(ZONES_MAX) end
+    local t = time()
+    for _, o in ipairs(list) do if o.t >= t then t = o.t + 1 end end       -- la hora es su nombre interno: que no se repita
+    local z = { t = t, pts = copy }
+    -- la salida de ahora vale para la zona nueva si cae dentro; si no, se elegirá otra
+    if d.start and GP.Inside(copy, d.start.x, d.start.y) then z.start = { x = d.start.x, y = d.start.y } end
+    list[#list + 1] = z
+    activate(d, z)
+    return n, #list
 end
 
+-- El nombre de una zona, para enseñarlo
+function GP.ZoneName(z)
+    if not z then return "el mapa entero" end
+    if z.item then return "solo " .. (ns.DB.ItemName(z.item) or ("objeto " .. z.item)) end
+    return "zona dibujada"
+end
+
+-- Una zona de una sola planta: el circuito son las paradas que la tienen. item = el objeto (8846, gromsanguina).
+-- Los objetos del juego que la dan se sacan de lo que ya has recogido en el mapa. Si ya existe, se pone esa.
+function GP.SetPlant(map, item)
+    if OroborosDB.gp then return nil, "con un gran premio en marcha no se cambia la zona" end
+    local r = ns.Ruta.Map(map)
+    if not r then return nil, "este mapa no tiene ruta" end
+    item = tonumber(item)
+    if not item then return nil, "no sé qué planta es" end
+    local d = cdb(map)
+    local list = zones(d)
+    for k, o in ipairs(list) do
+        if o.item == item then activate(d, o) return ns.Ruta.Circuit(map) and #ns.Ruta.Circuit(map).ord or 0, k end
+    end
+    local z = { t = time(), item = item, objs = {} }
+    local n = 0
+    for _, g in ipairs(r.g) do
+        if g.k == "n" and not g.rare and (g.v or 0) > 0 and ns.Ruta.Usable(g) and GP.InZone(z, g) then n = n + 1 end
+    end
+    if n < STOPS_MIN then return nil, ("solo hay %d paradas con esa planta y hacen falta %d"):format(n, STOPS_MIN) end
+    if #list >= ZONES_MAX then return nil, ("ya hay %d zonas en este mapa: borra alguna antes"):format(ZONES_MAX) end
+    for _, p in ipairs(OroborosDB.farm and OroborosDB.farm.picks or {}) do
+        if p.m == map and p.k == "n" and p.id and p.it and p.it[item] then z.objs[p.id] = true end
+    end
+    for _, o in ipairs(list) do if o.t >= z.t then z.t = o.t + 1 end end
+    if d.start then z.start = { x = d.start.x, y = d.start.y } end      -- la salida será la parada del circuito nuevo más cercana
+    list[#list + 1] = z
+    activate(d, z)
+    return n, #list
+end
+
+-- Qué planta ha querido decir: un número, un enlace o parte del nombre de una de las plantas de las paradas del mapa
+function GP.FindPlant(map, text)
+    text = (text or ""):lower()
+    local id = tonumber(text) or tonumber(text:match("item:(%d+)"))
+    if id then return id end
+    local r = ns.Ruta.Map(map)
+    if text == "" or not r then return nil end
+    local seen = {}
+    for _, g in ipairs(r.g) do
+        for _, it in ipairs(g.it or {}) do
+            if not seen[it] then
+                seen[it] = true
+                local name = ns.DB.ItemName(it)
+                if type(name) == "string" and name:lower():find(text, 1, true) then return it end
+            end
+        end
+    end
+    return nil
+end
+
+-- Las plantas (o vetas) del mapa que pueden tener circuito propio: las que están en STOPS_MIN paradas o más.
+-- { { item, name, n = paradas } }, de más a menos paradas. Lo que no es hierba ni mineral (botín suelto que sale
+-- con la planta) no entra, si el juego dice de qué clase es.
+local HERB, ORE = 9, 7
+function GP.Plants(map)
+    local r = ns.Ruta.Map(map)
+    local out, n = {}, {}
+    if not r then return out end
+    for _, g in ipairs(r.g) do
+        if g.k == "n" and not g.rare and (g.v or 0) > 0 and ns.Ruta.Usable(g) then
+            for _, it in ipairs(g.it or {}) do n[it] = (n[it] or 0) + 1 end
+        end
+    end
+    local fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    for it, k in pairs(n) do
+        local good = k >= STOPS_MIN
+        if good and fn then
+            local ok, _, _, _, _, _, class, sub = pcall(fn, it)
+            if ok and class ~= nil and not (class == 7 and (sub == HERB or sub == ORE)) then good = false end
+        end
+        if good then out[#out + 1] = { item = it, name = ns.DB.ItemName(it) or ("objeto " .. it), n = k } end
+    end
+    table.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.item < b.item end)
+    return out
+end
+
+-- Los circuitos que se pueden poner en un mapa, para elegir en las opciones: { { clave, texto } }. Claves: "0" el
+-- mapa entero, "p<objeto>" solo una planta, "z<hora>" una zona dibujada.
+function GP.Choices(map)
+    local out = { { "0", "El mapa entero" } }
+    if not map then return out end
+    for _, p in ipairs(GP.Plants(map)) do out[#out + 1] = { "p" .. p.item, ("Solo %s (%d)"):format(p.name, p.n) } end
+    local k = 0
+    for _, z in ipairs((GP.Zones(map))) do
+        if z.pts then k = k + 1; out[#out + 1] = { "z" .. z.t, "Zona dibujada " .. k } end
+    end
+    return out
+end
+
+function GP.Choice(map)
+    local z = map and GP.Zone(map)
+    if not z then return "0" end
+    return z.item and ("p" .. z.item) or ("z" .. z.t)
+end
+
+-- Pone el circuito de esa clave. Devuelve las paradas que quedan, o nil y por qué.
+function GP.Choose(map, key)
+    if not map then return nil, "no sé en qué mapa estás" end
+    key = tostring(key or "0")
+    if key:sub(1, 1) == "p" then return GP.SetPlant(map, tonumber(key:sub(2))) end
+    if key:sub(1, 1) == "z" then
+        for k, z in ipairs((GP.Zones(map))) do
+            if tostring(z.t) == key:sub(2) then return GP.UseZone(map, k) end
+        end
+        return nil, "esa zona ya no existe"
+    end
+    if not GP.Zone(map) then return 0 end
+    return GP.UseZone(map, 0)
+end
+
+-- Para comparar circuitos del mismo mapa (el mapa entero, cada zona, cada planta): lo que rinden los grandes
+-- premios enteros de cada uno. { { k = número de zona (0 = mapa entero), name, gps, laps, n, c, secs,
+-- gph = cobre por hora, lap = segundos por vuelta, on = es la puesta } }, solo los que tienen alguno corrido.
+function GP.Compare(map)
+    local d = OroborosDB and OroborosDB.carrera and OroborosDB.carrera[map]
+    if not d then return {} end
+    local list, on = GP.Zones(map)
+    local rows, by = {}, {}
+    local function row(k, z)
+        local o = { k = k, name = GP.ZoneName(z), gps = 0, laps = 0, n = 0, c = 0, secs = 0, on = k == on }
+        by[z and z.t or 0] = o
+        rows[#rows + 1] = o
+    end
+    row(0, nil)
+    for k, z in ipairs(list) do row(k, z) end
+    for _, e in ipairs(d.gps or {}) do
+        local o = by[e.z or 0]
+        if o and not e.ab then
+            o.gps, o.laps, o.n, o.c, o.secs = o.gps + 1, o.laps + #e.laps, o.n + (e.n or 0), o.c + (e.c or 0), o.secs + (e.secs or 0)
+        end
+    end
+    local out = {}
+    for _, o in ipairs(rows) do
+        if o.gps > 0 and o.secs > 0 then
+            o.gph, o.lap = o.c / o.secs * 3600, o.secs / o.laps
+            out[#out + 1] = o
+        end
+    end
+    return out
+end
+
+-- Las zonas guardadas de un mapa y cuál está puesta (0 = el mapa entero)
+function GP.Zones(map)
+    local d = OroborosDB and OroborosDB.carrera and OroborosDB.carrera[map]
+    if not d then return {}, 0 end
+    local list, on = zones(d), 0
+    for k, o in ipairs(list) do if d.zona and o.t == d.zona.t then on = k end end
+    return list, on
+end
+
+-- Pone la zona k de la lista (0 o nil: el mapa entero). Cada una recuerda su salida y tiene sus récords.
+function GP.UseZone(map, k)
+    if OroborosDB.gp then return nil, "con un gran premio en marcha no se cambia la zona" end
+    local d = OroborosDB.carrera and OroborosDB.carrera[map]
+    if not d then return nil, "este mapa no tiene zonas" end
+    k = tonumber(k) or 0
+    local z = zones(d)[k]
+    if k ~= 0 and not z then return nil, ("no hay zona %d aquí"):format(k) end
+    activate(d, z)
+    return k
+end
+
+-- Borra la zona puesta: el circuito vuelve a ser el mapa entero
 function GP.ClearZone(map)
     if OroborosDB.gp then return false end
     local d = OroborosDB.carrera and OroborosDB.carrera[map]
     if not d or not d.zona then return false end
-    d.zona = nil
-    pcall(ns.Ruta.LapDrop)
-    pcall(ns.Ruta.Tick, true)
+    local list = zones(d)
+    for k = #list, 1, -1 do if list[k].t == d.zona.t then table.remove(list, k) end end
+    activate(d, nil, true)
     return true
 end
 
@@ -641,7 +857,8 @@ function GP.Text(map)
     local out = {}
     local z, si = GP.Zone(map), GP.StartStop(map)
     out[#out + 1] = ("%s  %s · %s"):format(H("accent", "CIRCUITO"),
-        z and ("zona dibujada, %d paradas"):format(c and #c.ord or 0) or ("el mapa entero, %d paradas"):format(c and #c.ord or 0),
+        z and ("%s, %d paradas%s"):format(GP.ZoneName(z), c and #c.ord or 0,
+            #(d and d.zonas or {}) > 1 and (" (la %d de %d)"):format(select(2, GP.Zones(map)), #d.zonas) or "") or ("el mapa entero, %d paradas"):format(c and #c.ord or 0),
         si and ("salida en la parada %d"):format(si) or "sin salida todavía (se fija al abrir el primero)")
     local g = GP.Current(map)
     if g then out[#out + 1] = H("good", GP.Line() or "") end
@@ -672,6 +889,19 @@ function GP.Text(map)
         local m = GP.Medals(map, N)
         if m.oro + m.plata + m.bronce > 0 then
             out[#out] = out[#out] .. H("muted", ("  · medallas: %d oro, %d plata, %d bronce"):format(m.oro, m.plata, m.bronce))
+        end
+    end
+    -- comparativa: lo que rinde cada circuito de este mapa (mapa entero, zonas, una sola planta)
+    local cmp = GP.Compare(map)
+    if #cmp > 1 then
+        local top = 1
+        for k = 2, #cmp do if cmp[k].gph > cmp[top].gph then top = k end end
+        out[#out + 1] = ""
+        out[#out + 1] = H("accent", "COMPARATIVA") .. H("muted", "  grandes premios enteros de cada circuito de este mapa")
+        for k, o in ipairs(cmp) do
+            out[#out + 1] = ("   %s  %s por hora · %s por vuelta · %s plantas por vuelta  %s"):format(H(k == top and "good" or "value", o.name),
+                oro(o.gph), clock(o.lap), (("%.1f"):format(o.n / o.laps):gsub("%.", ",")),
+                H("muted", ("%d GP%s"):format(o.gps, o.on and " · puesto" or "")))
         end
     end
     -- sectores: la media por vuelta de cada tercio del circuito
@@ -730,8 +960,40 @@ function GP.Command(rest)
         ns.Print(map and GP.ClearZone(map) and "Zona de carrera borrada: el circuito vuelve a ser el mapa entero."
             or "No hay zona de carrera que borrar aquí (o hay un gran premio en marcha).")
         pcall(ns.Ruta._drawMap)
+    elseif rest == "zona lista" then
+        local list, on = GP.Zones(map)
+        if #list == 0 then ns.Print("Zonas de carrera: ninguna en este mapa. /oro gp zona dibuja una en el mapa grande.") return end
+        ns.Print(("Zonas de carrera de este mapa: %d. Puesta: %s. /oro gp zona <n> la cambia; /oro gp zona 0, el mapa entero."):format(
+            #list, on == 0 and "el mapa entero" or ("la %d"):format(on)))
+        for k, z in ipairs(list) do
+            ns.Print(z.item and ("   %d%s · %s"):format(k, k == on and " (puesta)" or "", GP.ZoneName(z))
+                or ("   %d%s · dibujada el %s · %d esquinas · %d paradas dentro"):format(k, k == on and " (puesta)" or "",
+                    date("%d/%m %H:%M", z.t), #z.pts, stopsIn(map, z.pts)))
+        end
+        for _, o in ipairs(GP.Compare(map)) do
+            ns.Print(("   %s: %s por hora · %s por vuelta · %d %s"):format(o.name, oro(o.gph), clock(o.lap), o.gps,
+                o.gps == 1 and "gran premio" or "grandes premios"))
+        end
+    elseif rest:match("^planta") or rest:match("^solo") then
+        GP.draw = nil
+        local what = rest:gsub("^%a+%s*", "")
+        local item = map and GP.FindPlant(map, what)
+        if not item then
+            ns.Print("uso: /oro gp planta <nombre, número o enlace>. El circuito pasa a ser solo las paradas con esa planta (por ejemplo, /oro gp planta gromsanguina). /oro gp zona 0 vuelve al mapa entero.")
+            return
+        end
+        local n, k = GP.SetPlant(map, item)
+        ns.Print(n and ("Circuito de %s: %d paradas (zona %d). Lo demás que cojas de paso también cuenta. Tiene su salida y sus récords; /oro gp zona lista los compara."):format(
+            GP.ZoneName(GP.Zone(map)), n, k) or ("Circuito de una planta: %s."):format(k))
+        pcall(ns.Ruta._drawMap)
+    elseif rest:match("^zona %d+$") then
+        GP.draw = nil
+        local k, why = GP.UseZone(map, rest:match("%d+"))
+        ns.Print(not k and ("Zona de carrera: %s."):format(why) or k == 0 and "Zona de carrera: el circuito es el mapa entero."
+            or ("Zona de carrera %d puesta: el circuito son sus paradas, con su salida y sus récords."):format(k))
+        pcall(ns.Ruta._drawMap)
     elseif rest:match("^lista") then GP.List(map, rest:match("detalle") and true or false)
     elseif rest == "" and OroborosDB.gp then ns.Print(GP.Line() .. ". /oro gp parar lo deja.")
     elseif rest == "" or tonumber(rest) then GP.Start(tonumber(rest))
-    else ns.Print("uso: /oro gp [vueltas] (abre un gran premio) · parar · salida (aquí) · zona (dibujarla) · zona fin · zona borrar · lista · lista detalle") end
+    else ns.Print("uso: /oro gp [vueltas] (abre un gran premio) · parar · salida (aquí) · zona (dibujar una nueva) · zona fin · zona lista · zona <n> (ponerla; 0, el mapa entero) · zona borrar · planta <nombre> (circuito de una sola planta) · lista · lista detalle") end
 end

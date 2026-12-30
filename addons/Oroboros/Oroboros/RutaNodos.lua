@@ -53,12 +53,12 @@ function N.Nodes(map, i)
     if g.ndc and g.ndn == #(g.pts or {}) then return g.ndc, g end
     local out = {}
     if g.nd then
-        for k, n in ipairs(g.nd) do out[k] = { v = n.v or 0, id = n.id or {}, pts = n.pts or { { g.x, g.y } }, lk = n.lk } end
+        for k, n in ipairs(g.nd) do out[k] = { v = n.v or 0, id = n.id or {}, pts = n.pts or { { g.x, g.y } }, lk = n.lk, oc = n.oc or g.oc } end
     else
         local pts = {}
         for _, s in ipairs(g.pts or {}) do pts[#pts + 1] = { s[1], s[2] } end
         if #pts == 0 then pts[1] = { g.x, g.y } end
-        out[1] = { v = (g.v or 0) / math.max(1, g.n or 1), id = {}, pts = pts }
+        out[1] = { v = (g.v or 0) / math.max(1, g.n or 1), id = {}, pts = pts, oc = g.oc }
     end
     g.ndc, g.ndn = out, #(g.pts or {})
     return out, g
@@ -124,6 +124,8 @@ local function nobs(map, i, k, n, g, t, what, sib)
     local s = nst[map][id]
     local lo, hi = Ruta.Bounds(map, g)
     N.ver = N.ver + 1
+    -- para la ocupación en vivo de la capa (los enlazados no: verlos vacíos no dice nada)
+    if ns.RutaCapa and not n.lk then pcall(ns.RutaCapa.Look, map, id, t, what == "mine" or what == "here") end
     if what == "mine" or what == "taken" then
         nst[map][id] = { k = what == "mine" and "mine" or "gone", a = t, n = s and s.n or nil, o = what == "taken" or nil,
             seen = what == "taken" and t or nil }
@@ -207,6 +209,16 @@ function N.At(map, i, x, y, id)
     return best
 end
 
+-- Con un circuito de una sola planta (GranPremio.lua), ¿es este nodo de otra? Entonces no decide si toca ir a la
+-- parada ni cuánto promete: se coge de paso si está. Un nodo sin objetos conocidos cuenta como de la planta.
+local function minor(map, n)
+    local objs = ns.GP and ns.GP.Focus and ns.GP.Focus(map)
+    if not objs or not next(objs) or #n.id == 0 then return false end
+    for _, id in ipairs(n.id) do if objs[id] then return false end end
+    return true
+end
+N._minor = minor
+
 -- Entre qué dos horas vuelve a haber algo en un nodo: w0, w1; nil si no se sabe nada
 local function window(map, i, k, n, g, now)
     local s = state(map, i, k, n)
@@ -242,10 +254,12 @@ function N.Window(map, i)
     local now, multi = time(), N.Multi(map, i)
     local b0, b1, bs, unknown
     for k, n in ipairs(nodes) do
-        local w0, w1, s, here = window(map, i, k, n, g, now)
-        if here then return true, w0, w1, s end
-        if not w0 then unknown = true
-        elseif not b0 or w0 + w1 < b0 + b1 then b0, b1, bs = w0, w1, s end
+        if not minor(map, n) then
+            local w0, w1, s, here = window(map, i, k, n, g, now)
+            if here then return true, w0, w1, s end
+            if not w0 then unknown = true
+            elseif not b0 or w0 + w1 < b0 + b1 then b0, b1, bs = w0, w1, s end
+        end
     end
     if not multi then return false end
     if unknown then return true end
@@ -260,10 +274,12 @@ function N.Prob(map, i, at)
     local sum, tot, any = 0, 0, false
     for k, n in ipairs(nodes) do
         local w0, w1, _, here = window(map, i, k, n, g, now)
-        local p = UNSEEN
+        -- oc (ocupación medida): pasada la reaparición, el nodo tiene planta solo esa parte de las veces
+        local p = n.oc or UNSEEN
         if here then p, any = 1, true
-        elseif w0 then p = at >= w1 and 1 or at <= w0 and 0 or (at - w0) / (w1 - w0) end
+        elseif w0 then p = (at >= w1 and 1 or at <= w0 and 0 or (at - w0) / (w1 - w0)) * (n.oc or 1) end
         local v = math.max(1, n.v) * (sel and N.Dear(map, n) and not here and SEL_CUT or 1)
+        if minor(map, n) then v = 0 end
         sum, tot = sum + v * p, tot + v
     end
     if not multi and not any then return nil end

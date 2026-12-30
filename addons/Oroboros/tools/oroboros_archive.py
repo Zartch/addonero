@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS farm_obs (           -- lo que se ve en cada punto de
     id INTEGER,                 -- la planta del nodo, si se sabe
     o INTEGER,                  -- 1 si fue durante una observación (/oro ruta observar)
     PRIMARY KEY (market_id, char, t, x, y, s)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS farm_paths (         -- camino real a pie entre dos paradas, medido con PathLab (RutaMedir.lua, 29/12)
+    market_id INTEGER, map INTEGER, ax REAL, ay REAL, bx REAL, by REAL,   -- los dos extremos, de 0 a 1 dentro del mapa
+    yards INTEGER,              -- yardas del camino; -1 si PathLab no encuentra camino a pie
+    pts TEXT,                   -- JSON [[x, y], …]: unos pocos puntos intermedios del camino
+    t INTEGER,
+    PRIMARY KEY (market_id, map, ax, ay, bx, by)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS carrera_laps (       -- vueltas de los circuitos (Carrera.lua, fase 14): para el mapa por tramos
     market_id INTEGER, map INTEGER, t INTEGER, secs INTEGER, stops INTEGER, n INTEGER, copper INTEGER, dry INTEGER,
     full INTEGER,               -- 1 si vuelve a la salida (la que puntúa)
@@ -606,6 +612,14 @@ def append_farm(con, db, market):
         con.execute("INSERT OR REPLACE INTO farm_obs (market_id, char, t, map, x, y, s, w, id, o) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (mid, p.get("c") or "?", int(p["t"]), int(p["m"]), round(float(p["x"]), 4), round(float(p["y"]), 4),
                      str(p["s"]), str(p.get("w") or ""), int(p.get("id") or 0), 1 if p.get("o") else 0))
+    for p in _as_dict(farm.get("paths")).values():      # tramos medidos con PathLab: el último de cada pareja manda
+        if not isinstance(p, dict) or not p.get("m") or any(p.get(k) is None for k in ("ax", "ay", "bx", "by", "yd")):
+            continue
+        flat = [float(v) for _, v in sorted(_as_dict(p.get("p")).items(), key=lambda kv: int(kv[0]))]
+        con.execute("INSERT OR REPLACE INTO farm_paths (market_id, map, ax, ay, bx, by, yards, pts, t) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (mid, int(p["m"]), round(float(p["ax"]), 4), round(float(p["ay"]), 4), round(float(p["bx"]), 4),
+                     round(float(p["by"]), 4), int(p["yd"]), json.dumps([[flat[k], flat[k + 1]] for k in range(0, len(flat) - 1, 2)]),
+                     int(p.get("t") or 0)))
     sizes = {str(k): v for k, v in _as_dict(farm.get("mapSize")).items() if isinstance(v, dict)}
     if sizes:                                           # tamaño de cada mapa en yardas: se suman los nuevos
         row = con.execute("SELECT value FROM meta WHERE key = 'farm_mapsize'").fetchone()

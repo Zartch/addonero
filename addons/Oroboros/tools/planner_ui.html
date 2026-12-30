@@ -1303,13 +1303,13 @@ async function renderVaciadas() {
 }
 
 // ---- Mapas de farmeo: editor de grupos y rutas (solo con el panel; tools/oroboros_mapas.py) ----
-let mpMap = null, mpData = null, mpList = null, mpTool = "sel", mpSel = [], mpPts = [], mpView = null, mpGM = false, mpTramos = false, mpMsg = "";
+let mpMap = null, mpData = null, mpList = null, mpTool = "sel", mpSel = [], mpPts = [], mpView = null, mpGM = false, mpTramos = false, mpMsg = "", mpPlant = null, mpSuelo = true;
 const MP_TOOLS = [["sel", "Mirar", "Clic en un grupo para ver sus datos. Arrastra para mover el mapa y usa la rueda para acercar."],
   ["unir", "Unir", "Clic en los grupos que son el mismo sitio y pulsa «Unir»."],
   ["enlazar", "Enlazar", "Nodos de la misma planta que comparten reaparición aunque estén lejos (sale en uno o en otro, nunca en los dos): clic en sus grupos y pulsa «Enlazar». Llevarán un solo contador en el juego."],
   ["partir", "Partir", "Clic en el grupo y luego en dos o más puntos del mapa: cada recogida irá al punto que le quede más cerca."],
   ["mover", "Mover", "Clic en el grupo y luego en el punto donde quieres la parada."],
-  ["quitar", "Quitar", "Clic en un grupo para sacarlo de la ruta."],
+  ["quitar", "Activar / quitar", "Clic en una parada para sacarla de la ruta; otro clic en una quitada (gris, con ×) la devuelve. Con la vuelta de una planta elegida, el clic la quita o la devuelve solo en esa vuelta."],
   ["orden", "Orden", "Clic en los grupos en el orden de la vuelta. Lo que no toques se mete donde menos desvía."],
   ["zona", "Zona prohibida", "Clic en las esquinas de la zona por la que no se pasa (mínimo tres) y pulsa «Cerrar zona»."],
   ["bajada", "Bajada", "Un cortado que se baja pero no se sube: clic a lo largo del borde (mínimo dos puntos) y pulsa «Guardar la bajada». Las flechas señalan hacia dónde se puede cruzar; si salen al revés, pulsa «invertir» en la lista."],
@@ -1343,7 +1343,7 @@ async function apiPost(path, body) {
 function mpEdits() {
   const e = mpData.edits || {};
   return { ops: (e.ops || []).slice(), orden: (e.orden || []).slice(), zonas: (e.zonas || []).slice(), bajadas: (e.bajadas || []).slice(), ajuste: !!e.ajuste,
-    obs: (e.obs || []).slice(), params: Object.assign({}, e.params || {}) };
+    obs: (e.obs || []).slice(), params: Object.assign({}, e.params || {}), plantas: JSON.parse(JSON.stringify(e.plantas || {})) };
 }
 async function mpSave(e, msg) {
   try {
@@ -1376,6 +1376,13 @@ function mpLearn(D) {
   if (P.state === "medido") h += P.use ? `Reaparición <b>medida</b> con ${P.n} observaciones: de ${mpDur(P.lo)} a ${mpDur(P.hi)}. Acierta más que la supuesta (${P.score} frente a ${P.score_def}; menos es mejor).`
     : `${P.n} observaciones, pero lo medido no acierta más que la horquilla supuesta: se queda la de antes.`;
   else h += `<b>Aprendiendo</b>: ${P.n || 0} observaciones con hora de recogida conocida; faltan ${P.need === undefined ? 30 : P.need} para medir la reaparición. Salen de la lectura del minimapa y de <code>/oro ruta observar</code>.`;
+  const O = P.occ;
+  if (O && O.state === "medido") {
+    const nm = {}; D.groups.forEach(g => (g.nodes || []).forEach(n => { if (n.ids && n.ids.length === 1 && g.items[0] && (g.nodes.length === 1 || !nm[n.ids[0]])) nm[n.ids[0]] = (g.nodes.length === 1 ? g.items[0].name : nm[n.ids[0]]); }));
+    h += `<br><b>Ocupación</b>: pasada la reaparición (de ${mpDur(O.lo)} a ${mpDur(O.hi)}), un sitio tiene planta el <b>${Math.round(O.occ * 100)} %</b> de las veces (${O.n} observaciones). ${O.use ? `Acierta más que darlo por lleno (${O.score} frente a ${O.score_def}) y es lo que usa la ruta.` : "No acierta más que darlo por lleno: no se usa."}`
+      + ((O.hours || []).length > 1 ? ` Por franja: ${O.hours.map(x => `${x.h}–${x.h + 3} h <b>${Math.round(x.occ * 100)} %</b>`).join(" · ")} (depende de cuánta gente haya; en el juego, <code>/oro capa</code> dice lo que se ve ahora en cada capa).` : "")
+      + ` Vivas a la vez: ${O.alive.filter(a => a.id).map(a => `${nm[a.id] || "planta " + a.id} ~${String(a.alive).replace(".", ",")} en ${a.nodes} sitios`).join(" · ")}.`;
+  } else if (O) h += `<br>Ocupación: aprendiendo (faltan ${O.need} observaciones tardías).`;
   if (D.sweep && D.sweep.yards) h += `<br>Barrido: pasando por el punto desde el que se ve cada parada, la vuelta son ${fmtN(D.sweep.yards)} yardas, unos ${mpDur(D.sweep.secs)}.`;
   h += "</p>";
   if ((D.links || []).length) h += `<ul class="why">${D.links.map(l => `<li>Enlace de ${l.pts.length} nodos${l.manual ? " (a mano)" : ""}${l.pairs.length ? `: vistos juntos ${l.pairs.map(p => p.n).join(", ")} vueltas, nunca con planta a la vez` : ""}</li>`).join("")}</ul>`;
@@ -1486,15 +1493,35 @@ function mpTramosHtml(D) {
     `<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${mpTramoCol(r, T)}"></span> ${pos[r.i] === null || pos[r.i] === undefined ? "—" : pos[r.i] + 1}${r.i === T.mal ? ' <span class="pill warn">sector maldito</span>' : ""}</td><td class="n">${r.v}</td><td class="n">${r.dry}</td><td class="n">${r.avg.toFixed(1).replace(".", ",")}</td><td class="n">${money(Math.round(r.c / r.v))}</td></tr>`).join("")}</tbody></table></div>`;
   return h;
 }
+// Grandes premios (GranPremio.lua): récords por número de vueltas, sectores y lo corrido por días
+function mpGpsHtml(D) {
+  const G = D.gps, clk = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+  if (!G || !G.n) return `<h3>Grandes premios</h3><p class="sub">Aún no hay grandes premios de este mapa en el archivo (<code>/oro gp 3</code> en el juego). Llegan con el siguiente <code>/reload</code>.</p>`;
+  const zn = z => z ? `zona ${z}` : "mapa entero", dec = v => v.toFixed(1).replace(".", ",");
+  let h = `<h3>Grandes premios</h3><p class="sub">${G.n} ${G.n === 1 ? "corrido" : "corridos"}. El récord de cada número de vueltas va por oro y solo se compara dentro de la misma zona.</p>`;
+  h += `<div class="tablewrap"><table><thead><tr><th>Récord</th><th>Circuito</th><th class="n">Plantas</th><th class="n">Oro</th><th class="n">Tiempo</th><th class="n">Oro/vuelta</th><th class="n">Corridos</th></tr></thead><tbody>${G.records.map(r =>
+    `<tr><td>${r.N} ${r.N === 1 ? "vuelta" : "vueltas"}</td><td>${zn(r.z)}</td><td class="n">${r.best.n}</td><td class="n">${money(r.best.c)}</td><td class="n">${clk(r.best.secs)}</td><td class="n">${money(Math.round(r.best.c / (r.N || 1)))}</td><td class="n">${r.runs}</td></tr>`).join("")}</tbody></table></div>`;
+  G.sectors.forEach(s => {
+    h += `<p class="sub">Sectores, ${zn(s.z)} (media por vuelta en ${s.laps} ${s.laps === 1 ? "vuelta" : "vueltas"}): ${s.rows.map((x, k) => `<b>S${k + 1}</b> ${dec(x.n)} plantas · ${money(x.c)} · ${clk(x.secs)}`).join(" &nbsp;|&nbsp; ")}</p>`;
+  });
+  h += `<div class="tablewrap"><table><thead><tr><th>Día</th><th>Gran premio</th><th>Circuito</th><th class="n">Plantas</th><th class="n">Oro</th><th class="n">Tiempo</th><th>Plantas por vuelta</th></tr></thead><tbody>${G.days.map(d =>
+    `<tr><td><b>${d.day}</b></td><td>${d.gps.length} GP · ${d.laps} ${d.laps === 1 ? "vuelta" : "vueltas"}</td><td></td><td class="n"><b>${d.n}</b></td><td class="n"><b>${money(d.c)}</b></td><td class="n"><b>${clk(d.secs)}</b></td><td></td></tr>` +
+    d.gps.map(g => `<tr><td></td><td>${new Date(g.t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})} · ${g.ab ? `<span class="pill warn">abandonado ${g.laps.length}/${g.N}</span>` : `${g.N} ${g.N === 1 ? "vuelta" : "vueltas"}`}${g.rec ? ' <span class="pill good">récord</span>' : ""}</td><td>${zn(g.z)}</td><td class="n">${g.n}</td><td class="n">${money(g.c)}</td><td class="n">${clk(g.secs)}</td><td>${g.laps.map((l, k) => k === g.best ? `<b>${l.n}</b>` : l.n).join(" · ")}</td></tr>`).join("")).join("")}</tbody></table></div>`;
+  return h;
+}
+const mpPlantOf = D => (D.plants || []).find(p => p.item === mpPlant) || null;
+const mpNear = (list, ref) => { let best = -1, bd = 0.02; (list || []).forEach((p, k) => { const d = Math.hypot(p[0] - ref[0], p[1] - ref[1]); if (d < bd) { bd = d; best = k; } }); return best; };
 function mpSvg() {
   const D = mpData, W = D.w, H = D.h, V = mpView, u = V.w / 900;
   const X = g => g.x * W, Y = g => g.y * H;
   const byI = {}; D.groups.forEach(g => byI[g.i] = g);
   const TR = mpTramos && D.tramos ? D.tramos : null, trBy = {};
+  const PL = mpPlantOf(D);
   if (TR) TR.rows.forEach(r => trBy[r.i] = r);
   let s = `<rect x="0" y="0" width="${W}" height="${H}" fill="#14120f" stroke="#3a3631" stroke-width="${2 * u}"/>`;
   const B = mpBox || D.caja || [0, 0, 1, 1];
   if (D.fondo) s += `<image id="mp-img" href="/api/mapas/${D.map}/fondo?v=${D.fondo_v}" x="${B[0] * W}" y="${B[1] * H}" width="${B[2] * W}" height="${B[3] * H}" preserveAspectRatio="none" opacity="${mpTool === "fondo" ? ".6" : ".85"}"/>`;
+  if (D.suelo && mpSuelo) s += `<image href="/api/mapas/${D.map}/suelo?v=${D.suelo}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" style="image-rendering:pixelated;pointer-events:none"/>`;
   for (let k = 1; k < 10; k++) s += `<line x1="${W * k / 10}" y1="0" x2="${W * k / 10}" y2="${H}" stroke="#ffffff" stroke-opacity=".05" stroke-width="${u}"/><line x1="0" y1="${H * k / 10}" x2="${W}" y2="${H * k / 10}" stroke="#ffffff" stroke-opacity=".05" stroke-width="${u}"/>`;
   (D.edits.zonas || []).forEach(z => { s += `<polygon points="${z.map(p => `${p[0] * W},${p[1] * H}`).join(" ")}" fill="rgba(255,75,58,.16)" stroke="#ff4b3a" stroke-width="${1.5 * u}" stroke-dasharray="${6 * u} ${4 * u}"/>`; });
   // las bajadas: la línea del cortado y, en cada tramo, una flecha hacia el lado al que se puede cruzar
@@ -1506,7 +1533,14 @@ function mpSvg() {
     if (!a || !b) continue;
     const pts = [[X(a), Y(a)]].concat((D.via[k] || []).map(p => [p[0] * W, p[1] * H]), [[X(b), Y(b)]]);
     const second = D.lap.nA < n && k >= D.lap.nA - 1;       // los tramos del segundo circuito, con su ida y su vuelta
-    s += `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="${second ? "#4a8cff" : "#ffd100"}" stroke-opacity=".75" stroke-width="${1.6 * u}"/>`;
+    s += `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="${second ? "#4a8cff" : "#ffd100"}" stroke-opacity="${PL ? ".2" : ".75"}" stroke-width="${1.6 * u}"/>`;
+  }
+  // la vuelta de una sola planta, en verde, por encima de la entera
+  if (PL) for (let k = 0, m = PL.seq.length; k < m && m > 1; k++) {
+    const a = byI[PL.seq[k]], b = byI[PL.seq[(k + 1) % m]];
+    if (!a || !b) continue;
+    const pts = [[X(a), Y(a)]].concat((PL.via[k] || []).map(p => [p[0] * W, p[1] * H]), [[X(b), Y(b)]]);
+    s += `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="#3ddc84" stroke-opacity=".9" stroke-width="${2.2 * u}"/>`;
   }
   (D.links || []).forEach(l => l.pts.slice(1).forEach(p => { s += `<line x1="${l.pts[0][0] * W}" y1="${l.pts[0][1] * H}" x2="${p[0] * W}" y2="${p[1] * H}" stroke="#4fe0ff" stroke-width="${1.4 * u}" stroke-dasharray="${5 * u} ${4 * u}"><title>Nodos enlazados: un solo contador</title></line>`; }));
   D.groups.forEach(g => {
@@ -1516,13 +1550,14 @@ function mpSvg() {
     }
     const sel = mpSel.indexOf(g.i);
     (g.nodes || []).forEach(n => { if (n.pts.length > 1) n.pts.slice(1).forEach(p => { s += `<line x1="${n.pts[0][0] * W}" y1="${n.pts[0][1] * H}" x2="${p[0] * W}" y2="${p[1] * H}" stroke="#ffffff" stroke-opacity=".45" stroke-width="${0.8 * u}"/>`; }); });
-    const col = g.off ? "#6b635a" : g.rare ? "#b56bff" : g.kind === "k" ? "#ff9d2a" : g.pos === null || g.pos === undefined ? "#a89a6a" : TR && trBy[g.i] ? mpTramoCol(trBy[g.i], TR) : g.b ? "#4a8cff" : "#ffd100";
+    const pp = PL ? PL.seq.indexOf(g.i) : -1, poff = !!PL && PL.off.includes(g.i), dim = PL && pp < 0 && !poff;
+    const col = pp >= 0 ? "#3ddc84" : poff ? "#2c7a52" : g.off ? "#6b635a" : g.rare ? "#b56bff" : g.kind === "k" ? "#ff9d2a" : g.pos === null || g.pos === undefined ? "#a89a6a" : TR && trBy[g.i] ? mpTramoCol(trBy[g.i], TR) : g.b ? "#4a8cff" : "#ffd100";
     if (TR && TR.mal === g.i) s += `<circle cx="${X(g)}" cy="${Y(g)}" r="${11 * u}" fill="none" stroke="#ff4b3a" stroke-width="${2 * u}" stroke-dasharray="${3 * u} ${2 * u}"><title>Sector maldito</title></circle>`;
     (g.mem || []).forEach(m => { s += `<line x1="${m[0] * W}" y1="${m[1] * H}" x2="${X(g)}" y2="${Y(g)}" stroke="${col}" stroke-opacity=".18" stroke-width="${0.7 * u}"/>`; });
     (g.mem || []).forEach(m => { s += `<circle cx="${m[0] * W}" cy="${m[1] * H}" r="${1.8 * u}" fill="${mpHue(m[2])}"/>`; });
     s += `<circle cx="${X(g)}" cy="${Y(g)}" r="${Math.max(g.rad, 6 * u)}" fill="${col}" fill-opacity=".10" stroke="${col}" stroke-opacity=".5" stroke-width="${u}"/>`;
-    s += `<circle data-g="${g.i}" cx="${X(g)}" cy="${Y(g)}" r="${6 * u}" fill="${col}" stroke="${sel >= 0 ? "#ffffff" : "#000"}" stroke-width="${(sel >= 0 ? 2.4 : 1) * u}" style="cursor:pointer"><title>${esc(g.items.map(i => i.name).join(", "))}${g.off ? " · quitado" : ""}</title></circle>`;
-    const tag = mpTool === "orden" && sel >= 0 ? "→" + (sel + 1) : g.off ? "×" : g.pos !== null && g.pos !== undefined ? String(g.pos + 1) : "";
+    s += `<circle data-g="${g.i}" cx="${X(g)}" cy="${Y(g)}" r="${6 * u}" opacity="${dim ? ".35" : "1"}" fill="${poff ? "none" : col}" stroke="${sel >= 0 ? "#ffffff" : poff ? col : "#000"}" stroke-width="${(sel >= 0 ? 2.4 : 1) * u}" style="cursor:pointer"><title>${esc(g.items.map(i => i.name).join(", "))}${g.off ? " · quitado" : ""}</title></circle>`;
+    const tag = mpTool === "orden" && sel >= 0 ? "→" + (sel + 1) : PL ? (pp >= 0 ? String(pp + 1) : poff ? "×" : "") : g.off ? "×" : g.pos !== null && g.pos !== undefined ? String(g.pos + 1) : "";
     if (tag) s += `<text x="${X(g)}" y="${Y(g) - 9 * u}" text-anchor="middle" font-size="${11 * u}" fill="${mpTool === "orden" && sel >= 0 ? "#ffffff" : col}" style="pointer-events:none;paint-order:stroke;stroke:#000;stroke-width:${2.5 * u}px">${tag}</text>`;
   });
   if (mpPts.length > 1 && mpTool === "bajada") s += mpBajada(mpPts, W, H, u, "#ffffff");
@@ -1536,15 +1571,18 @@ function mpSide() {
   const D = mpData, L = D.lap, P = L.plan || {}, byI = {};
   D.groups.forEach(g => byI[g.i] = g);
   const gold = c => money(c);
-  let h = `<h3>La vuelta</h3><p class="sub">${L.n} paradas · ${fmtN(L.yards)} yardas · unos <b>${mpDur(L.secs)}</b>${L.resp ? ` · las plantas vuelven en ~${mpDur(L.resp)}` : ""}<br>Si todo sale: ${gold(L.gph)} por hora (a ${D.speed} yardas/s y ${D.handle} s por parada; es una previsión, no una medida).</p>`;
+  let h = `<h3>La vuelta</h3><p class="sub">${L.n} paradas · ${fmtN(L.yards)} yardas · unos <b>${mpDur(L.secs)}</b>${L.resp ? ` · las plantas vuelven en ~${mpDur(L.resp)}` : ""}<br>${L.plants != null ? `Lo normal: unas <b>${String(L.plants).replace(".", ",")} plantas por vuelta</b> de ${L.nodes} sitios (las plantas saltan de sitio) · ${gold(L.gph)} por hora` : `Si todo sale: ${gold(L.gph)} por hora`} (a ${D.speed} yardas/s y ${D.handle} s por parada; es una previsión, no una medida).</p>`;
   if (L.manual) h += `<p class="sub">Orden puesto a mano en ${L.manual} paradas.</p>`;
   if (P.kind === "corta") {
     h += `<p class="sub">${L.ajuste ? `<b>Ajuste aplicado</b>: ${P.drop.length} paradas fuera de la vuelta. Sin él duraría ${mpDur(L.base.secs)} (${gold(L.base.gph)}/h).` : `La vuelta dura más que la reaparición: sobra camino. Con las ${P.n} mejores paradas duraría <b>${mpDur(P.secs)}</b> y subiría de ${gold(L.base.gph)} a ${gold(P.gph)} por hora.`}</p>`;
   } else if (P.kind === "alterna") {
     h += `<p class="sub">${L.ajuste && P.add.length ? `<b>Segundo circuito aplicado</b> (en azul): ${P.add.length} puntos conocidos sin comprobar. El ciclo completo dura ${mpDur(P.secs)}.` : `La vuelta dura menos que la reaparición: llegarías unos ${mpDur(P.wait)} antes de tiempo. ${P.add.length ? `Alternándola con un segundo circuito de ${P.add.length} puntos conocidos sin comprobar (GatherMate2), el ciclo duraría <b>${mpDur(P.secs)}</b>.` : "No hay más puntos conocidos en este mapa: alterna con otro mapa."}`}</p>`;
   } else if (L.n) h += `<p class="sub">La vuelta casa con la reaparición.</p>`;
+  const PL = mpPlantOf(D);
+  if (PL) h += `<h3 style="color:#3ddc84">Solo ${esc(PL.name)}</h3><p class="sub">${PL.seq.length} paradas · ${fmtN(PL.yards)} yardas · unos <b>${mpDur(PL.secs)}</b>${PL.off.length ? ` · ${PL.off.length} quitadas a mano (×)` : ""}<br>Es la vuelta de <code>/oro gp planta ${esc(PL.name.toLowerCase())}</code> (o Opciones → Circuito de este mapa). Lo demás se recoge si pilla de camino. Con «Activar / quitar», un clic quita o devuelve una parada solo en esta vuelta.</p>`;
+  h += `<p class="sub">${D.medidos ? `${fmtN(D.medidos)} tramos medidos a pie con PathLab: la vuelta se ordena y se pinta con ellos.` : "Sin tramos medidos con PathLab: la vuelta va en línea recta salvo las zonas prohibidas."}${D.suelo ? " El suelo (rojo, sin paso; azul, agua) sale de su malla." : ""}</p>`;
   h += mpLearn(D);
-  if (mpTramos) h += mpTramosHtml(D);
+  if (mpTramos) h += mpTramosHtml(D) + mpGpsHtml(D);
   if (P.kind && (L.ajuste || P.kind === "corta" || (P.add || []).length)) h += `<p><button class="seg" id="mp-ajuste" aria-pressed="${L.ajuste}">${L.ajuste ? "Quitar el ajuste" : P.kind === "corta" ? "Quedarme con las mejores paradas" : "Añadir el segundo circuito"}</button></p>`;
   const g = mpSel.length === 1 && mpTool !== "orden" ? byI[mpSel[0]] : null;
   if (g && !g.gm) {
@@ -1554,6 +1592,7 @@ function mpSide() {
   (E.ops || []).forEach((op, k) => rows.push(`<li>${mpOpLabel(op)}${D.stale.includes(k) ? ' <span class="pill warn">ya no encuentra su grupo</span>' : ""} <button class="seg" data-del="op:${k}">deshacer</button></li>`));
   if ((E.orden || []).length) rows.push(`<li>Orden a mano (${E.orden.length} paradas) <button class="seg" data-del="orden">volver al calculado</button></li>`);
   (E.zonas || []).forEach((z, k) => rows.push(`<li>Zona prohibida ${k + 1} (${z.length} esquinas) <button class="seg" data-del="zona:${k}">borrar</button></li>`));
+  Object.keys(E.plantas || {}).forEach(it => { const pn = (D.plants || []).find(p => String(p.item) === it); (E.plantas[it].off || []).forEach((p, k) => rows.push(`<li>Parada quitada de «solo ${esc(pn ? pn.name : it)}» <button class="seg" data-del="planta:${it}:${k}">devolver</button></li>`)); });
   (E.bajadas || []).forEach((z, k) => rows.push(`<li>Bajada ${k + 1} (${z.length} puntos) <button class="seg" data-inv="${k}">invertir</button> <button class="seg" data-del="bajada:${k}">borrar</button></li>`));
   h += `<h3>Lo editado a mano</h3>${rows.length ? `<ul class="why">${rows.join("")}</ul>` : '<p class="sub">Nada todavía. Lo que cambies aquí manda sobre lo calculado y no se pierde al rehacer los datos.</p>'}`;
   h += `<p class="sub">Colores: dorado, la vuelta (con «Ver tramos», de rojo a verde según las plantas que da cada parada en la carrera; gris, pocos pasos; aro rojo, el sector maldito) · azul, segundo circuito · naranja, criaturas · morado, loto negro · gris, fuera de la ruta. Los puntitos son tus recogidas (un color por planta).${D.fondo ? "" : `<br>Para ver el terreno debajo: abre el mapa en el juego, captura solo el mapa (Win+Mayús+S) y pégalo aquí con Ctrl+V. Se guarda en <code>work/mapas/${D.map}.png</code>.`}</p>`;
@@ -1574,12 +1613,24 @@ function mpDraw() {
   el.innerHTML = `<div class="panel"><header><h2>Mapas de farmeo</h2><div class="route-tabs">${mpList.maps.map(m => `<button class="seg" aria-pressed="${m.id === mpMap}" data-map="${m.id}">${esc(m.name)} (${m.picks})${m.edited ? " ✎" : ""}</button>`).join("")}</div></header>
     <p class="lead">Tus grupos, tus recogidas y la vuelta de cada mapa. Lo que cambies se guarda aparte y manda sobre lo calculado; el juego lo ve con el siguiente /reload.</p>
     <div class="route-tabs">${MP_TOOLS.map(t => `<button class="seg" aria-pressed="${t[0] === mpTool}" data-tool="${t[0]}">${t[1]}</button>`).join("")}<button class="seg" aria-pressed="${mpGM}" id="mp-gm">Ver puntos sin comprobar</button><button class="seg" aria-pressed="${mpTramos}" id="mp-tramos" title="Colorea cada parada de la vuelta por las plantas que te da en la carrera">Ver tramos</button><button class="seg" id="mp-fit">Encajar</button></div>
+    <div class="route-tabs"><button class="seg" aria-pressed="${!mpPlantOf(D)}" data-plant="">Vuelta entera (${D.lap.n})</button>${(D.plants || []).map(p => `<button class="seg" aria-pressed="${p.item === mpPlant}" data-plant="${p.item}" title="La vuelta de /oro gp planta ${esc(p.name.toLowerCase())}">Solo ${esc(p.name)} (${p.seq.length})</button>`).join("")}${D.suelo ? `<button class="seg" aria-pressed="${mpSuelo}" id="mp-suelo" title="Por dónde no se pasa, según la malla de PathLab">Ver suelo</button>` : ""}<button class="seg" id="mp-pathlab" title="Carga tu PathLab instalado, mide el camino a pie entre paradas y saca el suelo del mapa. Tarda alrededor de un segundo por tramo.">${D.medidos ? "Volver a importar de PathLab" : "Importar de PathLab"}</button></div>
     <p class="sub" style="min-height:1.5em">${esc(tool[2])} ${act} <span id="mp-xy" style="float:right"></span></p>
     ${mpMsg ? `<p class="sub"><b>${esc(mpMsg)}</b></p>` : ""}
     <div style="display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start"><div>${mpSvg()}</div><div>${mpSide()}</div></div></div>`;
   el.querySelectorAll("[data-map]").forEach(b => b.onclick = () => mpOpen(+b.dataset.map));
   el.querySelectorAll("[data-tool]").forEach(b => b.onclick = () => { mpTool = b.dataset.tool; mpSel = []; mpPts = []; mpDraw(); });
   $("#mp-gm").onclick = () => { mpGM = !mpGM; mpDraw(); };
+  el.querySelectorAll("[data-plant]").forEach(b => b.onclick = () => { mpPlant = b.dataset.plant ? +b.dataset.plant : null; mpSel = []; mpDraw(); });
+  const su = $("#mp-suelo"); if (su) su.onclick = () => { mpSuelo = !mpSuelo; mpDraw(); };
+  $("#mp-pathlab").onclick = async () => {
+    mpMsg = "Importando de PathLab… tarda alrededor de un segundo por tramo; no cierres el panel."; mpDraw();
+    try {
+      const v = mpView; mpData = await apiPost(`/api/mapas/${mpMap}/pathlab`, {}); mpView = v;
+      const r = mpData.pathlab || {};
+      mpMsg = `PathLab: ${r.pairs} tramos nuevos entre ${r.stops} paradas (${r.none} sin camino a pie)${r.suelo ? `; suelo: ${Math.round(r.suelo.nada * 100)} % sin paso, ${Math.round(r.suelo.agua * 100)} % agua` : ""}. ${mpData.juego ? "En el juego se ve con /reload." : ""}`;
+    } catch (err) { mpMsg = "PathLab: " + err.message; }
+    mpDraw();
+  };
   $("#mp-tramos").onclick = () => { mpTramos = !mpTramos; mpDraw(); };
   $("#mp-fit").onclick = () => { mpFit(); mpDraw(); };
   const fi = $("#mp-file"); if (fi) fi.onchange = () => { if (fi.files[0]) mpFondo(fi.files[0]); };
@@ -1591,8 +1642,9 @@ function mpDraw() {
   mpObsWire(D);
   const aj = $("#mp-ajuste"); if (aj) aj.onclick = () => { const e = mpEdits(); e.ajuste = !e.ajuste; mpSave(e, e.ajuste ? "Ajuste aplicado" : "Ajuste quitado"); };
   el.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
-    const e = mpEdits(), [what, k] = b.dataset.del.split(":");
-    if (what === "op") e.ops.splice(+k, 1); else if (what === "zona") e.zonas.splice(+k, 1); else if (what === "bajada") e.bajadas.splice(+k, 1); else e.orden = [];
+    const e = mpEdits(), [what, k, k2] = b.dataset.del.split(":");
+    if (what === "planta") { e.plantas[k].off.splice(+k2, 1); if (!e.plantas[k].off.length) delete e.plantas[k]; }
+    else if (what === "op") e.ops.splice(+k, 1); else if (what === "zona") e.zonas.splice(+k, 1); else if (what === "bajada") e.bajadas.splice(+k, 1); else e.orden = [];
     mpSave(e, "Deshecho");
   });
   el.querySelectorAll("[data-inv]").forEach(b => b.onclick = () => { const e = mpEdits(); e.bajadas[+b.dataset.inv] = e.bajadas[+b.dataset.inv].slice().reverse(); mpSave(e, "Bajada invertida"); });
@@ -1632,7 +1684,26 @@ function mpDraw() {
     mpMsg = "";
     if (g && mpTool === "incluir") { if (g.gm) { const e = mpEdits(); e.ops.push({ op: "incluir", de: mpRef(g) }); return mpSave(e, "Punto incluido"); } return; }
     if (g && g.gm) return;
-    if (g && mpTool === "quitar") { const e = mpEdits(); e.ops.push({ op: "borrar", de: mpRef(g) }); return mpSave(e, "Grupo quitado de la ruta"); }
+    if (g && mpTool === "quitar") {
+      const e = mpEdits(), PL = mpPlantOf(D);
+      if (PL) {       // con la vuelta de una planta a la vista, el clic quita o devuelve la parada solo en ella
+        const isOff = PL.off.includes(gi);
+        if (!isOff && !PL.seq.includes(gi)) { mpMsg = "Esa parada no tiene " + PL.name + "."; return mpDraw(); }
+        const key = String(PL.item), cur = (e.plantas[key] || { off: [] }).off.slice();
+        if (isOff) { const k = mpNear(cur, mpRef(g)); if (k >= 0) cur.splice(k, 1); }
+        else if (PL.seq.length <= 3) { mpMsg = "Una vuelta necesita al menos tres paradas."; return mpDraw(); }
+        else cur.push(mpRef(g));
+        if (cur.length) e.plantas[key] = { off: cur }; else delete e.plantas[key];
+        return mpSave(e, isOff ? "Parada devuelta a la vuelta de " + PL.name : "Parada quitada de la vuelta de " + PL.name);
+      }
+      if (g.off) {    // quitada a mano: se deshace su «borrar»
+        const dels = e.ops.map((op, k) => op.op === "borrar" ? k : -1).filter(k => k >= 0);
+        const k = mpNear(dels.map(i => e.ops[i].de), mpRef(g));
+        if (k < 0) { mpMsg = "Esa parada no la quitaste aquí: no sé devolverla."; return mpDraw(); }
+        e.ops.splice(dels[k], 1); return mpSave(e, "Parada devuelta a la ruta");
+      }
+      e.ops.push({ op: "borrar", de: mpRef(g) }); return mpSave(e, "Parada quitada de la ruta");
+    }
     if (g && (mpTool === "unir" || mpTool === "orden" || mpTool === "enlazar")) { const k = mpSel.indexOf(gi); if (k >= 0) mpSel.splice(k, 1); else mpSel.push(gi); return mpDraw(); }
     if (g && (mpTool === "sel" || ((mpTool === "partir" || mpTool === "mover") && !mpSel.length))) { mpSel = [gi]; mpPts = []; return mpDraw(); }
     if (mpTool === "mover" && mpSel.length === 1) { const e = mpEdits(); e.ops.push({ op: "mover", de: mpRef(byI[mpSel[0]]), a: p }); return mpSave(e, "Parada movida"); }

@@ -165,6 +165,70 @@ def read_carrera(archive, market, mapid):
     return out
 
 
+def read_gps(archive, market, mapid):
+    """Los grandes premios de un mapa que hay en el archivo (tabla carrera_gps), del más antiguo al más reciente:
+    [{"t", "secs", "N", "n", "c", "ab", "z", "laps": [{t, secs, n, c, st, dry, sec}]}]."""
+    import json
+    out = []
+    if not archive or not os.path.exists(archive):
+        return out
+    con = sqlite3.connect(archive, timeout=30)
+    try:
+        for t, secs, N, n, c, ab, z, laps in con.execute(
+                "SELECT g.t, g.secs, g.laps_n, g.n, g.copper, g.ab, g.zone, g.laps FROM carrera_gps g "
+                "JOIN markets k ON k.market_id = g.market_id WHERE k.key = ? AND g.map = ? ORDER BY g.t", (market, int(mapid))):
+            out.append({"t": t, "secs": secs or 0, "N": N or 0, "n": n or 0, "c": c or 0, "ab": bool(ab), "z": z or 0,
+                        "laps": json.loads(laps or "[]")})
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        con.close()
+    return out
+
+
+def gps_view(gps):
+    """Los grandes premios, listos para enseñar: {"n", "records": [{z, N, runs, best}] (el mejor por oro de cada zona
+    y número de vueltas, sin los abandonados), "sectors": [{z, laps, rows: [{n, c, secs} de media por vuelta]}] y
+    "days": [{day, n, c, secs, laps, gps: [...] }] del más reciente al más antiguo. Las zonas van numeradas por
+    orden de aparición (0 = el mapa entero)."""
+    import time as _time
+    zones = {0: 0}
+    for g in gps:
+        zones.setdefault(g["z"], len(zones))
+    rec, sec, days = {}, {}, {}
+    for g in gps:
+        z = zones[g["z"]]
+        best = max(range(len(g["laps"])), key=lambda k: g["laps"][k].get("c") or 0) if g["laps"] else None
+        row = {"t": g["t"], "z": z, "N": g["N"], "n": g["n"], "c": g["c"], "secs": g["secs"], "ab": g["ab"], "best": best,
+               "laps": [{"n": l.get("n") or 0, "c": l.get("c") or 0, "secs": l.get("secs") or 0} for l in g["laps"]]}
+        day = _time.strftime("%d/%m", _time.localtime(g["t"]))
+        d = days.setdefault(day, {"day": day, "t": g["t"], "n": 0, "c": 0, "secs": 0, "laps": 0, "gps": []})
+        d["n"], d["c"], d["secs"], d["laps"] = d["n"] + g["n"], d["c"] + g["c"], d["secs"] + g["secs"], d["laps"] + len(g["laps"])
+        d["t"] = max(d["t"], g["t"])
+        d["gps"].insert(0, row)
+        if not g["ab"]:
+            r = rec.setdefault((z, g["N"]), {"z": z, "N": g["N"], "runs": 0, "best": None})
+            r["runs"] += 1
+            if r["best"] is None or g["c"] > r["best"]["c"]:
+                r["best"] = row
+        for l in g["laps"]:
+            if l.get("sec"):
+                s = sec.setdefault(z, {"z": z, "laps": 0, "rows": [{"n": 0, "c": 0, "secs": 0} for _ in l["sec"]]})
+                s["laps"] += 1
+                for k, x in enumerate(l["sec"][:len(s["rows"])]):
+                    for f in ("n", "c", "secs"):
+                        s["rows"][k][f] += x.get(f) or 0
+    for r in rec.values():
+        r["best"]["rec"] = True
+    for s in sec.values():
+        for x in s["rows"]:
+            x["n"], x["c"], x["secs"] = round(x["n"] / s["laps"], 2), round(x["c"] / s["laps"]), round(x["secs"] / s["laps"])
+    return {"n": len(gps), "zones": len(zones) - 1,
+            "records": sorted(rec.values(), key=lambda r: (r["z"], r["N"])),
+            "sectors": sorted(sec.values(), key=lambda s: s["z"]),
+            "days": sorted(days.values(), key=lambda d: -d["t"])}
+
+
 def tramos(r, laps):
     """Lo que ha dado cada parada de la vuelta en las vueltas de la carrera: {"laps", "rows": [{i, v = pasos,
     n = plantas, dry = pasos en blanco, c = cobre, avg = plantas por paso}], "mean", "mal" = el grupo maldito o None}.
@@ -234,9 +298,13 @@ def _view(mapid, r, edits, names, has_fondo):
     # los pares que aún no se pueden decidir, con sus números: dónde hace falta mirar más
     dudas = [{"pts": [list(gs[c[k][0]]["nodes"][c[k][1]]["pts"][0]) for k in ("a", "b")], "n": c["n"], "both": c["both"], "p": c["p"]}
              for c in r.get("link_cands") or [] if not c["linked"] and not c["both"] and c["n"] >= 3]
-    return {"map": mapid, "links": links, "dudas": dudas[:30], "params": r.get("params") or {},
+    # la vuelta de cada planta (la que usa /oro gp planta …), para verla y quitarle paradas
+    plants = [{"item": it, "name": names.get(it) or f"objeto {it}", "seq": t["seq"], "off": t.get("off") or [], "yards": t["yards"],
+               "secs": t["secs"], "via": {str(k): v for k, v in t["via"].items()}}
+              for it, t in sorted((lap.get("plant") or {}).items(), key=lambda kv: -len(kv[1]["seq"]))]
+    return {"map": mapid, "links": links, "dudas": dudas[:30], "params": r.get("params") or {}, "plants": plants,
             "sweep": {"yards": lap.get("sweep_yards"), "secs": lap.get("sweep_secs"), "pts": {str(k): list(v) for k, v in (lap.get("sweep") or {}).items()}}, "w": r["w"], "h": r["h"], "sized": r["sized"], "groups": groups,
-            "lap": {k: lap[k] for k in ("seq", "nA", "n", "yards", "secs", "gph", "resp", "base", "plan", "ajuste", "manual")},
+            "lap": {k: lap[k] for k in ("seq", "nA", "n", "yards", "secs", "gph", "resp", "base", "plan", "ajuste", "manual", "plants", "nodes") if k in lap},
             "via": {str(k): v for k, v in lap["via"].items()}, "edits": edits, "stale": r["stale"], "fondo": has_fondo,
             "speed": R.SPEED, "handle": R.HANDLE}
 
@@ -250,7 +318,7 @@ def mapa(work_dir, archive, mapid, edits=None):
     picks, sizes = R.read_picks(archive, base["market"])
     e = R.clean_edits(edits) if edits is not None else R.clean_edits(R.load_edits(work_dir).get(str(mapid)))
     obs = R.read_obs(archive, base["market"])
-    ruta = R.from_base(base, picks, sizes, {str(mapid): e}, {mapid}, obs)
+    ruta = R.from_base(base, picks, sizes, {str(mapid): e}, {mapid}, obs, R.read_paths(archive, base["market"]))
     r = ruta.get(mapid)
     if not r:
         raise ValueError(f"sin datos del mapa {mapid}")
@@ -265,6 +333,26 @@ def mapa(work_dir, archive, mapid, edits=None):
     v["obs_n"] = len(seen)
     v["limits"] = {k: list(lim) for k, lim in R.PARAM_LIMITS.items()}
     v["tramos"] = tramos(r, read_carrera(archive, base["market"], mapid))
+    sp = os.path.join(work_dir, "mapas", f"{mapid}_suelo.png")      # el suelo según PathLab (oroboros_pathlab.py)
+    v["suelo"] = int(os.path.getmtime(sp)) if os.path.exists(sp) else 0
+    v["medidos"] = len(R.read_paths(archive, base["market"]).get(mapid, []))
+    v["gps"] = gps_view(read_gps(archive, base["market"], mapid))
+    return v
+
+
+def pathlab(work_dir, archive, mapid, wow_dir, farmeo_path=None, runner=None):
+    """Importa de PathLab (instalado en el juego) los caminos a pie entre las paradas del mapa y la imagen del suelo,
+    y rehace la ruta. Devuelve la vista del mapa con `pathlab`: lo que ha salido."""
+    if not wow_dir:
+        raise ValueError("el panel no sabe dónde está el juego (arráncalo con --find)")
+    if runner is None:
+        import oroboros_pathlab
+        runner = oroboros_pathlab.run
+    res = runner(work_dir, wow_dir, int(mapid), log=lambda *a: None)
+    if res.get("why"):
+        raise ValueError(res["why"])
+    v = guardar(work_dir, archive, mapid, R.load_edits(work_dir).get(str(int(mapid))), farmeo_path)
+    v["pathlab"] = {k: res.get(k) for k in ("pairs", "ok", "none", "stops", "suelo")}
     return v
 
 
@@ -279,7 +367,8 @@ def guardar(work_dir, archive, mapid, edits, farmeo_path=None):
     done = False
     if farmeo_path:
         picks, sizes = R.read_picks(archive, base["market"])
-        done = oroboros_farm.patch_ruta(farmeo_path, R.from_base(base, picks, sizes, all_, None, R.read_obs(archive, base["market"])))
+        done = oroboros_farm.patch_ruta(farmeo_path, R.from_base(base, picks, sizes, all_, None, R.read_obs(archive, base["market"]),
+                                                                     R.read_paths(archive, base["market"])))
     v = mapa(work_dir, archive, mapid)
     v["juego"] = done
     return v

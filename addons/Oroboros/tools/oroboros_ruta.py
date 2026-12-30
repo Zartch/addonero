@@ -11,6 +11,7 @@ import json
 import math
 import os
 import sqlite3
+import time
 
 RADIUS = 120                    # yardas: lo que está más cerca que esto es el mismo grupo
 DEFAULT_SIZE = (3500, 2333)     # mapa sin tamaño conocido: una zona corriente del clásico (80 yardas ≈ 2,3 % del ancho)
@@ -68,6 +69,7 @@ MERGE = 60                      # yardas: dos grupos tuyos con el centro más ce
 # La vuelta, en tiempo (23/12): lo que se tarda en recorrerla y lo que da, para casarla con la reaparición
 SPEED = 14.0                    # yardas por segundo: montura épica
 HANDLE = 6                      # s que se pasa en una parada (lo mismo que cuenta el juego)
+PLANT_MIN = 3                   # paradas con una planta para darle su propia vuelta (lo mismo que pide el juego)
 FIT = 1.15                      # la vuelta «casa» con la reaparición si no se va de ella más que esto
 ZONE_PAD = 4                    # yardas que se deja de margen al rodear una zona prohibida
 EDIT_NEAR = 2 * RADIUS          # yardas: una edición busca su grupo hasta esta distancia de donde se hizo
@@ -617,6 +619,85 @@ def path(a, b, zg, w, h):
     return end, via[::-1]
 
 
+REAL_NEAR = 40                  # yardas: un tramo medido con PathLab es de la parada que tenga más cerca que esto
+REAL_CUT = 3.0                  # dos paradas medidas sin camino a pie entre ellas: la recta por esto
+
+
+def read_paths(archive, market):
+    """{mapa: [{"ax", "ay", "bx", "by", "yards", "pts"}]}: los tramos medidos en el juego con PathLab
+    (RutaMedir.lua, tabla farm_paths); vacío si aún no hay tabla."""
+    out = {}
+    if not archive or not os.path.exists(archive):
+        return out
+    con = sqlite3.connect(archive)
+    try:
+        for m, ax, ay, bx, by, yd, pts in con.execute(
+                "SELECT p.map, p.ax, p.ay, p.bx, p.by, p.yards, p.pts FROM farm_paths p "
+                "JOIN markets k ON k.market_id = p.market_id WHERE k.key = ? ORDER BY p.t", (market,)):
+            out.setdefault(m, []).append({"ax": ax, "ay": ay, "bx": bx, "by": by, "yards": yd, "pts": json.loads(pts or "[]")})
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        con.close()
+    return out
+
+
+def real_graph(groups, ids, real, w, h):
+    """Los tramos medidos con PathLab, como grafo entre las paradas `ids`: {"edges": {i: {j: (yardas, puntos)}},
+    "memo"} o None si ninguno casa con una parada. Un tramo vale en los dos sentidos (se midió en uno). Una pareja
+    medida sin camino (yardas < 0) deja a las dos paradas en el grafo, pero sin unir."""
+    def near(x, y):
+        best = None
+        for i in ids:
+            d = dist({"x": x, "y": y}, groups[i], w, h)
+            if d <= REAL_NEAR and (best is None or d < best[0]):
+                best = (d, i)
+        return best[1] if best else None
+    edges = {}
+    for p in real or []:
+        a, b = near(p["ax"], p["ay"]), near(p["bx"], p["by"])
+        if a is None or b is None or a == b:
+            continue
+        edges.setdefault(a, {}); edges.setdefault(b, {})
+        if p["yards"] < 0:
+            continue
+        pts = [[round(q[0], 4), round(q[1], 4)] for q in p.get("pts") or []]
+        for i, j, v in ((a, b, pts), (b, a, pts[::-1])):
+            if j not in edges[i] or p["yards"] < edges[i][j][0]:
+                edges[i][j] = (float(p["yards"]), v)
+    return {"edges": edges, "memo": {}} if edges else None
+
+
+def real_leg(rg, groups, i, j):
+    """El camino medido de la parada i a la j: (yardas, puntos intermedios), encadenando tramos medidos si no hay uno
+    directo (pasa entonces por las paradas de en medio). None si alguna de las dos no está medida; False si las dos
+    lo están y no hay manera de unirlas a pie."""
+    E = rg["edges"]
+    if i not in E or j not in E:
+        return None
+    if i not in rg["memo"]:
+        best, prev, done = {i: 0.0}, {i: None}, set()
+        while True:
+            cand = [k for k in best if k not in done]
+            if not cand:
+                break
+            k = min(cand, key=lambda k: best[k])
+            done.add(k)
+            for n, (yd, _) in E[k].items():
+                if n not in done and (n not in best or best[k] + yd < best[n]):
+                    best[n], prev[n] = best[k] + yd, k
+        rg["memo"][i] = (best, prev)
+    best, prev = rg["memo"][i]
+    if j not in best:
+        return False
+    via, k = [], j
+    while prev[k] is not None:
+        p = prev[k]
+        via = ([[round(groups[p]["x"], 4), round(groups[p]["y"], 4)]] if p != i else []) + E[p][k][1] + via
+        k = p
+    return best[j], via
+
+
 def resp_mid(g):
     lo, hi = resp_range(g)
     return (lo + hi) / 2
@@ -628,13 +709,15 @@ def in_lap(g):
             and (g["src"] != "gm" or g.get("inc")))
 
 
-def laps(groups, w, h, edits=None):
+def laps(groups, w, h, edits=None, real=None):
     """La vuelta de un mapa, elegida por tiempo: {"seq": [grupos en orden], "nA": cuántos son del circuito
     principal, "yards", "secs", "resp" reaparición que se toma, "gph" cobre por hora que se espera, "via": {puesto:
     [puntos]} los tramos que rodean una zona, "base": lo mismo sin ajustar, "plan": {"kind": "corta" | "alterna" |
     None, "drop" | "add": grupos, "secs", "gph"}, "ajuste": si el plan está aplicado}.
     Con `ajuste`, una vuelta más larga que la reaparición se queda con sus mejores paradas, y una más corta se
-    alterna con un segundo circuito de puntos conocidos sin comprobar (se marcan `inc`)."""
+    alterna con un segundo circuito de puntos conocidos sin comprobar (se marcan `inc`).
+    `real`: tramos medidos con PathLab (read_paths). Entre paradas medidas, las yardas y los puntos del tramo son los
+    del camino real a pie, y mandan sobre las zonas dibujadas a mano; "real" dice cuántos tramos de la vuelta lo son."""
     edits = edits or {}
     zg = zone_graph(edits.get("zonas"), w, h, edits.get("bajadas"))
     stops = [i for i, g in enumerate(groups) if in_lap(g)]
@@ -642,9 +725,18 @@ def laps(groups, w, h, edits=None):
              and not g.get("off") and not g.get("inc") and (g.get("value") or 0) > 0
              and g.get("prof") in {groups[s].get("prof") for s in stops}]
     memo = {}
+    rg = real_graph(groups, stops + cands, real, w, h) if real else None
+    measured = set()
     def leg(i, j):
         if i == j:
             return 0.0, []
+        if (i, j) not in memo and rg:
+            rl = real_leg(rg, groups, i, j)
+            if rl:
+                memo[(i, j)] = rl
+                measured.add((i, j))
+            elif rl is False:
+                memo[(i, j)] = (dist(groups[i], groups[j], w, h) * REAL_CUT, [])
         if (i, j) not in memo:
             memo[(i, j)] = path(groups[i], groups[j], zg, w, h)
             if not (zg and zg["walls"]):
@@ -655,7 +747,12 @@ def laps(groups, w, h, edits=None):
     secs = lambda seq: length(seq) / SPEED + HANDLE * len(seq)
     def gph(seq):
         t = secs(seq)
-        return sum(groups[i]["value"] * min(1.0, t / resp_mid(groups[i])) for i in seq) / t * 3600 if t else 0.0
+        return sum(groups[i]["value"] * groups[i].get("occ", 1.0) * min(1.0, t / resp_mid(groups[i])) for i in seq) / t * 3600 if t else 0.0
+    def plants(seq):            # plantas que se esperan en una vuelta, con la ocupación medida (None si no la hay)
+        t = secs(seq)
+        if not any("occ_n" in groups[i] for i in seq):
+            return None
+        return round(sum(groups[i].get("occ_n", len(groups[i].get("nodes") or [1])) * min(1.0, t / resp_mid(groups[i])) for i in seq), 1)
 
     # el orden: el puesto a mano manda; lo demás entra donde menos desvía
     seq = []
@@ -679,7 +776,8 @@ def laps(groups, w, h, edits=None):
         seq = insert(seq, i)[0]
 
     def info(seq):
-        return {"n": len(seq), "yards": int(round(length(seq))), "secs": int(round(secs(seq))), "gph": int(round(gph(seq)))}
+        return {"n": len(seq), "yards": int(round(length(seq))), "secs": int(round(secs(seq))), "gph": int(round(gph(seq))),
+                "plants": plants(seq), "nodes": sum(len(groups[i].get("nodes") or [1]) for i in seq)}
     mids = sorted(resp_mid(groups[i]) for i in seq)
     resp = mids[len(mids) // 2] if mids else None
     base, plan, nA = info(seq), {"kind": None}, len(seq)
@@ -722,6 +820,30 @@ def laps(groups, w, h, edits=None):
     for k, (a, b) in enumerate(zip(out, out[1:] + out[:1])):
         if len(out) > 1 and leg(a, b)[1]:
             r["via"][k] = leg(a, b)[1]
+    r["real"] = sum(1 for a, b in zip(out, out[1:] + out[:1]) if (a, b) in measured) if len(out) > 1 else 0
+    # La vuelta de una sola planta (/oro gp planta …): las paradas que la tienen, con su propio orden y sus rodeos.
+    # Quitarle paradas a la vuelta entera deja rodeos; el orden se hace de nuevo con las mismas yardas (a pie, si
+    # están medidas con PathLab).
+    r["plant"] = {}
+    count = {}
+    for i in out:
+        for it in set(groups[i].get("items") or []):
+            count[it] = count.get(it, 0) + 1
+    for it, k in sorted(count.items()):
+        if PLANT_MIN <= k < len(out):
+            st = [i for i in out if it in (groups[i].get("items") or [])]
+            # las paradas que has quitado a mano de la vuelta de esta planta (pestaña Mapas): siguen en la entera
+            off = []
+            for xy in ((edits.get("plantas") or {}).get(str(it)) or {}).get("off") or []:
+                j = _nearest([groups[i] for i in st], lambda g: {"x": g["ox"], "y": g["oy"]}, xy, w, h, RADIUS)
+                if j is not None and st[j] not in off:
+                    off.append(st[j])
+            st = [i for i in st if i not in off]
+            if len(st) < PLANT_MIN:
+                st, off = st + off, []          # con menos no hay vuelta: lo quitado no se aplica
+            t = [st[j] for j in _tour([[D(a, b) for b in st] for a in st], 0)]
+            r["plant"][it] = {"seq": t, "off": off, "yards": int(round(length(t))), "secs": int(round(secs(t))),
+                              "via": {j: leg(a, b)[1] for j, (a, b) in enumerate(zip(t, t[1:] + t[:1])) if leg(a, b)[1]}}
     r["sweep"], r["sweep_yards"], r["sweep_secs"] = sweep(groups, out, r["via"], zg, w, h)
     return r
 
@@ -979,8 +1101,111 @@ def learn_resp(groups, tl, links=None):
     return out
 
 
+OCC_FLAT = 600                  # s desde que se fue la planta: pasado esto, si iba a volver a ese sitio ya ha vuelto
+OCC_MIN = 40                    # observaciones así de tardías para dar la ocupación de un mapa por medida
+OCC_K = 8                       # pasadas «de más» con la media del mapa: un nodo con pocas tira hacia ella
+OCC_STEP = 60                   # s: ancho de los tramos con que se busca cuánto tarda en volver
+OCC_BAND = 3                    # horas de cada franja del día en que se parte la ocupación
+OCC_BIN = 15                    # observaciones tempranas mínimas para ajustar la subida
+
+
+def learn_occ(groups, tl, links=None):
+    """La ocupación de un mapa: de las veces que un nodo ya debería tener planta, cuántas la tiene. En Forever las
+    plantas saltan entre sitios (hay menos plantas vivas que sitios donde pueden salir), así que pasada la reaparición
+    un sitio no está lleno seguro: lo está `occ` de las veces.
+    {"n" observaciones tardías, "state": "aprendiendo" | "medido", "need", "occ" del mapa, "lo", "hi" (la horquilla en
+    que la probabilidad sube de 0 a occ), "score", "score_def" (lo que falla con y sin ocupación; menos es mejor),
+    "use", "nodes": {(grupo, nodo): occ}, "alive": [{"id" objeto del juego, "nodes" sitios, "alive" plantas vivas a
+    la vez}]}. Un grupo enlazado es un solo nodo y su ocupación se reparte entre sus sitios."""
+    owner, size = {}, {}
+    for n, l in enumerate(links or []):
+        for k in l["nodes"]:
+            owner[k] = "L%d" % n
+        size["L%d" % n] = len(l["nodes"])
+    merged = {}
+    for k, v in tl.items():
+        if groups[k[0]].get("kind") == "n" and not groups[k[0]].get("rare"):
+            merged.setdefault(owner.get(k, k), []).extend(v)
+    samples = []                # (hora, segundos desde que se fue la planta, había planta, nodo)
+    for key, v in merged.items():
+        gone = None
+        for t, what in sorted(v):
+            if gone is not None and what in ("h", "v", "y") and t > gone:
+                samples.append((t, t - gone, what != "v", key))
+            if what in ("y", "o"):
+                gone = t
+            elif what == "h":
+                gone = None     # hay planta: la cuenta vuelve a empezar cuando se vaya
+    samples.sort(key=lambda x: x[:2])       # las claves mezclan nodos sueltos y enlaces: no se comparan
+    late = [s for s in samples if s[1] >= OCC_FLAT]
+    out = {"n": len(late), "state": "medido" if len(late) >= OCC_MIN else "aprendiendo", "need": max(0, OCC_MIN - len(late)),
+           "use": False, "nodes": {}, "alive": []}
+    if len(late) < OCC_MIN:
+        return out
+    lo0, hi0 = RESPAWN_RANGE["n"]
+    def ramp(e, lo, hi):
+        return 1.0 if e >= hi else 0.0 if e <= lo else (e - lo) / (hi - lo)
+    def fit(ss):
+        tail = [ok for _, e, ok, _ in ss if e >= OCC_FLAT]
+        if len(tail) < OCC_MIN // 2:
+            return None
+        occ = sum(tail) / len(tail)
+        if occ <= 0:
+            return None
+        # la subida: la horquilla (lo, hi), de tramo en tramo, con la que occ × rampa falla menos en lo observado antes
+        # de OCC_FLAT. Mirar tramo a tramo engaña: en cada uno hay pocas observaciones.
+        early = [(e, ok) for _, e, ok, _ in ss if e < OCC_FLAT]
+        best = None
+        for lo in range(OCC_STEP, OCC_FLAT - OCC_STEP + 1, OCC_STEP):
+            for hi in range(max(lo + OCC_STEP, RESPAWN_MIN + OCC_STEP), OCC_FLAT + 1, OCC_STEP):
+                err = sum((occ * ramp(e, lo, hi) - (1.0 if ok else 0.0)) ** 2 for e, ok in early)
+                if best is None or err < best[0] - 1e-9:
+                    best = (err, lo, hi)
+        lo, hi = (best[1], best[2]) if best and len(early) >= OCC_BIN else (RESPAWN_MIN, OCC_FLAT)
+        return occ, lo, hi
+    brier = lambda ss, f: sum((f(e) - (1.0 if ok else 0.0)) ** 2 for _, e, ok, _ in ss) / len(ss) if ss else None
+    cut = int(len(samples) * (1 - LEARN_TEST))
+    got = fit(samples[:cut])
+    if not got:
+        return out
+    test = samples[cut:]
+    occ, lo, hi = fit(samples) or got
+    out.update(occ=round(occ, 3), lo=int(lo), hi=int(hi), score=round(brier(test, lambda e: got[0] * ramp(e, got[1], got[2])), 4),
+               score_def=round(brier(test, lambda e: ramp(e, lo0, hi0)), 4))
+    out["use"] = out["score"] < out["score_def"]
+    # por franja del día (de 3 en 3 horas, hora local): la ocupación depende sobre todo de cuánta gente hay
+    bands = {}
+    for t, e, ok, _ in late:
+        b = time.localtime(t).tm_hour // OCC_BAND * OCC_BAND
+        c = bands.setdefault(b, [0, 0])
+        c[0] += 1
+        c[1] += ok
+    out["hours"] = [{"h": b, "n": c[0], "occ": round(c[1] / c[0], 3)} for b, c in sorted(bands.items()) if c[0] >= OCC_MIN]
+    # cada nodo: lo suyo, tirando hacia la media del mapa cuando tiene pocas pasadas
+    per = {}
+    for _, e, ok, key in samples:
+        if e >= hi:
+            c = per.setdefault(key, [0, 0])
+            c[0] += 1
+            c[1] += ok
+    alive = {}
+    for key in merged:
+        n, h = per.get(key, (0, 0))
+        o = (h + occ * OCC_K) / (n + OCC_K)
+        members = [k for k in tl if owner.get(k, k) == key and k in tl]
+        for k in members:
+            out["nodes"][k] = round(o / (size.get(key) or 1), 3)
+        ids = groups[members[0][0]]["nodes"][members[0][1]].get("ids") or [0]
+        a = alive.setdefault(ids[0], {"id": ids[0], "nodes": 0, "alive": 0.0})
+        a["nodes"] += len(members)
+        a["alive"] += o
+    out["alive"] = sorted(({"id": a["id"], "nodes": a["nodes"], "alive": round(a["alive"], 1)} for a in alive.values()),
+                          key=lambda a: -a["alive"])
+    return out
+
+
 def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=None, default_prof="herb", lotus=0.0,
-              edits=None, obs=None):
+              edits=None, obs=None, real=None):
     """La ruta de un mapa: {"w", "h", "sized", "groups": [...], "order": [...], "links", "params"}.
     gm_points: [(x, y, tipo)] de GatherMate2; picks: apuntes de ese mapa ({t, x, y, kind, id, copper, items});
     node_items(tipo) → {objeto: cantidad} por nodo de ese tipo, o None si no se sabe."""
@@ -1109,7 +1334,20 @@ def build_map(mapid, gm_points, picks, sizes, val, rate_gph=None, node_items=Non
         for g in groups:
             if g["kind"] == "n" and not g.get("rare"):      # vale más que el hueco entre pasadas de cada grupo
                 g["respawn"], g["resp_lo"], g["respawn_own"] = params["hi"], params["lo"], True
-    lap = laps(groups, w, h, edits)
+    # la ocupación: cuántas veces tiene planta un nodo cuando ya le tocaba. Si acierta más que suponerlo siempre lleno,
+    # cada nodo lleva la suya y la horquilla de reaparición pasa a ser la de la subida medida.
+    occ = learn_occ(groups, tl, links)
+    params["occ"] = {k: v for k, v in occ.items() if k != "nodes"}
+    if occ["use"]:
+        for (gi, ki), o in occ["nodes"].items():
+            groups[gi]["nodes"][ki]["occ"] = o
+        for g in groups:
+            if g["kind"] == "n" and not g.get("rare") and g.get("nodes"):
+                os_ = [(n.get("occ", occ["occ"]), n.get("value") or 1.0) for n in g["nodes"]]
+                g["occ"] = round(sum(o * v for o, v in os_) / sum(v for _, v in os_), 3)
+                g["occ_n"] = round(sum(o for o, _ in os_), 3)       # plantas que suele haber en la parada
+                g["respawn"], g["resp_lo"], g["respawn_own"] = occ["hi"], occ["lo"], True
+    lap = laps(groups, w, h, edits, real)
     return {"w": w, "h": h, "sized": sized, "groups": groups, "order": order(groups, w, h), "lap": lap, "stale": stale,
             "links": links, "link_cands": cands, "params": params}
 
@@ -1153,7 +1391,7 @@ def read_picks(archive, market):
 
 
 def build(points, picks, sizes, val, rate_gph=None, node_items=None, kinds=("herb", "mine"), maps=None, edits=None,
-          obs=None):
+          obs=None, real=None):
     """{mapa: ruta} para los mapas con nodos de GatherMate2 de las profesiones `kinds` o con apuntes propios.
     points: gathermate.load_points; `maps` limita los mapas (None: todos); edits: {"mapa": ediciones a mano}."""
     gm = {}
@@ -1166,7 +1404,8 @@ def build(points, picks, sizes, val, rate_gph=None, node_items=None, kinds=("her
         if maps is not None and m not in maps:
             continue
         r = build_map(m, gm.get(m) or {}, (picks or {}).get(m) or [], sizes, val, rate_gph, node_items,
-                      kinds[0] if kinds else "herb", lotus, (edits or {}).get(str(m)), (obs or {}).get(m))
+                      kinds[0] if kinds else "herb", lotus, (edits or {}).get(str(m)), (obs or {}).get(m),
+                      (real or {}).get(m))
         if r["groups"]:
             out[m] = r
     return out
@@ -1201,13 +1440,21 @@ def lua_lines(ruta):
     for m, r in sorted(ruta.items()):
         lap = r.get("lap")
         via = ""
-        if lap and lap.get("via"):
-            # los rodeos, por tramo: ["de:a"] = puntos intermedios (para pintarlos y contar sus yardas en el juego)
-            seq, parts = lap["seq"], []
-            for k, pts in sorted(lap["via"].items()):
+        # los rodeos, por tramo: ["de:a"] = puntos intermedios (para pintarlos y contar sus yardas en el juego);
+        # los de la vuelta entera y los de la vuelta de cada planta (`pl`: { [objeto] = paradas en orden })
+        parts, pl = {}, []
+        for tour in ([lap] if lap else []) + [t for _, t in sorted(((lap or {}).get("plant") or {}).items())]:
+            seq = tour["seq"]
+            for k, pts in sorted((tour.get("via") or {}).items()):
                 a, b = seq[int(k)], seq[(int(k) + 1) % len(seq)]
-                parts.append('["%d:%d"]={%s}' % (a + 1, b + 1, ",".join("{%.4f,%.4f}" % (q[0], q[1]) for q in pts)))
-            via = "via = {%s}, " % ",".join(parts)
+                if "%d:%d" % (b + 1, a + 1) not in parts:       # el tramo al revés vale con los mismos puntos
+                    parts["%d:%d" % (a + 1, b + 1)] = ",".join("{%.4f,%.4f}" % (q[0], q[1]) for q in pts)
+        if parts:
+            via = "via = {%s}, " % ",".join('["%s"]={%s}' % kv for kv in parts.items())
+        for it, t in sorted(((lap or {}).get("plant") or {}).items()):
+            pl.append("[%d]={%s}" % (it, ",".join(str(i + 1) for i in t["seq"])))
+        if pl:
+            via += "pl = {%s}, " % ",".join(pl)
         sw = (lap or {}).get("sweep") or {}
         if lap and lap.get("sweep_secs"):
             via += "ls = %d, sr = %d, " % (lap["sweep_secs"], SWEEP_REACH)
@@ -1230,9 +1477,12 @@ def lua_lines(ruta):
                 if len(g.get("nodes") or []) > 1 or any(len(n["ids"]) > 1 or n.get("lk") for n in g.get("nodes") or []):
                     # nd: los nodos de la parada (v cobre por planta, id plantas, pts sus puntos, lk enlace)
                     prof += "nd={%s}," % ",".join(
-                        "{v=%d,id={%s},pts={%s}%s}" % (int(round(n["value"] or 0)), ",".join(str(i) for i in n["ids"]),
-                                                      ",".join("{%.4f,%.4f}" % q for q in n["pts"]),
-                                                      ",lk=%d" % n["lk"] if n.get("lk") else "") for n in g["nodes"])
+                        "{v=%d,id={%s},pts={%s}%s%s}" % (int(round(n["value"] or 0)), ",".join(str(i) for i in n["ids"]),
+                                                        ",".join("{%.4f,%.4f}" % q for q in n["pts"]),
+                                                        ",lk=%d" % n["lk"] if n.get("lk") else "",
+                                                        ",oc=%.2f" % n["occ"] if n.get("occ") is not None else "") for n in g["nodes"])
+            if g.get("occ") is not None:        # oc: de las veces que ya tocaba, cuántas tiene planta (las plantas saltan)
+                prof += "oc=%.2f," % g["occ"]
             lo, hi = resp_range(g)
             prof += "r0=%d," % lo
             lines.append(f'{{x={g["x"]:.4f},y={g["y"]:.4f},k="{g["kind"]}",v={int(round(g["value"]))},r={hi},'
@@ -1325,6 +1575,16 @@ def clean_edits(e):
             params[k] = v if k == "link_p" else int(v)
     if params:
         out["params"] = params
+    plantas = {}
+    for it, d in ((e or {}).get("plantas") or {}).items():      # paradas quitadas de la vuelta de una sola planta
+        try:
+            off = [xy(v) for v in (d or {}).get("off") or []]
+            if off:
+                plantas[str(int(it))] = {"off": off}
+        except (TypeError, ValueError, IndexError, AttributeError):
+            continue
+    if plantas:
+        out["plantas"] = plantas
     return out
 
 
@@ -1388,7 +1648,7 @@ def save_params(work_dir, ruta):
     return out
 
 
-def from_base(base, picks, sizes, edits=None, maps=None, obs=None):
+def from_base(base, picks, sizes, edits=None, maps=None, obs=None, real=None):
     """La ruta con la base guardada: lo mismo que hace el plan, con las recogidas y las ediciones de ahora."""
     points = {k: {int(m): [tuple(p) for p in v] for m, v in by.items()} for k, by in (base.get("points") or {}).items()}
     nodes = {int(t): ({int(i): q for i, q in d.items()} if d else None) for t, d in (base.get("nodes") or {}).items()}
@@ -1397,4 +1657,4 @@ def from_base(base, picks, sizes, edits=None, maps=None, obs=None):
     if maps is not None:
         allowed = set(maps) if allowed is None else allowed & set(maps)
     return build(points, picks, sizes, lambda i: vals.get(int(i)), base.get("rate"), lambda t: nodes.get(t),
-                 tuple(base.get("kinds") or ("herb",)), allowed, edits, obs)
+                 tuple(base.get("kinds") or ("herb",)), allowed, edits, obs, real)

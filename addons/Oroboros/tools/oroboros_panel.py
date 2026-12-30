@@ -549,7 +549,8 @@ def page_html(work_dir):
 # ----------------------------------------------------------------------
 # Servidor
 # ----------------------------------------------------------------------
-def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None, sv_path=None, farmeo=None, buscar_fondo=None):
+def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None, sv_path=None, farmeo=None, buscar_fondo=None,
+                pathlab_run=None):
     """Servidor HTTP solo en 127.0.0.1. state: dict que comparte el hilo de descarga; wake(): descargar ya.
     farmeo: el Farmeo.lua del addon, que se reescribe al editar los mapas de farmeo."""
     import oroboros_mapas as MAPAS
@@ -601,6 +602,13 @@ def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None
                 m = re.fullmatch(r"/api/mapas/(\d+)", u.path)
                 if m:
                     return self._send(200, MAPAS.mapa(work_dir, archive, int(m.group(1))))
+                m = re.fullmatch(r"/api/mapas/(\d+)/suelo", u.path)
+                if m:
+                    f = os.path.join(work_dir, "mapas", f"{int(m.group(1))}_suelo.png")
+                    if not os.path.exists(f):
+                        return self._send(404, {"error": "sin suelo"})
+                    with open(f, "rb") as fh:
+                        return self._send(200, fh.read(), "image/png")
                 m = re.fullmatch(r"/api/mapas/(\d+)/fondo", u.path)
                 if m:
                     f = MAPAS.fondo(work_dir, int(m.group(1)))
@@ -659,6 +667,15 @@ def make_server(work_dir, port=DEFAULT_PORT, state=None, wake=None, archive=None
                     else:
                         MAPAS.guardar_fondo(work_dir, mid, body)
                     return self._send(200, {"ok": True, "caja": MAPAS.caja(work_dir, mid)})
+                except Exception as e:
+                    return self._send(400, {"error": type(e).__name__, "detail": str(e)[:200]})
+            m = re.fullmatch(r"/api/mapas/(\d+)/pathlab", self.path)
+            if m:
+                # importar de PathLab los caminos a pie y el suelo del mapa (tarda: un segundo por tramo)
+                try:
+                    wow = sv_path and re.split(r"[\\/]WTF[\\/]", sv_path)[0] or None
+                    with mapas_lock:
+                        return self._send(200, MAPAS.pathlab(work_dir, archive, int(m.group(1)), wow, farmeo, pathlab_run))
                 except Exception as e:
                     return self._send(400, {"error": type(e).__name__, "detail": str(e)[:200]})
             m = re.fullmatch(r"/api/mapas/(\d+)(/probar)?", self.path)

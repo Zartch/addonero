@@ -73,24 +73,43 @@ end
 local function openMenu(anchor)
     if not menu then
         menu = CreateFrame("Frame", "OroborosRutaMenu", UIParent, "BackdropTemplate")
-        menu:SetSize(190, 6 + 5 * 26)
+        menu:SetSize(250, 6 + 8 * 26)
         menu:SetFrameStrata("DIALOG")
         S.Backdrop(menu)
         menu.items = {}
         local defs = {
             { function() return db().mode == "mejor" and "Modo: lo mejor de cada momento" or "Modo: vuelta" end,
               function() Ruta.Command("modo") end },
+            -- el circuito de este mapa: cada clic pasa al siguiente (entero, solo una planta, una zona dibujada)
+            { function()
+                  local map = ns.Farm and ns.Farm.Position()
+                  local now = ns.GP and ns.GP.Choice(map)
+                  for _, c in ipairs(ns.GP and ns.GP.Choices(map) or {}) do
+                      if c[1] == now then return "Circuito: " .. c[2] end
+                  end
+                  return "Circuito: el mapa entero"
+              end,
+              function()
+                  local o = ns.Opciones and ns.Opciones.Find("circuito")
+                  if o then ns.Opciones.Step(o, 1); pcall(Ruta.Draw) end
+              end, true },
             { function() return "Dar la vuelta del revés" end, function() Ruta.Reverse() end },
             { function() return "Avisos: " .. tostring(ns.Carrera and ns.Carrera.Cfg("avisos") or "todo") end,
               function() if ns.Carrera then ns.Carrera.Command("avisos") end end },
+            { function() return "Apuntar competidor (el seleccionado)" end, function() if ns.RutaCapa then ns.RutaCapa.AddRival("") end end },
+            { function() return "Capas de este mapa" end, function() if ns.RutaCapa then ns.RutaCapa.Command("") end end },
             { function() return "Tablón de récords" end, function() if ns.Carrera then ns.Carrera.Toggle() end end },
             { function() return "Opciones" end, function() if ns.Opciones then ns.Opciones.Open() end end },
         }
         for k, def in ipairs(defs) do
-            local b = S.Button(menu, "", 182, 24, "neutral")
+            local b = S.Button(menu, "", 242, 24, "neutral")
             b:SetPoint("TOPLEFT", 4, -4 - (k - 1) * 26)
-            b.label, b.run = def[1], def[2]
-            b:SetScript("OnClick", function(self) pcall(self.run); menu:Hide() end)
+            b.label, b.run, b.stay = def[1], def[2], def[3]
+            -- los que van pasando de una opción a otra dejan el menú abierto y cambian su texto
+            b:SetScript("OnClick", function(self)
+                pcall(self.run)
+                if self.stay then self:SetText(self.label()) else menu:Hide() end
+            end)
             menu.items[k] = b
         end
         menu:Hide()
@@ -116,6 +135,21 @@ local function buildHud()
         hud:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
         hud:SetBackdropColor(0, 0, 0, 0.55)
     end
+    -- la capa y sus competidores, en pequeño, encima del panel (a la derecha); al pasar el ratón, todas las capas
+    hud.capa = CreateFrame("Button", nil, hud)
+    hud.capa:SetSize(300, 14)
+    hud.capa:SetPoint("BOTTOMRIGHT", hud, "TOPRIGHT", -4, 1)
+    hud.capa.text = hud.capa:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hud.capa.text:SetPoint("RIGHT", 0, 0); hud.capa.text:SetJustifyH("RIGHT")
+    hud.capa:SetScript("OnEnter", function(self)
+        if not (GameTooltip and ns.RutaCapa) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Capas de este mapa")
+        for _, l in ipairs(ns.RutaCapa.Text()) do GameTooltip:AddLine(l, 1, 1, 1, true) end
+        GameTooltip:Show()
+    end)
+    hud.capa:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    hud.capa:SetScript("OnClick", function() if ns.RutaCapa then ns.RutaCapa.Command("") end end)
     hud.arrow = hud:CreateTexture(nil, "OVERLAY")          -- apunta a la siguiente parada según hacia dónde miras
     hud.arrow:SetTexture("Interface\\Minimap\\MiniMap-QuestArrow")
     hud.arrow:SetSize(36, 36)
@@ -327,6 +361,9 @@ function Ruta.Draw()
             hud.l3:SetText(Ruta.hudGp or (ns.GP and ns.GP.Only() and db().mode ~= "mejor" and "Libre: nada cuenta" .. (Ruta.hudPace and " · " .. Ruta.hudPace or ""))
                 or Ruta.hudPace or "")
             if hud.gp then hud.gp:SetOn(Ruta.hudGp and true or false) end
+            local okl, capa = pcall(function() return ns.RutaCapa and ns.RutaCapa.Line() end)
+            Ruta.hudCapa = okl and capa or nil
+            if hud.capa then hud.capa.text:SetText(Ruta.hudCapa or "") end
             -- la frase entera de la vuelta en curso: sale al pasar el ratón por la tabla
             local okc, race4 = pcall(function() return ns.Carrera and ns.Carrera.Line() end)
             Ruta.hudRace = okc and race4 or nil

@@ -313,10 +313,38 @@ end
 function Ruta.ProbAt(map, i, g, at)
     local pn = ns.RutaNodos and ns.RutaNodos.Prob(map, i, at)
     if pn then return pn end
+    -- oc (ocupación medida por el planificador): pasada la reaparición, la parada tiene planta esa parte de las veces
+    local oc = g.oc or 1
     local w0, w1 = Ruta.Window(map, i)
-    if not w0 then return Ruta.Prob(last[map] and last[map][i], g.r, at) end
-    if at >= w1 then return 1 elseif at <= w0 then return 0 end
-    return (at - w0) / (w1 - w0)
+    if not w0 then
+        local lastT = last[map] and last[map][i]
+        if not lastT and g.oc then return g.oc end
+        return Ruta.Prob(lastT, g.r, at) * (lastT and oc or 1)
+    end
+    if at >= w1 then return oc elseif at <= w0 then return 0 end
+    return (at - w0) / (w1 - w0) * oc
+end
+
+-- Lo normal en este circuito: la parte de las paradas que tiene algo cuando ya les tocaba (nil si no se ha medido).
+-- Una parada con varios nodos tiene algo si lo tiene alguno.
+function Ruta.Fill(map)
+    local r, c = Ruta.Map(map), Ruta.Circuit(map)
+    if not r or not c or #c.ord == 0 then return nil end
+    local sum, any = 0, false
+    for _, i in ipairs(c.ord) do
+        local g, none = r.g[i], 1
+        if g.nd then
+            for _, n in ipairs(g.nd) do
+                if n.oc or g.oc then any = true end
+                none = none * (1 - (n.oc or g.oc or 1))
+            end
+        else
+            if g.oc then any = true end
+            none = 1 - (g.oc or 1)
+        end
+        sum = sum + (1 - none)
+    end
+    return any and sum / #c.ord or nil
 end
 
 -- Una observación del grupo i a la hora t: lo has recogido (empty = nil) o estaba vacío. aprende: afina la horquilla.
@@ -497,6 +525,7 @@ function Ruta.Next(map, x, y, now, n)
     n = n or CHAIN
     local used, px, py, t = {}, x, y, now
     local lasts = last[map] or {}
+    local wayMin = Ruta.WayMin(map)
     local cur, cd = Ruta.Nearest(map, x, y)      -- de qué grupo sales, para usar el tramo medido si lo hay
     if cd and cd > NEAR then cur = nil end
     -- yardas «de verdad» hasta el grupo i: la línea recta por lo que se tarda de más en ese tramo
@@ -533,7 +562,7 @@ function Ruta.Next(map, x, y, now, n)
                     local d2 = Ruta.Yards(r, g.x, g.y, b.x, b.y) * Ruta.LegF(map, i, best)
                     if d1 + d2 - direct <= room and (not vd or d1 < vd) then
                         local p = Ruta.ProbAt(map, i, g, t + Ruta.Travel(d1))
-                        if p >= WAY_PROB then via, vd, vp = i, d1, p end
+                        if p >= wayMin then via, vd, vp = i, d1, p end
                     end
                 end
             end
@@ -560,6 +589,15 @@ local FILL_LOW, FILL_HIGH = 0.5, 0.85   -- parte de las paradas con algo: por de
 
 local function inLap(g) return g.k == "n" and not g.rare and (g.v or 0) > 0 and Ruta.Usable(g) end
 
+-- Lo probable que debe ser algo para desviarse un poco a por ello de camino. Sin la ocupación medida, WAY_PROB.
+-- Con ella ninguna parada llega a tanto (en las Tierras Devastadas, un 23 % es lo normal): vale con la mitad de lo
+-- normal del mapa, que el rodeo es corto (DETOUR) y es lo que hace que en la vuelta de una sola planta se recoja
+-- lo demás que pille de paso.
+function Ruta.WayMin(map)
+    local fill = Ruta.Fill and Ruta.Fill(map)
+    return fill and math.max(0.05, fill * 0.5) or WAY_PROB
+end
+
 -- El circuito de un mapa: { ord = { grupos en orden }, pos = { [grupo] = puesto }, yards = largo }. Vecino más
 -- cercano desde el de más al norte y al oeste, y mejora por intercambio de tramos (2-opt).
 function Ruta.Circuit(map)
@@ -568,21 +606,29 @@ function Ruta.Circuit(map)
     -- con una zona de carrera dibujada (GranPremio.lua), el circuito son solo las paradas de dentro
     local zone = ns.GP and ns.GP.Zone and ns.GP.Zone(map) or nil
     local base = inLap
-    local function inLap(g) return base(g) and (not zone or ns.GP.Inside(zone.pts, g.x, g.y)) end
+    local function inLap(g) return base(g) and (not zone or ns.GP.InZone(zone, g)) end
     local ids = {}
     for i, g in ipairs(r.g) do if inLap(g) then ids[#ids + 1] = i end end
-    local key = #r.g .. ":" .. #ids .. ":" .. (zone and zone.t or 0)
+    -- Una sola planta (zona con `item`) lleva su propio orden: la vuelta del panel está pensada para pasar por
+    -- todas las paradas, y quitándole las que sobran queda con rodeos (en las Tierras Devastadas, 3.860 yardas
+    -- frente a 3.340 de la suya; estudio del 29/12 en docs/farmeo.md).
+    local own = zone and zone.item and true or false
+    local key = #r.g .. ":" .. #ids .. ":" .. (zone and zone.t or 0) .. ":" .. (r.lap and #r.lap or 0)
+        .. ":" .. (own and r.pl and r.pl[zone.item] and #r.pl[zone.item] or 0)
     local c = circ[map]
     if c and c.key == key and c.r == r then return c end
     local function d(a, b)
         return Ruta.PathYards(r, r.g[a].x, r.g[a].y, Ruta.Via(map, a, b), r.g[b].x, r.g[b].y)
     end
     local ord, n = {}, 0
-    if r.lap then
+    -- La vuelta de una planta también puede venir hecha del panel (`pl`, con los caminos a pie medidos con PathLab)
+    local made = r.lap
+    if own then made = r.pl and r.pl[zone.item] or nil end
+    if made then
         -- La vuelta viene hecha del panel (orden a mano, zonas prohibidas, ajuste a la reaparición): se respeta.
         -- Solo se añaden los grupos provisionales de esta sesión, donde menos desvían.
         local has = {}
-        for _, i in ipairs(r.lap) do
+        for _, i in ipairs(made) do
             if r.g[i] and inLap(r.g[i]) then ord[#ord + 1] = i; has[i] = true end
         end
         for _, i in ipairs(ids) do
@@ -684,6 +730,7 @@ function Ruta.Lap(map, x, y, now, n)
         out[#out + 1] = { i = i, eta = t + eta - now, p = p, way = way or nil, path = path or nil }
         px, py, t, cur, from = g.x, g.y, t + eta + (HANDLE[g.k] or HANDLE.n), i, i
     end
+    local wayMin = Ruta.WayMin(map)
     for s = 0, N - 1 do
         if #out >= n then break end
         local i = c.ord[(k - 1 + s * dir) % N + 1]
@@ -706,7 +753,7 @@ function Ruta.Lap(map, x, y, now, n)
                         if d1 + d2 - direct <= room and (not vd or d1 < vd) then
                             local te = Ruta.Travel(d1)
                             local p = Ruta.ProbAt(map, j, e, t + te)
-                            if p >= WAY_PROB and ready(j, te) then via, vd, vp = j, d1, p end
+                            if p >= wayMin and ready(j, te) then via, vd, vp = j, d1, p end
                         end
                     end
                 end
@@ -768,6 +815,13 @@ lapNote = function(map, i, t, empty)
     if not (empty and l.passed and l.passed[i] and l.i ~= i) then l.i = i end
     l.t = t
     l.need = math.min(RIVAL, math.max(3, #c.ord - 1))      -- en un circuito corto no caben cinco seguidas
+    -- con la ocupación medida, varias paradas vacías seguidas son lo normal: hacen falta tantas que por casualidad
+    -- solo pasaría 3 de cada 100 veces
+    local fill = Ruta.Fill(l.map)
+    if fill and fill < 0.99 then
+        local k = math.ceil(math.log(0.03) / math.log(1 - fill))
+        l.need = math.min(math.max(l.need, k), math.max(3, #c.ord - 1), 15)
+    end
     race("Stop", l, i, t, empty)
     if l.run >= l.need and not l.warned then
         l.warned = true
@@ -857,9 +911,15 @@ function Ruta.LapAdvice(map)
     local head = ("Vueltas de %s: %.0f de %.0f paradas con algo (%d %%), %.0f nodos."):format(
         s.secs >= 60 and ("%dm"):format(math.floor(s.secs / 60 + 0.5)) or ("%ds"):format(s.secs),
         s.hits, s.stops, math.floor(s.fill * 100 + 0.5), s.n)
-    if s.fill < FILL_LOW then
+    local low, high = FILL_LOW, FILL_HIGH
+    local fill = Ruta.Fill(map)
+    if fill then            -- lo normal aquí no es que todo esté lleno: se compara con lo medido
+        head = head .. (" Lo normal aquí, sin nadie más, es un %d %%."):format(math.floor(fill * 100 + 0.5))
+        low, high = fill * 0.6, math.min(0.95, math.max(fill * 1.5, fill + 0.2))
+    end
+    if s.fill < low then
         return head .. " Vas más rápido que la reaparición: alarga la vuelta o alterna con otro sitio."
-    elseif s.fill >= FILL_HIGH then
+    elseif s.fill >= high then
         return head .. " Casi todo lleno: la zona da para ir más deprisa o para una vuelta más corta."
     end
     return head .. " Buen ritmo."
@@ -1081,6 +1141,7 @@ function Ruta.Tick(force)
     if not force then arrivals(map, x, y, now) end
     local NN = ns.RutaNodos
     if NN and not force then pcall(NN.Tick, map, x, y, now) end
+    if ns.RutaMedir and not force then pcall(ns.RutaMedir.Tick, now) end
     if ns.GP and not force and db().mode ~= "mejor" then pcall(ns.GP.Tick, map, x, y, now) end
     if NN and NN.Watching() then        -- observando: la ruta no te manda a otro sitio
         chain, chainMap = {}, map
@@ -1863,11 +1924,13 @@ function Ruta.Command(rest)
         if d.auto == false then d.auto = nil else d.auto = false end
         ns.Print(d.auto == false and "Ruta: ya no leo el minimapa solo; las paradas se dan por vacías al pasar de largo."
             or "Ruta: leo el minimapa solo, nodo a nodo, cuando tienes el ratón quieto y sin botones pulsados.")
-    elseif rest == "capa" or rest == "capa auto" then ns.RutaCapa.Command(rest)
+    elseif rest == "capa" then ns.RutaCapa.Command("reset")       -- como siempre: contadores a cero, a mano
+    elseif rest:match("^capa ") then ns.RutaCapa.Command(rest)
     elseif rest == "observar" then ns.RutaNodos.Watch()
     elseif rest:match("^sali[oó]") then ns.RutaNodos.Manual("a", tonumber(rest:match("(%d+)$")))
     elseif rest:match("^otro") then ns.RutaNodos.Manual("o", tonumber(rest:match("(%d+)$")))
     elseif rest == "reves" or rest == "revés" then Ruta.Reverse()
+    elseif rest:match("^medir") then ns.RutaMedir.Command(rest:match("^medir%s*(.*)$"))
     elseif rest == "pathlab" then
         local d = db()
         if d.pathlab == false then d.pathlab = nil else d.pathlab = false end
@@ -1918,7 +1981,7 @@ function Ruta.Command(rest)
         if not db().reach and sight > Ruta.Reach() then
             ns.Print(("Ruta: la lectura del minimapa ya ha visto plantas a %d yardas: de ahí para dentro, si no ve nada da el nodo por vacío."):format(sight))
         end
-    else ns.Print("uso: /oro ruta (enciende o apaga) · vacio · reves · vuelta · modo · plegar · pathlab · alcance <yardas> · capa · capa auto · mirar · mirar auto · observar · salio · otro") end
+    else ns.Print("uso: /oro ruta (enciende o apaga) · vacio · reves · vuelta · modo · plegar · pathlab · medir · alcance <yardas> · capa · capa auto · mirar · mirar auto · observar · salio · otro") end
 end
 
 ns.On("PLAYER_REGEN_DISABLED", function() combatAt = time() end)

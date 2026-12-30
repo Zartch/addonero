@@ -28,6 +28,7 @@ RutaMapa.lua
 RutaBarra.lua
 RutaNodos.lua
 RutaCapa.lua
+RutaMedir.lua
 GranPremio.lua
 Sonido.lua
 Opciones.lua

@@ -98,10 +98,16 @@ function D.Kind(icon)
     return kind
 end
 
+-- El marco va pegado a la placa del juego, que en combate está protegida: crearlo, colocarlo, enseñarlo u ocultarlo
+-- entonces es una acción bloqueada (el aviso «UNKNOWN()» del 28 y el 29/12). Por eso el marco solo se crea fuera de
+-- combate y se queda siempre a la vista; lo que se enciende y se apaga son sus texturas, que no están protegidas.
 local function build(plate)
+    ns.Crumb("destellos: crear el marco")
     local f = CreateFrame("Frame", nil, plate)
+    D.built = (D.built or 0) + 1
     f:SetSize(1, 1)
     f:SetPoint("CENTER", plate, "CENTER", 0, 0)
+    f:Show()
     f.stars = {}
     for i, s in ipairs(SPOTS) do
         local t = f:CreateTexture(nil, "OVERLAY")
@@ -116,29 +122,34 @@ local function build(plate)
         local r = ag:CreateAnimation("Rotation")
         r:SetDegrees(i % 2 == 0 and 40 or -40); r:SetDuration(s[4])
         t.ag = ag
+        t:Hide()
         f.stars[i] = t
     end
     return f
 end
 
+local later            -- en combate salió una placa sin marco: se pinta al acabar
+
 local function show(plate, kind)
     local f = frames[plate]
-    if not f then f = build(plate); frames[plate] = f end
+    if not f then
+        if InCombatLockdown and InCombatLockdown() then later = true return false end
+        f = build(plate); frames[plate] = f
+    end
     local c = COLOR[kind]
     for _, t in ipairs(f.stars) do
         t:SetVertexColor(c[1], c[2], c[3])
-        if not f.on then t.ag:Play() end
+        if not f.on then t:Show(); t.ag:Play() end
     end
     f.on, f.kind = true, kind
-    f:Show()
+    return true
 end
 
 local function hide(plate)
     local f = frames[plate]
     if not f or not f.on then return end
-    for _, t in ipairs(f.stars) do t.ag:Stop() end
+    for _, t in ipairs(f.stars) do t.ag:Stop(); t:Hide() end
     f.on = false
-    f:Hide()
 end
 
 -- Lo que el juego ha elegido ahora: brilla si es una planta o una veta que este personaje recoge, un objeto de
@@ -187,5 +198,8 @@ end
 ns.On("PLAYER_SOFT_INTERACT_CHANGED", function() D.Update() end)
 ns.On("NAME_PLATE_UNIT_ADDED", function() D.Update() end)
 ns.On("NAME_PLATE_UNIT_REMOVED", function() D.Update() end)
-ns.On("PLAYER_REGEN_ENABLED", function() if pending and OroborosDB then D.Setup() end end)
+ns.On("PLAYER_REGEN_ENABLED", function()
+    if pending and OroborosDB then D.Setup() end
+    if later then later = nil; D.Update() end
+end)
 ns.On("PLAYER_ENTERING_WORLD", function() if D.On() then D.Setup(); D.Update() end end)

@@ -13,7 +13,7 @@ CAT_TEST = os.path.join(ROOT, "tests", "catalogo_sintetico.json")
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute(open(os.path.join(ROOT, "tests", "mock_wow.lua"), encoding="utf-8").read())
 ns = lua.eval("{}")
-for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "Vigilar.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Ruta.lua", "RutaMapa.lua", "RutaBarra.lua", "RutaNodos.lua", "RutaCapa.lua", "GranPremio.lua", "Sonido.lua", "Carrera.lua", "Mirar.lua", "Destellos.lua", "Nodos.lua", "Opciones.lua", "CebosPanel.lua", "VaciadasPanel.lua", "Misiones.lua"]:
+for f in ["Core.lua", "DB.lua", "Scanner.lua", "Professions.lua", "Ledger.lua", "Queue.lua", "Style.lua", "Chart.lua", "UI.lua", "PriceHistory.lua", "Cebos.lua", "Vigilar.lua", "RecipePanel.lua", "Inventory.lua", "Farm.lua", "FarmPanel.lua", "Ruta.lua", "RutaMapa.lua", "RutaBarra.lua", "RutaNodos.lua", "RutaCapa.lua", "RutaMedir.lua", "GranPremio.lua", "Sonido.lua", "Carrera.lua", "Mirar.lua", "Destellos.lua", "Nodos.lua", "Opciones.lua", "CebosPanel.lua", "VaciadasPanel.lua", "Misiones.lua"]:
     chunk = lua.execute("return function(src, name) return assert(loadstring(src, name)) end")(
         open(os.path.join(ADDON, f), encoding="utf-8").read(), "@" + f)
     chunk("Oroboros", ns)
@@ -442,6 +442,14 @@ fire("ADDON_ACTION_FORBIDDEN", "Oroboros", "RegisterEvent()")
 fire("ADDON_ACTION_FORBIDDEN", "OtroAddon", "CastSpellByName()")
 check(G.OroborosDB.blocked.func == "RegisterEvent()" and G.OroborosDB.blocked.kind == "prohibida"
       and sum("bloqueado" in l for l in G.LOG.values()) == 1, "si el juego bloquea una acción de Oroboros, se apunta cuál y se avisa")
+lua.execute("LOG = {}; _ICL = InCombatLockdown; InCombatLockdown = function() return true end")
+ns.Crumb("prueba: tocar un marco")
+for _ in range(12): fire("ADDON_ACTION_BLOCKED", "Oroboros", "UNKNOWN()")
+lua.execute("InCombatLockdown = _ICL")
+_bl = G.OroborosDB.blockedLog
+check(len(list(_bl.values())) == 10 and G.OroborosDB.blocked.combat and G.OroborosDB.blocked.crumb == "prueba: tocar un marco"
+      and sum("UNKNOWN() (bloqueada, en combate, tras prueba: tocar un marco)" in l for l in G.LOG.values()) == 1,
+      "bloqueos: se guardan los diez últimos con si había combate y lo último que hizo Oroboros, y el aviso no se repite")
 lua.execute('TARGET = { guid = "Creature-0-1-0-1-1234-10", name = "Lobo", lvl = 12, cls = "normal", attack = true }')
 fire("PLAYER_TARGET_CHANGED")
 _n = lua.eval("OroborosDB.farm.npcs[1234]")
@@ -664,6 +672,11 @@ ns.Mirar._step(); ns.Mirar._step(); lua.execute("CURSOR[1] = 520"); ns.Mirar._st
 check(any("el ratón se ha movido" in l for l in G.LOG.values()), "mirar: si mueves el ratón, la lectura no vale y lo dice")
 for _ in range(4): ns.Mirar._step()
 check(lua.eval("MM.w") == 140 and any("hecho" in l for l in G.LOG.values()), "mirar: tras una lectura que no vale, también deja el minimapa como estaba")
+lua.execute("CURSOR = { 500, 400 }; ANSWERS = { {} }; LOG = {}"); G.SlashCmdList.OROBOROS("ruta mirar")
+ns.Mirar._step(); ns.Mirar._step(); _wm = lua.eval("MM.w")
+fire("PLAYER_REGEN_DISABLED")
+check(_wm != 140 and lua.eval("MM.w") == 140 and lua.eval("MM.points[1][4]") == 5 and ns.Mirar._job() is None and not ns.Mirar.Abort(),
+      "mirar: si entras en combate a media lectura, el minimapa vuelve a su sitio antes del bloqueo y la lectura se deja")
 lua.execute("Minimap = nil; C_TooltipInfo = nil; SECRETS = {}; GetCursorPosition = nil")
 # Destellos: brilla la planta o la veta que el juego elige a tu lado; los ajustes del juego se guardan y se devuelven
 DEST = ns.Destellos
@@ -707,6 +720,16 @@ lua.execute('SOFT = { object = true, atlas = "Cursor_GatherHerbs_32" }'); fire("
 check(RUTA.Prob(RUTA.Last(1429, 1), 600, 303000) == 1, "destellos: un nodo visto a tu lado pone su grupo de la ruta como seguro")
 lua.execute("SOFT = nil; WORLD.X = 500"); _at(303060); RUTA.Tick()
 check(RUTA.Last(1429, 1) == 303000 - 600, "destellos: irte de un grupo donde viste un nodo no lo marca vacío")
+# en combate la placa está protegida: no se crea ni se toca ningún marco pegado a ella; se pinta al acabar
+_b0 = DEST.built
+lua.execute("""_PL0 = PLATE; PLATE = { UnitFrame = _PL0.UnitFrame }; COMBAT = true; SOFT = { object = true, atlas = "Cursor_GatherHerbs_32" }""")
+fire("PLAYER_SOFT_INTERACT_CHANGED"); _b1 = DEST.built
+lua.execute("COMBAT = false"); fire("PLAYER_REGEN_ENABLED"); _b2 = DEST.built
+lua.execute("COMBAT = true; SOFT = nil"); fire("PLAYER_SOFT_INTERACT_CHANGED"); _b3 = (DEST.built, DEST.shown)
+lua.execute('SOFT = { object = true, atlas = "Cursor_GatherHerbs_32" }'); fire("PLAYER_SOFT_INTERACT_CHANGED"); _b4 = (DEST.built, DEST.shown)
+lua.execute("SOFT = nil; COMBAT = false; PLATE = _PL0"); fire("PLAYER_SOFT_INTERACT_CHANGED")
+check(_b0 >= 1 and _b1 == _b0 and _b2 == _b0 + 1 and _b3 == (_b2, None) and _b4 == (_b2, "herb"),
+      f"destellos: en combate no se crea el marco de una placa nueva (se pinta al acabar) y el que ya existe se enciende sin tocarlo ({(_b0, _b1, _b2, _b3, _b4)})")
 lua.execute("COMBAT = true; LOG = {}"); G.SlashCmdList.OROBOROS("destellos")
 check(not DEST.On() and G.CVARS["softTargetInteract"] == "3" and any("salir de combate" in l for l in G.LOG.values()),
       "destellos: en combate no toca los ajustes y lo dice")
@@ -2070,6 +2093,30 @@ check(len(_lsw["sweep"]) == 5 and _lsw["sweep_yards"] < _lsw["yards"] and _lsw["
       f"barrido: cada parada tiene un punto desde el que se ve entera y la vuelta por ellos es más corta ({_lsw['yards']} → {_lsw['sweep_yards']} yd)")
 _lsl = "\n".join(OR.lua_lines({1419: _rsw}))
 check("ls = %d, sr = 80" % _lsw["sweep_secs"] in _lsl and _lsl.count("bx=") == 5, "barrido: a Farmeo.lua van el punto de barrido de cada parada y lo que dura la vuelta")
+# la vuelta de una sola planta: sus paradas con su propio orden, y a Farmeo.lua (`pl`) con sus rodeos
+_sp6 = [(.2, .2), (.5, .15), (.8, .2), (.8, .8), (.5, .85), (.2, .8)]
+_pq = [_pk(t, x, y=y, pid=70 + k, items={8846: 2} if k in (0, 2, 3, 5) else {8838: 2}) for k, (x, y) in enumerate(_sp6) for t in (k * 100, 5000 + k * 100)]
+_rpl = _bm(_pq); _lpl = _rpl["lap"]["plant"]
+_gpl = lambda r, t: sorted((round(r["groups"][i]["x"], 1), round(r["groups"][i]["y"], 1)) for i in t["seq"])
+_lpt = "\n".join(OR.lua_lines({1419: _rpl}))
+check(sorted(_lpl) == [8846] and _gpl(_rpl, _lpl[8846]) == [(.2, .2), (.2, .8), (.8, .2), (.8, .8)] and 2300 < _lpl[8846]["yards"] < 2500
+      and "pl = {[8846]={" in _lpt and not _lpl[8846]["via"],
+      f"una planta: el planificador le hace su propia vuelta si la tienen tres paradas o más, y no todas ({sorted(_lpl)}, {_lpl[8846]['yards']} yd)")
+_rpz = _bm(_pq, {"zonas": [[[.45, .0], [.55, .0], [.55, .5], [.45, .5]]]}); _lpz = _rpz["lap"]["plant"][8846]
+_lzt = "\n".join(OR.lua_lines({1419: _rpz}))
+_lr2 = LuaRuntime(unpack_returned_tuples=True); _lr2.execute("OroborosFarmeo = {\n" + _lzt + "\n}")
+_lz2 = _lr2.eval("OroborosFarmeo.ruta[1419]")
+check(_lpz["via"] and _lpz["yards"] > _lpl[8846]["yards"] and len(list(_lz2.pl[8846].values())) == 4
+      and all(any(k in (f"{a}:{b}", f"{b}:{a}") for k in _lz2.via.keys()) for a, b in
+              [(_lpz["seq"][j] + 1, _lpz["seq"][(j + 1) % 4] + 1) for j in _lpz["via"]]),
+      f"una planta: su vuelta rodea las zonas prohibidas y sus rodeos van a Farmeo.lua ({_lpz['yards']} yd)")
+# y se le pueden quitar paradas a mano sin sacarlas de la vuelta entera
+_rpo = _bm(_pq, {"plantas": {"8846": {"off": [[.8, .8]]}}}); _lpo = _rpo["lap"]["plant"][8846]
+_rp2 = _bm(_pq, {"plantas": {"8846": {"off": [[.8, .8], [.2, .2]]}}})["lap"]["plant"][8846]
+_cle = OR.clean_edits({"plantas": {"8846": {"off": [[.8, .8], [.2, .2]]}, "x": {"off": [[.1, .1]]}, "77": {"off": [[5, 5]]}, "78": {"off": []}}})
+check(len(_lpo["seq"]) == 3 and len(_lpo["off"]) == 1 and _gpl(_rpo, {"seq": _lpo["off"]}) == [(.8, .8)] and _rpo["lap"]["n"] == 6
+      and len(_rp2["seq"]) == 4 and _rp2["off"] == [] and _cle["plantas"] == {"8846": {"off": [[.8, .8], [.2, .2]]}},
+      f"una planta: una parada quitada a mano sale de su vuelta y sigue en la entera; con menos de tres no se aplica ({len(_lpo['seq'])}, {_lpo['off']})")
 _zsw = _bm(_sq, {"zonas": [[[.30, .0], [.40, .0], [.40, .5], [.30, .5]]]})
 check(len(_zsw["lap"]["sweep"]) < 5, "barrido: una parada con rodeo a la entrada o a la salida no se mueve de su centro")
 # nodos enlazados: dos nodos de la misma planta que nunca tienen planta a la vez, vistos los dos en las mismas vueltas
@@ -2325,6 +2372,13 @@ check(len(_grow) == 2 and _grow[0][:6] == (7000, 2, 9, 800, 0, 55) and _grow[1][
       f"gran premio: los corridos pasan al archivo sin duplicarse, vuelta a vuelta y con sus sectores ({_grow[0][:6]})")
 check(_cn == (5, 5, 0) and tuple(_crow) == (5, 5), f"circuitos 2: las vueltas de la carrera pasan al archivo sin duplicarse ({_cn}, {_crow})")
 _tr = _MP.mapa(_mpw, _mpa, 1429)["tramos"]
+_gv = _MP.mapa(_mpw, _mpa, 1429)["gps"]
+check(_gv["n"] == 2 and _gv["zones"] == 1 and len(_gv["records"]) == 1 and (_gv["records"][0]["z"], _gv["records"][0]["N"], _gv["records"][0]["runs"], _gv["records"][0]["best"]["c"]) == (1, 2, 1, 800)
+      and _gv["sectors"][0]["laps"] == 1 and _gv["sectors"][0]["rows"][0] == {"n": 1.0, "c": 100, "secs": 90}
+      and len(_gv["days"]) == 1 and [g["ab"] for g in _gv["days"][0]["gps"]] == [True, False] and _gv["days"][0]["n"] == 10
+      and _gv["days"][0]["gps"][1]["rec"] and _gv["days"][0]["gps"][1]["best"] == 1 and _MP.gps_view([])["n"] == 0
+      and "mpGpsHtml(D)" in open(os.path.join(ROOT, "tools", "planner_ui.html"), encoding="utf-8").read(),
+      f"panel: la pestaña Mapas recibe los grandes premios: récord por zona y vueltas (sin los abandonados), sectores y días ({_gv['records'][0]['N']})")
 _t0 = [r for r in _tr["rows"] if r["i"] == _mo[0]["i"]][0]
 check(_tr["laps"] == 5 and (_t0["v"], _t0["n"], _t0["dry"], _t0["avg"], _t0["c"]) == (5, 2, 3, 0.4, 1000) and _tr["mal"] is None and _tr["min"] == 4,
       f"circuitos 2: cada paso va a la parada más cercana a su centro; lo que cae lejos o no trae centro no cuenta ({_t0})")
@@ -4496,6 +4550,45 @@ check(_mraw("/api/mapas/1422/fondo", _png, "image/png") == (200, {"ok": True, "c
 check(_mraw("/api/mapas/1422/fondo/buscar", b"{}", "application/json")[0] == 200 and _mreq("/api/mapas/1422/fondo")[1] == _webp
       and _mraw("/api/mapas/1423/fondo/buscar", b"{}", "application/json")[0] == 400 and "mp-buscar" in _html,
       "panel: «Buscar el mapa» pone el de la zona por HTTP, y si no lo hay responde con error")
+# importar de PathLab desde el panel: los tramos y la imagen del suelo; y las vueltas por planta en la vista
+import oroboros_pathlab as _PLB, oroboros_mapas as _MPB
+def _fake_lab(work, wow, mapid, log=None, **kw):
+    os.makedirs(os.path.join(work, "mapas"), exist_ok=True)
+    with open(_PLB.ground_path(work, mapid), "wb") as fh: fh.write(_PLB.ground_png(["0122", "1111"]))
+    return {"pairs": 3, "ok": 2, "none": 1, "stops": 2, "suelo": _PLB.ground_stats(["0122", "1111"])}
+_mv0 = _js.loads(_mreq("/api/mapas/1429")[1])
+_pv = _MPB.pathlab(_mpw, _mpa, 1429, "X:/wow", os.path.join(_mpw, "Farmeo.lua"), runner=_fake_lab)
+_sg = _mreq("/api/mapas/1429/suelo")
+import zlib as _zl, struct as _stc
+_iw, _ih = _stc.unpack(">II", _sg[1][16:24]); _il = _stc.unpack(">I", _sg[1][33:37])[0]; _ir = _zl.decompress(_sg[1][41:41 + _il])
+check(_mv0["suelo"] == 0 and _mv0["plants"] == [] and _mv0["medidos"] == 0 and _pv["pathlab"]["pairs"] == 3 and _pv["suelo"] > 0 and _pv["juego"]
+      and _sg[0] == 200 and _sg[1][:8] == b"\x89PNG\r\n\x1a\n" and (_iw, _ih) == (4, 2) and len(_ir) == 2 * (1 + 4 * 4)
+      and _ir[1:5] == bytes(_PLB.GROUND_COLORS["0"]) and _ir[5:9] == b"\x00\x00\x00\x00" and _ir[9:13] == bytes(_PLB.GROUND_COLORS["2"])
+      and _mreq("/api/mapas/7/suelo")[0] == 404 and _mraw("/api/mapas/1429/pathlab", b"{}", "application/json")[0] == 400
+      and _PLB.ground_stats(["0122", "1111"]) == {"nada": 0.125, "tierra": 0.625, "agua": 0.25},
+      "panel: importar de PathLab deja los tramos y la imagen del suelo (rojo sin paso, azul agua), y sin la carpeta del juego da error")
+try:
+    _MPB.pathlab(_mpw, _mpa, 1429, None); _pe = ""
+except ValueError as _e: _pe = str(_e)
+check("--find" in _pe and all(k in _html for k in ("mp-pathlab", "mp-suelo", "data-plant", "Activar / quitar", "mpPlantOf")),
+      "panel: la pestaña Mapas tiene las vueltas por planta, el suelo, importar de PathLab y el interruptor de paradas")
+# el suelo sale de pintar los triángulos de la malla: una tesela de mentira con un triángulo de tierra y otro de agua
+_gl = LuaRuntime(unpack_returned_tuples=True, encoding="latin-1")
+_gl.globals().PL_DIR = ""
+_gl.execute(open(os.path.join(os.path.dirname(_PLB.__file__), "pathlab_harness.lua"), encoding="utf-8").read().encode("utf-8").decode("latin-1"))
+_gl.execute("""local SPAN, LIM = 67108864, 33554432
+local function P(x, y) return (x + LIM) * SPAN + (y + LIM) end
+local key = (31 - 0) * 64 + 31 - 0
+PathlabData = { [0] = { [key] = { "x" } } }
+rawset(_G, "ADDON", ADDON)
+ADDON.PackReader = { read = function() return { vertices = 6, triangles = 2, pieces = 2, first = { 1, 2, 3 }, swim = { false, true },
+    point = { P(0, 0), P(24000, 0), P(0, 24000), P(30000, 30000), P(30000, 18000), P(18000, 30000) }, edge = { 1, 2, 3, 4, 5, 6 } } end }""")
+_gr = _gl.globals().GROUND(0, 600, 600, 600, 600, 12, 12)
+_grw = [_gr[k + 1] for k in range(12)]
+check(_gr.n == 1 and _grw[11][11] == "1" and _grw[11][5] == "1" and _grw[5][11] == "1" and _grw[2][2] == "2" and _grw[3][3] == "2" and _grw[0][0] == "0"
+      and _grw[6][6] == "0" and _grw[0][11] == "0" and sum(r.count("1") for r in _grw) > 20 and 3 < sum(r.count("2") for r in _grw) < 30
+      and _gl.globals().GROUND(5, 600, 600, 600, 600, 12, 12) is None,
+      f"pathlab: el suelo se pinta con los triángulos de la malla: tierra, agua y lo que no tiene paso ({_grw[11]}, {_grw[3]})")
 _srv7.shutdown(); _srv7.server_close()
 check(all(x in _html for x in ('["mapas", "Mapas"]', 'id="v-mapas"', "RENDER.mapas = renderMapas", "/api/mapas/${mpMap}", '"zona", "Zona prohibida"', '"bajada", "Bajada"', "data-inv",
                                "work/mapas/${D.map}.png")),
@@ -5699,6 +5792,12 @@ CAR.Caso = lua.eval("function() error('roto') end")
 check(CAR.Titular(lua.eval("{ n = 7, c = 1 }"), lua.eval("{ rank = {} }"), _cd)[1] == "normal", "carrera: si el caso falla, el titular es el normal")
 CAR.Caso = _caso0
 check(CAR.Caso(lua.eval("{ n = 1, c = 1 }"), lua.eval("{ rank = { pl = 1 }, antes = {}, vueltas = 0 }")) == "record", "carrera: una marca nueva de plantas o de oro es el caso «record»")
+_cx = lambda c, v=5, mis=None: CAR.Caso(lua.eval("{ n = 3, c = %d }" % c), lua.eval("{ rank = { mis = %s }, antes = { oro = 100, mis = 40 }, media = { oro = 80 }, vueltas = %d }" % (mis or "nil", v)))
+_cs = [_cx(95), _cx(30, mis=1), _cx(35), _cx(50), _cx(70), _cx(30, v=2, mis=1)]
+check(_cs == ["casi", "peor", "peor", "mala", "normal", "normal"],
+      f"carrera: a menos de un 10 % del récord es «casi»; la de menos oro, «peor»; bajo el 70 % de la media, «mala»; y con menos de tres vueltas no se juzga ({_cs})")
+check(all(len(list(CAR.FRASES[k].values())) >= 6 for k in ("record", "casi", "normal", "mala", "peor")) and len(list(CAR.MALDITOS.values())) >= 12,
+      "carrera: cada caso tiene media docena de titulares y hay una docena de nombres malditos")
 # tablón
 _b = CAR.Board(1429)
 check(_b.name == "Elwynn" and _b.laps == 2 and _b.ses == 2 and _b.podio[1].text == "4 · 1" and _b.podio[2].text == "6 oro · 1 oro"
@@ -5910,8 +6009,9 @@ _click(_hud.fold)
 check(not RUTA.On() and RUTA.hudState == "off" and RUTA.iconShown is True, "barra: el icono de cerrar cierra el panel")
 _mn = RUTA.Menu()
 _mi = _mn["items"]
-check(_mn.shown and len(list(_mi.values())) == 5 and _mi[1].text.startswith("Modo: ") and _mi[3].text == "Avisos: todo",
-      "barra: el clic derecho abre un menú corto (modo, revés, avisos, tablón, opciones)")
+check(_mn.shown and len(list(_mi.values())) == 8 and _mi[1].text.startswith("Modo: ") and _mi[2].text.startswith("Circuito: ")
+      and _mi[4].text == "Avisos: todo",
+      "barra: el clic derecho abre un menú corto (modo, circuito, revés, avisos, tablón, opciones)")
 RUTA.Menu(); RUTA.Unfold()
 # por personaje
 RUTA.CharSwap()
@@ -6036,47 +6136,111 @@ check(OPC.opened == "ventana" and OPC.frame.shown, "opciones: /oro opciones vent
 OPC.Window()
 lua.execute("Settings = nil; CreateSettingsListSectionHeaderInitializer = nil; OroborosDB.carreraCfg = nil; OroborosDB.ruta.mapAlpha = nil; OroborosDB.config.avisoCebos = nil")
 OPC.category = None
-# ---- Cambio de capa: contadores de reaparición a cero (28/12)
+# ---- Capas: el cambio se nota por el servidor de las criaturas; horas guardadas por capa y competidores (30/12)
 CAPA = ns.RutaCapa
-check(CAPA.ZoneOf("Creature-0-3110-0-12345-1234-0000ABCDEF") == 12345 and CAPA.ZoneOf("Player-1-000A1B2C") is None
-      and CAPA.ZoneOf("Pet-0-3110-0-12345-1234-0000ABCDEF") is None and CAPA.ZoneOf(None) is None,
-      "capa: el número de la zona sale de las criaturas, no de jugadores ni mascotas")
-lua.execute("OroborosDB.ruta.on = true; OroborosDB.ruta.capas = nil; OroborosDB.ruta.capaAuto = nil; MAPID = 1429; IN_INSTANCE = false; LOG = {}")
+check(CAPA.LayerOf("Creature-0-46773-0-3405662-1234-0000ABCDEF") == 46773 and CAPA.LayerOf("Player-1-000A1B2C") is None
+      and CAPA.LayerOf("Pet-0-46773-0-3405662-1234-0000ABCDEF") is None and CAPA.LayerOf(None) is None
+      and CAPA.LayerOf("Vehicle-0-46773-0-3405662-1234-0000ABCDEF") == 46773,
+      "capa: el número de la capa es el del servidor de las criaturas (tercer trozo), no de jugadores ni mascotas")
+lua.execute("""OroborosDB.ruta.on = true; OroborosDB.ruta.capas = nil; OroborosDB.ruta.capaDB = nil; OroborosDB.ruta.capaAuto = nil
+OroborosDB.rivales = nil; MAPID = 1429; IN_INSTANCE = false; LOG = {}
+_oldSpeed, _oldGetTime = GetUnitSpeed, GetTime
+CLOCK = 1000
+function GetTime() return CLOCK end
+function UnitIsPlayer(u) return u == "target" and TARGET and TARGET.player or false end
+function GetUnitSpeed(u) if u == "target" and TARGET and TARGET.spd then return TARGET.spd end return _oldSpeed and _oldSpeed(u) or 0 end""")
 CAPA._forget()
 _cg = lua.eval("OroborosFarmeo.ruta[1429].g[2]")
 RUTA.Mark(1429, _cg.x, _cg.y, G.time(), None)
 check(RUTA.Last(1429, 2) is not None and lua.eval("#OroborosDB.ruta.marks") >= 1, "capa: antes del cambio, la parada tiene su hora")
-def _see(guid):
-    lua.execute(f'TARGET = {{ guid = "{guid}" }}'); fire("PLAYER_TARGET_CHANGED")
-_see("Creature-0-3110-0-500-11-000000000A"); _see("Creature-0-3110-0-500-12-000000000B")
-check(CAPA.Current(1429) == 500 and RUTA.Last(1429, 2) is not None, "capa: la primera criatura fija la capa y las de la misma no tocan nada")
-_see("Creature-0-3110-0-777-13-000000000C"); _see("Creature-0-3110-0-777-13-000000000C")
+_gn = [0]
+def _see(server, same=None):
+    # en Forever el quinto trozo cambia de una criatura a otra: aquí también
+    _gn[0] += 1
+    k = same or _gn[0]
+    lua.execute(f'TARGET = {{ guid = "Creature-0-{server}-0-{9000 + k}-11-{k:010X}" }}'); fire("PLAYER_TARGET_CHANGED")
+_see(500); _see(500)
+check(CAPA.Current(1429) == 500 and CAPA.Number(1429) == 1 and RUTA.Last(1429, 2) is not None and CAPA.Line(1429) == "Capa 1 · sin rivales vistos",
+      "capa: la primera criatura fija la capa (la 1) y las de la misma no tocan nada, aunque su quinto trozo sea otro")
+_see(777, same=901); _see(777, same=901)
 check(CAPA.Current(1429) == 500 and RUTA.Last(1429, 2) is not None, "capa: una sola criatura con otro número no basta, aunque se vea dos veces")
-_see("Creature-0-3110-0-500-11-000000000A"); _see("Creature-0-3110-0-777-14-000000000D")
+_see(500); _see(777)
 check(CAPA.Current(1429) == 500 and RUTA.Last(1429, 2) is not None, "capa: y una de la capa de siempre entre medias borra la sospecha")
-lua.execute('SECRETS["Creature-0-3110-0-777-15-000000000E"] = true'); _see("Creature-0-3110-0-777-15-000000000E")
+lua.execute('SECRETS["Creature-0-777-0-1-15-000000000E"] = true; TARGET = { guid = "Creature-0-777-0-1-15-000000000E" }'); fire("PLAYER_TARGET_CHANGED")
 check(CAPA.Current(1429) == 500, "capa: un valor secreto no se toca")
-lua.execute("SECRETS = {}; IN_INSTANCE = true"); _see("Creature-0-3110-0-777-16-000000000F")
+lua.execute("SECRETS = {}; IN_INSTANCE = true"); _see(777)
 lua.execute("IN_INSTANCE = false")
 check(CAPA.Current(1429) == 500, "capa: dentro de una instancia no se mira")
-lua.execute("MAPID = 1430"); _see("Creature-0-3110-0-900-17-0000000010"); lua.execute("MAPID = 1429")
+lua.execute("MAPID = 1430"); _see(900); lua.execute("MAPID = 1429")
 check(CAPA.Current(1430) == 900 and CAPA.Current(1429) == 500 and RUTA.Last(1429, 2) is not None, "capa: cada mapa lleva su número; cambiar de zona no es cambiar de capa")
-_see("Creature-0-3110-0-777-18-0000000011")
-check(CAPA.Current(1429) == 777 and RUTA.Last(1429, 2) is None and RUTA.Window(1429, 2) is None and lua.eval("#OroborosDB.ruta.marks") == 0
-      and lua.eval("#OroborosDB.ruta.nmarks") == 0 and RUTA.LapState() is None,
-      "capa: dos criaturas distintas con el número nuevo: contadores a cero y vuelta soltada")
+# un competidor en la capa 1: se apunta con el jugador seleccionado y se le mira la montura
+lua.execute('TARGET = { name = "Rivalín", player = true, spd = 14, lvl = 60 }'); fire("PLAYER_TARGET_CHANGED")
+G.SlashCmdList.OROBOROS("capa rival")
+_rv = G.OroborosDB.rivales["Rivalín"]
+check(_rv is not None and _rv.spd == 14 and _rv.n == 0 and _rv.capa == 1 and CAPA.Hard(_rv) == 2 and CAPA.Line(1429) == "Capa 1 · 1 rival: Rivalín*"
+      and CAPA.Rivals(1429, 500)[1] == 2 and any("Competidor apuntado: Rivalín en la capa 1 · montura épica" in str(l) for l in G.LOG.values()),
+      f"capa: /oro capa rival apunta al seleccionado en la capa actual, con su montura ({CAPA.Line(1429)})")
+lua.execute("LOG = {}")
+_see(777)
+check(CAPA.Current(1429) == 777 and CAPA.Number(1429) == 2 and RUTA.Last(1429, 2) is None and RUTA.Window(1429, 2) is None
+      and lua.eval("#OroborosDB.ruta.marks") == 0 and RUTA.LapState() is None and lua.eval("#OroborosDB.ruta.capaDB[1429].L[500].marks") >= 1
+      and CAPA.Line(1429) == "Capa 2 · sin rivales vistos",
+      "capa: dos criaturas distintas con el número nuevo: capa 2, contadores a cero, vuelta soltada y las horas de la 1 guardadas")
 _cl = lua.eval("OroborosDB.ruta.capas[#OroborosDB.ruta.capas]")
-check((_cl.m, _cl.a, _cl.b, _cl.w) == (1429, 500, 777, "auto") and any("cambiado de capa" in str(l) for l in G.LOG.values()),
+check((_cl.m, _cl.a, _cl.b, _cl.w, _cl.n) == (1429, 500, 777, "auto", 2) and any("estás en la 2 (nueva)" in str(l) for l in G.LOG.values()),
       "capa: el cambio queda apuntado y se dice en el chat")
+# otro competidor, a pie, en la capa 2; y la comparación entre capas
+lua.execute('TARGET = { name = "Lento", player = true, spd = 11.2 }'); fire("PLAYER_TARGET_CHANGED"); G.SlashCmdList.OROBOROS("capa rival")
+_bt = CAPA.Best(1429); _tx = " | ".join(CAPA.Text(1429).values())
+check(CAPA.Rivals(1429, 777)[1] == 1 and _bt.n == 2 and _bt.cur and "Capa 1 · hace un momento · competencia 2: Rivalín*" in _tx
+      and "Capa 2 (estás aquí) · ahora · competencia 1: Lento" in _tx and "es esta, la 2" in _tx and "apuntes de paradas guardados" in _tx,
+      f"capa: /oro capa enseña las capas con su competencia y dice cuál es la más tranquila ({_tx})")
+# el juego avisa del traslado: basta una criatura. De vuelta en la 1 se recuperan sus horas y se dice quién había
+lua.execute("LOG = {}"); fire("SHARD_TRANSFER"); _see(500)
+check(CAPA.Current(1429) == 500 and CAPA.Number(1429) == 1 and RUTA.Last(1429, 2) is not None
+      and any("estás en la 1. Recupero lo apuntado" in str(l) and "Rivales vistos aquí: Rivalín*" in str(l) for l in G.LOG.values()),
+      f"capa: tras el aviso del juego basta una criatura; al volver a una capa conocida se recuperan sus horas ({list(G.LOG.values())})")
+_see(777)
+check(CAPA.Current(1429) == 500, "capa: pasado el aviso, una sola criatura vuelve a no bastar")
+# un rival apuntado que aparece en otra capa: se anota solo y se avisa una vez
+_see(777); lua.execute("LOG = {}")
+lua.execute('TARGET = { name = "Rivalín", player = true, spd = 0 }'); fire("PLAYER_TARGET_CHANGED"); fire("PLAYER_TARGET_CHANGED")
+_sp = [str(l) for l in G.LOG.values() if "aquí está tu rival Rivalín (montura épica)" in str(l)]
+check(len(_sp) == 1 and CAPA.Rivals(1429, 777)[1] == 3 and _rv.spd == 14 and CAPA.Best(1429).n == 1 and not CAPA.Best(1429).cur
+      and "la capa 1" in " | ".join(CAPA.Text(1429).values()) and RUTA.hudCapa == "Capa 2 · 2 rivales: Lento, Rivalín*",
+      f"capa: un rival apuntado que aparece se anota en la capa y se avisa una vez; el panel lo enseña en pequeño ({RUTA.hudCapa})")
+# la ocupación en vivo: lo mirado en 20 min en cada capa; manda sobre los rivales apuntados al elegir capa
+_tn = G.time()
+for _k in range(14): CAPA.Look(1429, f"n{_k}", _tn, _k < 7)
+CAPA.Look(1429, "n13", _tn, True); CAPA.Look(1429, "viejo", _tn - 500, True)
+_f2 = CAPA.Fill(1429, 777)
+lua.execute(f"""local L = OroborosDB.ruta.capaDB[1429].L[500]; L.looks = {{}}
+for k = 1, 20 do L.looks[k] = {{ t = L.last - k, id = "m" .. k, a = k <= 2 or nil }} end""")
+_f1 = CAPA.Fill(1429, 500); _b2 = CAPA.Best(1429)
+check(abs(_f2[0] - 8 / 14) < 1e-6 and _f2[1] == 14 and abs(_f1[0] - 0.1) < 1e-6 and _b2.n == 2 and _b2.cur
+      and "Capa 2 · 57 % con planta · 2 rivales" in CAPA.Line(1429) and "10 % de los nodos con planta" in " | ".join(CAPA.Text(1429).values())
+      and CAPA.Fill(1429, 777, _tn + 3000)[0] is None,
+      f"capa: la ocupación en vivo (un nodo, una vez cada 4 min; lo repasado no cuenta) manda al elegir capa ({CAPA.Line(1429)})")
+lua.execute("OroborosDB.ruta.capaDB[1429].L[500].looks = nil; OroborosDB.ruta.capaDB[1429].L[777].looks = nil")
+# lo viejo caduca: los rivales a las tres horas, las horas guardadas a las dos, las capas al día
+_now = G.time()
+check(len(list(CAPA.Rivals(1429, 777, _now + CAPA.RIVAL_FRESH + 60)[0].values())) == 0
+      and CAPA.Layers(1429, _now + CAPA.STASH_KEEP + 60)[1].saved == 0 and len(list(CAPA.Layers(1429, _now + CAPA.LAYER_KEEP + 60).values())) == 0
+      and CAPA.Best(1429, _now + CAPA.RIVAL_FRESH + 60) is None,
+      "capa: los rivales cuentan tres horas, las horas guardadas dos y una capa se olvida al día")
+G.SlashCmdList.OROBOROS("capa olvidar Lento")
+check(G.OroborosDB.rivales["Lento"] is None and CAPA.Rivals(1429, 777)[1] == 2, "capa: /oro capa olvidar quita al competidor")
 RUTA.Mark(1429, _cg.x, _cg.y, G.time(), None)
-G.SlashCmdList.OROBOROS("ruta capa auto")
-_see("Creature-0-3110-0-500-11-000000000A"); _see("Creature-0-3110-0-500-12-000000000B")
+G.SlashCmdList.OROBOROS("capa auto")
+_see(500); _see(500)
 check(CAPA.Current(1429) == 500 and RUTA.Last(1429, 2) is not None and lua.eval("OroborosDB.ruta.capaAuto") is False,
-      "capa: con el reinicio automático apagado se sigue la capa, pero no se borra nada")
+      "capa: con el seguimiento apagado se sabe la capa, pero no se toca nada")
 G.SlashCmdList.OROBOROS("ruta capa")
-check(RUTA.Last(1429, 2) is None and lua.eval("OroborosDB.ruta.capas[#OroborosDB.ruta.capas].w") == "mano", "capa: /oro ruta capa lo hace a mano")
-G.SlashCmdList.OROBOROS("ruta capa auto")
+check(RUTA.Last(1429, 2) is None and lua.eval("OroborosDB.ruta.capas[#OroborosDB.ruta.capas].w") == "mano", "capa: /oro ruta capa (o /oro capa reset) lo pone a cero a mano")
+G.SlashCmdList.OROBOROS("capa auto")
 check(lua.eval("OroborosDB.ruta.capaAuto") is None and ns.Opciones.Find("capaAuto") is not None, "capa: se vuelve a encender, y está en las opciones")
+lua.execute("GetUnitSpeed, GetTime, UnitIsPlayer, TARGET = _oldSpeed, _oldGetTime, nil, nil; OroborosDB.rivales = nil; OroborosDB.ruta.capaDB = nil")
+CAPA._forget()
 # Grandes premios: fuera de uno nada cuenta; salida fija, calentamiento, N vueltas cruzando la salida y totales
 GPX = ns.GP
 GPX.legacy = False
@@ -6168,10 +6332,167 @@ G.SlashCmdList.OROBOROS("gp 1"); _go(0.5, 0.2, 5000); _go(0.8, 0.5, 5100); _go(0
 _gs = list(lua.eval("OroborosDB.carrera[1429].gps").values())
 check(G.OroborosDB.gp is None and _gs[-1].z == GPX.Zone(1429).t and GPX.Best(1429, 1) is not None and _gs[-1].rec,
       "zona: el gran premio corrido en ella lleva su marca y es el primero de esa zona")
+# varias zonas por mapa: cada una con sus paradas, su salida y sus récords
+_z2 = GPX.SetZone(1429, lua.eval("{ { 0.05, 0.05 }, { 0.65, 0.05 }, { 0.65, 0.95 }, { 0.05, 0.95 } }"))
+_zl = GPX.Zones(1429)
+check(tuple(_z2) == (4, 2) and len(list(_zl[0].values())) == 2 and _zl[1] == 2 and sorted(RUTA.Circuit(1429).ord.values()) == [1, 2, 5, 6]
+      and GPX.StartStop(1429)[0] == 2 and GPX.Best(1429, 1) is None, f"zonas: una segunda zona se guarda junto a la primera y queda puesta, sin récords todavía ({tuple(_z2)})")
+GPX.SetStart(1429, 0.2, 0.8); _s2 = GPX.StartStop(1429)[0]
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("gp zona 1")
+_s1 = GPX.StartStop(1429)[0]; _o1 = sorted(RUTA.Circuit(1429).ord.values()); _b1 = GPX.Best(1429, 1)
+G.SlashCmdList.OROBOROS("gp zona 0"); _o0 = len(list(RUTA.Circuit(1429).ord.values())); _b0 = GPX.Best(1429, 2); _s0 = GPX.StartStop(1429)[0]
+G.SlashCmdList.OROBOROS("gp zona 2"); _s2b = GPX.StartStop(1429)[0]
+G.SlashCmdList.OROBOROS("gp zona 7"); G.SlashCmdList.OROBOROS("gp zona lista")
+check((_s2, _s1, _s0, _s2b) == (6, 2, 2, 6) and _o1 == [2, 3, 4, 5] and _b1 is not None and _o0 == 6 and _b0.c == 50000 and GPX.Zones(1429)[1] == 2
+      and any("no hay zona 7" in l for l in G.LOG.values()) and any("Zonas de carrera de este mapa: 2" in l for l in G.LOG.values())
+      and "(la 2 de 2)" in GPX.Text(1429)[0],
+      f"zonas: /oro gp zona <n> cambia de zona (0, el mapa entero), y cada una recuerda su salida y sus récords ({(_s2, _s1, _s0, _s2b)})")
+_cz = GPX.ClearZone(1429); _zl2 = GPX.Zones(1429)
+check(_cz and len(list(_zl2[0].values())) == 1 and _zl2[1] == 0 and GPX.StartStop(1429)[0] == 2, "zonas: borrar la puesta deja las demás y vuelve al mapa entero con su salida")
+G.SlashCmdList.OROBOROS("gp zona 1")
 G.SlashCmdList.OROBOROS("gp zona borrar")
 lua.execute("WorldMapFrame = nil")
 check(GPX.Zone(1429) is None and len(list(RUTA.Circuit(1429).ord.values())) == 6 and GPX.Best(1429, 2).c == 50000,
       "zona: al borrarla el circuito vuelve a ser el mapa entero, con sus récords de antes")
+# circuito de una sola planta: las paradas que la tienen, con su salida, sus récords y la comparativa con el mapa entero
+_mg = RUTA.Map(1429).g
+for _i in range(1, 7): _mg[_i].it = lua.eval("{ 765, 2589 }" if _i in (2, 4, 5, 6) else "{ 2589 }")
+lua.execute("_IT765 = OroborosDB.items[765]; OroborosDB.items[765] = { n = 'Gromsanguina' }; LOG = {}")
+check(GPX.FindPlant(1429, "groms") == 765 and GPX.FindPlant(1429, "|hitem:8846:0|h") == 8846 and GPX.FindPlant(1429, "nada de nada") is None,
+      "una planta: se elige por parte del nombre, por número o por enlace")
+G.SlashCmdList.OROBOROS("gp planta nada de nada"); G.SlashCmdList.OROBOROS("gp planta groms")
+_pz = GPX.Zone(1429); _po = sorted(RUTA.Circuit(1429).ord.values())
+G.SlashCmdList.OROBOROS("gp solo gromsanguina")
+check(_pz is not None and _pz.item == 765 and _po == [2, 4, 5, 6] and GPX.ZoneName(_pz) == "solo Gromsanguina" and GPX.StartStop(1429)[0] == 2
+      and len(list(GPX.Zones(1429)[0].values())) == 1 and GPX.Best(1429, 2) is None and RUTA.mapZone in (0, None)
+      and any(l.startswith("uso: /oro gp planta") or "uso: /oro gp planta" in l for l in G.LOG.values()) and "solo Gromsanguina, 4 paradas" in GPX.Text(1429)[0],
+      f"una planta: /oro gp planta deja en el circuito solo las paradas que la tienen, como una zona más ({_po})")
+lua.execute("OroborosDB.carrera[1429].zona.objs[111] = true")
+_mn = [NN._minor(1429, lua.eval("{ id = { 222 } }")), NN._minor(1429, lua.eval("{ id = { 111 } }")), NN._minor(1429, lua.eval("{ id = {} }"))]
+check(_mn == [True, False, False], f"una planta: los nodos de otra planta de la misma parada no deciden si toca ir ({_mn})")
+# con la vuelta del panel puesta, la de una planta no la hereda: hace la suya, más corta
+_mr = RUTA.Map(1429); _mr.lap = lua.eval("{ 2, 5, 4, 6, 1, 3 }")
+_ow = list(RUTA.Circuit(1429).ord.values()); _owy = RUTA.Circuit(1429).yards
+_k2 = _ow.index(2); _ow = _ow[_k2:] + _ow[:_k2]
+lua.execute("_ZIT = OroborosDB.carrera[1429].zona.item; OroborosDB.carrera[1429].zona.item = nil; OroborosDB.carrera[1429].zona.pts = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } }")
+_mr.lap = lua.eval("{ 2, 5, 4, 6 }"); _fl = list(RUTA.Circuit(1429).ord.values()); _fly = RUTA.Circuit(1429).yards
+lua.execute("OroborosDB.carrera[1429].zona.item = _ZIT; OroborosDB.carrera[1429].zona.pts = nil")
+_mr.lap = None
+check(_ow in ([2, 4, 5, 6], [2, 6, 5, 4]) and _fl == [2, 5, 4, 6] and _owy < _fly and sorted(RUTA.Circuit(1429).ord.values()) == [2, 4, 5, 6],
+      f"una planta: el circuito lleva su propio orden y no el de la vuelta entera sin las paradas que sobran ({_ow}, {_owy} frente a {_fly} yardas)")
+# y si el panel trae hecha la vuelta de esa planta (`pl`, con los caminos a pie), se respeta
+_mr.pl = lua.eval("{ [765] = { 2, 5, 4, 6 } }"); _pm = list(RUTA.Circuit(1429).ord.values())
+_mr.pl = None
+check(_pm == [2, 5, 4, 6] and sorted(RUTA.Circuit(1429).ord.values()) == [2, 4, 5, 6],
+      f"una planta: la vuelta de la planta que viene del panel manda sobre la calculada en el juego ({_pm})")
+G.SlashCmdList.OROBOROS("gp 1"); _go(0.5, 0.2, 5500); _go(0.8, 0.8, 5560); _go(0.5, 0.8, 5620); _cpk(5, _G0 + 5621, "[765] = 4"); _go(0.5, 0.2, 5800)
+_cmp = list(GPX.Compare(1429).values()); lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("gp zona lista")
+check(G.OroborosDB.gp is None and len(_cmp) == 2 and _cmp[0].name == "el mapa entero" and _cmp[1].name == "solo Gromsanguina" and _cmp[1].on
+      and _cmp[1].gps == 1 and _cmp[1].laps == 1 and _cmp[1].lap == 400 and abs(_cmp[1].gph - 40000 * 9) < 1 and "COMPARATIVA" in GPX.Text(1429)[0]
+      and any("solo Gromsanguina:" in l and "por hora" in l for l in G.LOG.values()),
+      f"una planta: sus grandes premios se comparan con los del mapa entero por oro por hora y tiempo por vuelta ({[(c.name, c.gps) for c in _cmp]})")
+NN._minor(1429, lua.eval("{ id = { 222 } }")); GPX.ClearZone(1429)
+check(GPX.Zone(1429) is None and not NN._minor(1429, lua.eval("{ id = { 222 } }")) and len(list(RUTA.Circuit(1429).ord.values())) == 6 and GPX.StartStop(1429)[0] == 2,
+      "una planta: al quitarla vuelve el circuito entero")
+# el circuito se elige también en las opciones, como los sonidos: el mapa entero, una planta o una zona dibujada
+_oc = ns.Opciones.Find("circuito"); _och = [tuple(c.values()) for c in ns.Opciones.Choices(_oc).values()]
+lua.execute("LOG = {}"); _oc.set("p765"); _oz1 = (GPX.Zone(1429) and GPX.Zone(1429).item, _oc.get(), ns.Opciones.Text(_oc), sorted(RUTA.Circuit(1429).ord.values()))
+lua.execute("OroborosDB.gp = { map = 1429 }"); _oc.set("0"); _oz2 = _oc.get(); lua.execute("OroborosDB.gp = nil")
+_oc.set("0"); _oz3 = (GPX.Zone(1429), _oc.get()); _ost = ns.Opciones.Step(_oc); _oc.set("0")
+_olg = " | ".join(G.LOG.values())
+check(_och[0] == ("0", "El mapa entero") and ("p765", "Solo Gromsanguina (4)") in _och and _oz1 == (765, "p765", "Solo Gromsanguina (4)", [2, 4, 5, 6])
+      and _oz2 == "p765" and "no se ha cambiado" in _olg and "Circuito: solo Gromsanguina." in _olg and _oz3 == (None, "0") and _ost == _och[1][0]
+      and GPX.Zone(1429) is None and len(list(GPX.Zones(1429)[0].values())) == 1,
+      f"opciones: el circuito del mapa (entero, una planta o una zona) se elige como las demás opciones, salvo en carrera ({_och}, {_oz1})")
+# y en el menú del panel (clic derecho): un botón que pasa de un circuito al siguiente sin cerrar el menú
+_mn = lua.eval("""(function()
+    local m = ns.Ruta.Menu(UIParent)
+    if not m.shown then m = ns.Ruta.Menu(UIParent) end
+    local b
+    for _, it in ipairs(m.items) do if it.label():find("^Circuito") then b = it end end
+    local t0 = b.label()
+    b.scripts.OnClick(b)
+    local t1, open = b.label(), m.shown
+    local zi = ns.GP.Zone(1429) and ns.GP.Zone(1429).item
+    ns.Opciones.Find("circuito").set("0")
+    m:Hide()
+    return t0 .. " > " .. t1 .. " > " .. tostring(open) .. " > " .. tostring(zi) .. " > " .. #m.items
+end)()""")
+check(_mn == "Circuito: El mapa entero > Circuito: Solo Gromsanguina (4) > true > 765 > 8",
+      f"panel: el menú del clic derecho cambia el circuito del mapa (entero, una planta…) y sigue abierto ({_mn})")
+GPX.UseZone(1429, 1); GPX.ClearZone(1429)
+for _i in range(1, 7): _mg[_i].it = None
+lua.execute("OroborosDB.items[765] = _IT765")
+# ocupación: pasada la reaparición, un sitio tiene planta solo parte de las veces (las plantas saltan de sitio)
+import oroboros_ruta as _ORO
+_og = [{"kind": "n", "nodes": [{"ids": [5], "pts": [(0.1 * (k + 1), 0.1)], "value": 100.0}]} for k in range(6)]
+_otl = {(k, 0): [e for c in range(40) for e in (
+    [(c * 10000, "o"), (c * 10000 + 60, "v"), (c * 10000 + 900, "h" if (c + k) % 4 == 0 else "v")])] for k in range(6)}
+_oc = _ORO.learn_occ(_og, _otl)
+_oc1 = _ORO.learn_occ(_og, {(0, 0): _otl[(0, 0)][:15]})
+# por franja del día: de madrugada (hora local 3) siempre hay planta; por la tarde (15), nunca
+import time as _tm
+_d0 = int(_tm.mktime((2026, 12, 1, 0, 0, 0, 0, 0, -1)))
+_htl = {(k, 0): [e for c in range(30) for hh, st in ((3, "h"), (15, "v")) for e in (
+    [(_d0 + c * 86400 + hh * 3600, "o"), (_d0 + c * 86400 + hh * 3600 + 900, st)])] for k in range(6)}
+_oh = _ORO.learn_occ(_og, _htl)["hours"]
+check(_oh == [{"h": 3, "n": 180, "occ": 1.0}, {"h": 15, "n": 180, "occ": 0.0}] and isinstance(_oc["hours"], list) and "Por franja" in open(os.path.join(os.path.dirname(_ORO.__file__), "planner_ui.html"), encoding="utf-8").read(),
+      f"ocupación: también por franja del día (depende de la gente que haya), y la pestaña Mapas la enseña ({_oh})")
+check(_oc["state"] == "medido" and _oc["n"] == 240 and _oc["occ"] == 0.25 and _oc["use"] and _oc["score"] < _oc["score_def"] and _oc["lo"] == 60
+      and 120 < _oc["hi"] <= 600 and all(v == 0.25 for v in _oc["nodes"].values()) and len(_oc["nodes"]) == 6
+      and _oc["alive"] == [{"id": 5, "nodes": 6, "alive": 1.5}] and _oc1["state"] == "aprendiendo" and not _oc1["use"] and _oc1["need"] == 35,
+      f"ocupación: se mide cuántas veces tiene planta un sitio cuando ya tocaba, y cuántas hay vivas a la vez ({_oc['occ']}, {_oc['lo']}-{_oc['hi']}, {_oc['score']} frente a {_oc['score_def']})")
+_olk = _ORO.learn_occ(_og, _otl, [{"nodes": [(0, 0), (1, 0)]}])
+check(_olk["nodes"][(0, 0)] == _olk["nodes"][(1, 0)] and 0.1 < _olk["nodes"][(0, 0)] < 0.25 and sum(a["nodes"] for a in _olk["alive"]) == 6,
+      f"ocupación: dos sitios enlazados son un nodo y se reparten su ocupación ({_olk['nodes'][(0, 0)]})")
+for _i in range(1, 7): _mg[_i].oc = 0.25; _mg[_i].ndc = None
+_far = lua.eval("time()") + 500000
+_pa = [round(RUTA.ProbAt(1429, _i, _mg[_i], _far), 3) for _i in range(1, 7)]
+_adv = RUTA.LapAdvice(1429)
+check(RUTA.WayMin(1429) == 0.125, "ocupación: lo que pilla de camino entra con la mitad de lo normal del mapa, no con el 50 %")
+check(RUTA.Fill(1429) == 0.25 and all(p <= 0.25 + 1e-9 for p in _pa) and max(_pa) == 0.25 and ("Vueltas de" not in _adv or "Lo normal aquí, sin nadie más, es un 25 %" in _adv),
+      f"ocupación: en el juego, una parada a la que ya le toca tiene planta con la probabilidad medida, no seguro ({_pa})")
+for _i in range(1, 7): _mg[_i].oc = None; _mg[_i].ndc = None
+check(RUTA.Fill(1429) is None and RUTA.WayMin(1429) == 0.5 and round(RUTA.ProbAt(1429, 3, _mg[3], _far), 3) in (0.6, 1.0), "ocupación: sin medir, todo sigue como antes")
+# PathLab fuera del juego: la caja del mapa sale de casar recogidas con puntos de aparición; los tramos, a farm_paths
+import oroboros_pathlab as _PL
+_bx0 = {"inst": 0, "top": 3000.0, "left": -2000.0, "w": 4000, "h": 2000}
+_bpk = [(900 + k % 2, 0.1 + 0.07 * k, 0.2 + 0.05 * ((k * 3) % 7)) for k in range(9)]
+_bsp = {}
+for _i, _x, _y in _bpk:
+    _wx, _wy = _PL.to_world(_bx0, _x, _y); _bsp.setdefault((0, _i), []).append((_wx + 2, _wy - 1))
+for _k in range(40): _bsp[(0, 900 + _k % 2)].append((-9000 + 137 * _k, 5000 - 211 * _k)); _bsp.setdefault((1, 900), []).append((100 * _k, 77 * _k))
+_bf = _PL.fit_box(_bpk, _bsp, 4000, 2000)
+_bm2 = _PL.to_map(_bx0, *_PL.to_world(_bx0, 0.3, 0.7))
+check(_bf is not None and _bf["inst"] == 0 and abs(_bf["top"] - 3002) < 0.2 and abs(_bf["left"] + 2001) < 0.2 and _bf["n"] == 9 and _bf["err"] < 0.5
+      and abs(_bm2[0] - 0.3) < 1e-9 and abs(_bm2[1] - 0.7) < 1e-9 and _PL.fit_box(_bpk[:3], _bsp, 4000, 2000) is None,
+      f"pathlab: la caja del mapa sale de casar tus recogidas con los puntos de aparición ({_bf})")
+_th = _PL.thin([(k, 0 if k != 10 else 50) for k in range(21)], 3)
+check(len(_th) == 3 and (10, 50) in _th and len(_PL.thin([(0, 0), (1, 1)])) == 0, f"pathlab: de un camino se guardan los puntos que mejor dan su forma ({_th})")
+_pg = [{"x": 0.1 * (k + 1), "y": 0.5, "kind": "n"} for k in range(4)]
+_asked = []
+def _ask(inst, a, b):
+    _asked.append((inst, a, b))
+    if abs(a[1] - b[1]) > 500: return None, "no way on foot"
+    return 123.4, [a, ((a[0] + b[0]) / 2 + 30, (a[1] + b[1]) / 2), b]
+_prow = _PL.measure(_pg, [0, 1, 2, 3], _bx0, _ask, done={(0.1, 0.5, 0.2, 0.5)})
+_p13 = [r for r in _prow if (r["ax"], r["bx"]) == (0.2, 0.3)][0]
+check(len(_prow) == 5 and len(_asked) == 5 and all(a[0] == 0 for a in _asked) and _p13["yards"] == 123 and len(_p13["pts"]) == 1
+      and abs(_p13["pts"][0][0] - 0.25) < 1e-3 and abs(_p13["pts"][0][1] - 0.485) < 1e-3
+      and [r["yards"] for r in _prow if (r["ax"], r["bx"]) == (0.1, 0.4)] == [-1],
+      f"pathlab: cada parada se mide con sus vecinas una vez, lo ya medido no se repite y lo que no tiene camino queda como -1 ({len(_prow)})")
+for _k, _g in enumerate(_pg): _g["items"] = [8846] if _k in (0, 2, 3) else [8838]
+_pss = _PL.plant_stops(_pg, [0, 1, 2, 3]); _n0 = len(_asked)
+_prw2 = _PL.measure(_pg, [0, 1, 2, 3], _bx0, _ask, done={(r["ax"], r["ay"], r["bx"], r["by"]) for r in _prow} | {(0.1, 0.5, 0.2, 0.5)}, subsets=_pss)
+check(_pss == [[0, 2, 3]] and len(_asked) == _n0 and _prw2 == [], f"pathlab: las paradas de cada planta se miden también entre sí, sin repetir lo medido ({_pss})")
+_pdb = os.path.join(_tf.mkdtemp(), "a.sqlite")
+_pc = sqlite3.connect(_pdb); _pc.executescript("CREATE TABLE markets (market_id INTEGER PRIMARY KEY, key TEXT);"
+    "CREATE TABLE farm_paths (market_id INTEGER, map INTEGER, ax REAL, ay REAL, bx REAL, by REAL, yards INTEGER, pts TEXT, t INTEGER, PRIMARY KEY (market_id, map, ax, ay, bx, by)) WITHOUT ROWID;"
+    "INSERT INTO markets VALUES (1, 'M-A');"); _pc.commit(); _pc.close()
+_PL.save(_pdb, "M-A", 1423, _prow, now=5); _PL.save(_pdb, "M-A", 1423, _prow, now=6)
+_prd = _ORO.read_paths(_pdb, "M-A")
+check(len(_prd[1423]) == 5 and sorted(p["yards"] for p in _prd[1423])[0] == -1 and any(p["pts"] for p in _prd[1423]),
+      "pathlab: los tramos quedan en farm_paths, donde el planificador ya los lee, sin duplicarse")
 # sonido de los grandes premios: efectos por planta y por momento de la carrera, y música en bucle
 lua.execute("""SNDS = {}; MUSIC = nil
 function PlaySoundFile(p, ch) SNDS[#SNDS + 1] = p:match("([%w_]+)%.ogg$") .. ":" .. tostring(ch) return true, 1 end
@@ -6394,6 +6715,67 @@ check(PNL.vaciadas(sqlite3.connect(arch_s)) ["houses"] == [], "panel: sin tablas
 check(VAC.for_market(arch_s, "M") == {} and 7 in VAC.for_market(_va0, "V-Alliance", _vnow), "vaciadas: el plan las lee por mercado, y sin casa de la API no hay ninguna")
 _ui = open(os.path.join(TOOLS, "planner_ui.html"), encoding="utf-8").read() if "TOOLS" in globals() else open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "planner_ui.html"), encoding="utf-8").read()
 check("renderVaciadas" in _ui and '["vaciadas", "Vaciadas"]' in _ui and "fDrain(z.drain" in _ui, "página: pestaña Vaciadas y línea de la vaciada en Farmear")
+
+# ---- Medir la vuelta con PathLab (/oro ruta medir): caminos reales entre paradas, para no cruzar montañas ----
+_mpk = lambda t, x, y, pid: {"t": t, "x": x, "y": y, "kind": "n", "id": pid, "copper": 0, "items": {8846: 2}}
+_sq = [_mpk(t, x, y, 60 + k) for k, (x, y) in enumerate([(.2, .2), (.8, .2), (.8, .8), (.2, .8)]) for t in (k * 10, 2000 + k * 10)]
+_sqm = lambda real=None: OR.build_map(1419, [], _sq, {1419: {"w": 1000, "h": 1000}}, {8846: 3000}.get, 60000, real=real)
+_q0 = _sqm()
+_qi = {(round(g["x"], 1), round(g["y"], 1)): i for i, g in enumerate(_q0["groups"])}
+_adj = lambda r, a, b: any({x, y} == {_qi[a], _qi[b]} for x, y in zip(r["lap"]["seq"], r["lap"]["seq"][1:] + r["lap"]["seq"][:1]))
+_q1 = _sqm([{"ax": .2, "ay": .2, "bx": .8, "by": .2, "yards": 1500, "pts": [[.5, .5]]}])
+check(_q0["lap"]["yards"] == 2400 and _q0["lap"]["real"] == 0 and _adj(_q0, (.2, .2), (.8, .2))
+      and not _adj(_q1, (.2, .2), (.8, .2)) and 2890 < _q1["lap"]["yards"] < 2905,
+      f"medir: con una montaña medida entre dos paradas, la vuelta deja de unirlas ({_q0['lap']['yards']} → {_q1['lap']['yards']})")
+_q2 = _sqm([{"ax": .2, "ay": .2, "bx": .8, "by": .2, "yards": -1, "pts": []}, {"ax": .21, "ay": .2, "bx": .2, "by": .8, "yards": 600, "pts": [[.2, .5]]},
+            {"ax": .2, "ay": .8, "bx": .8, "by": .8, "yards": 600, "pts": []}, {"ax": .8, "ay": .8, "bx": .8, "by": .2, "yards": 600, "pts": []}])
+_qv = [v for k, v in _q2["lap"]["via"].items() if len(v) >= 2]
+check(_q2["lap"]["yards"] == 3600 and _q2["lap"]["real"] == 4 and len(_qv) == 1 and {tuple(q) for q in _qv[0]} >= {(.8, .8), (.2, .8)},
+      f"medir: sin camino directo, el tramo encadena los medidos y pasa por las paradas de en medio ({_q2['lap']['yards']}, {_q2['lap']['via']})")
+check('["' in "\n".join(OR.lua_lines({1419: _q2})) and "via = {" in "\n".join(OR.lua_lines({1419: _q2})), "medir: los puntos del camino real van a Farmeo.lua como rodeo")
+_q3 = _sqm([{"ax": .5, "ay": .5, "bx": .51, "by": .5, "yards": 9000, "pts": []}])
+check(_q3["lap"]["yards"] == 2400 and _q3["lap"]["real"] == 0, "medir: un tramo que no casa con ninguna parada no cambia nada")
+with _tf.TemporaryDirectory() as _tdp:
+    _arp = os.path.join(_tdp, "a.sqlite")
+    _conp = OA.open_archive(_arp)
+    _fp = {"paths": {1: {"m": 1419, "ax": .2, "ay": .2, "bx": .8, "by": .2, "yd": 1500, "p": {1: .5, 2: .5, 3: .6, 4: .4}, "t": 5},
+                     2: {"m": 1419, "ax": .2, "ay": .2, "bx": .8, "by": .2, "yd": 1400, "p": {}, "t": 9}, 3: {"m": 1419, "ax": .2}}}
+    OA.append_farm(_conp, {"farm": dict(_fp, paths={1: _fp["paths"][1]})}, "R-Alliance"); _conp.commit()
+    _rp1 = OR.read_paths(_arp, "R-Alliance")
+    OA.append_farm(_conp, {"farm": _fp}, "R-Alliance"); _conp.commit(); _conp.close()
+    _rp2 = OR.read_paths(_arp, "R-Alliance")
+    check(_rp1 == {1419: [{"ax": .2, "ay": .2, "bx": .8, "by": .2, "yards": 1500, "pts": [[.5, .5], [.6, .4]]}]}
+          and [(q["yards"], q["pts"]) for q in _rp2[1419]] == [(1400, [])] and OR.read_paths(_arp, "otro") == {},
+          f"medir: farm.paths pasa al archivo, la última medida de una pareja manda y el planificador la lee ({_rp2})")
+MED = ns.RutaMedir
+lua.execute("""_M_F, _M_PL, _M_POS, _M_W = OroborosFarmeo.ruta, PathlabAPI, ns.Ruta.pos, C_Map.GetWorldPosFromMapPos
+OroborosFarmeo.ruta = { [1429] = { w = 1000, h = 1000, g = {
+  { x = 0.2, y = 0.2, k = "n", v = 100, r = 600, o = "own", it = {} }, { x = 0.8, y = 0.2, k = "n", v = 100, r = 600, o = "own", it = {} },
+  { x = 0.8, y = 0.8, k = "n", v = 100, r = 600, o = "own", it = {} } } } }
+OroborosDB.farm.paths = nil
+C_Map.GetWorldPosFromMapPos = function(m, v) return 0, { x = v.y * 1000, y = v.x * 1000 } end
+PLQ = {}
+PathlabAPI = { version = 3, FindWorldPath = function(inst, ax, ay, bx, by, cb)
+  PLQ[#PLQ + 1] = { inst, ax, ay, bx, by }
+  if #PLQ == 2 then cb(nil, "no way on foot") else cb({ length = 777.4, points = { { x = ax, y = ay }, { x = (ax + bx) / 2, y = (ay + by) / 2 }, { x = bx, y = by } } }) end
+  return true end }
+ns.Ruta.pos = { map = 1429, x = 0.2, y = 0.2 }
+function _drain() local n = 0 while #TIMERS > 0 and n < 200 do n = n + 1; local f = table.remove(TIMERS, 1); f() end end
+LOG = {}""")
+G.SlashCmdList.OROBOROS("ruta medir"); lua.execute("_drain()")
+_mp = [(e.ax, e.ay, e.bx, e.by, e.yd, list(e.p.values())) for e in G.OroborosDB.farm.paths.values()]
+check(_mp == [(.2, .2, .8, .2, 777, [.5, .2]), (.2, .2, .8, .8, -1, []), (.8, .2, .8, .8, 777, [.8, .5])] and list(lua.eval("PLQ[1]").values()) == [0, 200, 200, 200, 800],
+      f"medir: pide a PathLab el camino entre paradas vecinas y apunta yardas y puntos; sin camino, -1 ({_mp})")
+check(not MED.Running() and any("medidos 2 tramos" in str(l) and "1 sin camino" in str(l) and "/reload" in str(l) for l in G.LOG.values()),
+      f"medir: al acabar lo dice y pide /reload ({list(G.LOG.values())[-1]})")
+lua.execute("LOG = {}"); G.SlashCmdList.OROBOROS("ruta medir"); lua.execute("_drain()")
+check(lua.eval("#PLQ") == 3 and any("3 ya estaban" in str(l) for l in G.LOG.values()), "medir: lo ya medido no se vuelve a pedir")
+G.SlashCmdList.OROBOROS("ruta medir todo"); lua.execute("_drain()")
+check(lua.eval("#PLQ") == 6 and lua.eval("#OroborosDB.farm.paths") == 3, "medir: «todo» lo repite sin duplicar los tramos")
+lua.execute("PathlabAPI = nil; LOG = {}"); G.SlashCmdList.OROBOROS("ruta medir")
+check(any("hace falta PathLab" in str(l) for l in G.LOG.values()) and not MED.Running(), "medir: sin PathLab lo dice y no hace nada")
+lua.execute("OroborosFarmeo.ruta, PathlabAPI, ns.Ruta.pos, C_Map.GetWorldPosFromMapPos = _M_F, _M_PL, _M_POS, _M_W; OroborosDB.farm.paths = nil; LOG = {}")
+RUTA.Rebuild()
 
 print("\nTODO OK" if ok else "\nHAY FALLOS")
 for line in list(G.LOG.values())[-8:]:

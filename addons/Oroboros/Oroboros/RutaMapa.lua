@@ -243,6 +243,7 @@ local function drawMap()
         local drawing = G and G.Drawing()
         if drawing and drawing.map ~= map then drawing = nil end
         local zone = drawing or (G and G.Zone(map))
+        if zone and not zone.pts then zone = nil end       -- una zona de una sola planta no tiene contorno
         Ruta.mapZone = zone and #zone.pts or 0
         if zone then
             local zc = drawing and GOLD or WHITE

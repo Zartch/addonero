@@ -730,7 +730,7 @@ def route(archive, market, gm_base, ac, prices, farm, meas=None):
         oroboros_ruta.write_base(work, market, points, node_items, val, picks, rate.get("gph"), kinds, maps)
     edits = oroboros_ruta.load_edits(work) if work else {}
     out = oroboros_ruta.build(points, picks, sizes, val, rate.get("gph"), node_items, kinds, maps, edits,
-                              oroboros_ruta.read_obs(archive, market))
+                              oroboros_ruta.read_obs(archive, market), oroboros_ruta.read_paths(archive, market))
     if work:
         oroboros_ruta.save_params(work, out)
     return out
