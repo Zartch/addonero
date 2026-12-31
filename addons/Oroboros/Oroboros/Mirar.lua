@@ -229,7 +229,44 @@ end
 -- mundo (no sobre una ventana): si no se cumple, no se lee y vale la regla de pasar de largo.
 local POINT_YARDS = 12      -- lo que cubre la lectura de un punto, a cada lado
 local AUTO_EVERY = 2        -- s mínimos entre dos tandas de lecturas
+local STILL_SECS = 0.3      -- s que el ratón tiene que llevar quieto para leer (una lectura dura 3 o 4 fotogramas)
 local still = { n = 0 }
+
+-- Cuánto lleva quieto el ratón. Antes se pedía un repaso entero (1 s) sin moverlo y casi nunca se cumplía yendo
+-- montado; se mira cada fotograma (es una resta) y basta una pausa corta.
+local mouse = { t = 0 }
+local watcher = CreateFrame and CreateFrame("Frame") or nil
+if watcher and watcher.SetScript then
+    watcher:SetScript("OnUpdate", function()
+        if not (GetCursorPosition and GetTime) then return end
+        local cx, cy = GetCursorPosition()
+        if cx ~= mouse.x or cy ~= mouse.y then mouse.x, mouse.y, mouse.t = cx, cy, GetTime() end
+    end)
+end
+Mirar._watch = watcher      -- para las pruebas
+function Mirar.StillFor()
+    if not (mouse.x and GetTime) then return nil end
+    return GetTime() - mouse.t
+end
+
+-- Hasta dónde ves tú un nodo en el minimapa: lo que el juego enseña (aprendido) sin pasar de lo que cabe con tu zoom
+function Mirar.View()
+    local ok, rad = pcall(radius)
+    return math.min(Mirar.Sight(), (ok and rad or RADIUS[0]) * 0.9)
+end
+
+-- Por qué no se ha podido leer cuando había algo que leer: OroborosDB.mirarNo = { [motivo] = veces }, una cada 5 s.
+-- Sirve para saber, fuera del juego, qué es lo que más estorba (el ratón moviéndose, un botón pulsado, una ventana).
+local function blocked(why, map, x, y, now)
+    if not OroborosDB or (still.no and now - still.no < 5) then return false end
+    still.no = now
+    local ok, wants = pcall(ns.RutaNodos.Wants, map, x, y, now, Mirar.View(), 1)
+    if ok and wants and #wants > 0 then
+        OroborosDB.mirarNo = OroborosDB.mirarNo or {}
+        OroborosDB.mirarNo[why] = (OroborosDB.mirarNo[why] or 0) + 1
+    end
+    return false
+end
 
 local function overWorld()
     if GetMouseFoci then
@@ -250,12 +287,18 @@ function Mirar.Auto(map, x, y, now)
     if job or not (C_TooltipInfo and C_TooltipInfo.GetMinimapMouseover and Minimap and GetCursorPosition) then return false end
     local cx, cy = GetCursorPosition()
     if still.x == cx and still.y == cy then still.n = still.n + 1 else still.x, still.y, still.n = cx, cy, 0 end
-    if still.n < 1 then return false end                                -- el ratón lleva quieto al menos un repaso
     if still.t and now - still.t < AUTO_EVERY then return false end
     if InCombatLockdown and InCombatLockdown() then return false end
-    if (IsMouselooking and IsMouselooking()) or (IsMouseButtonDown and IsMouseButtonDown()) then return false end
+    if (IsMouselooking and IsMouselooking()) or (IsMouseButtonDown and IsMouseButtonDown()) then return blocked("boton", map, x, y, now) end
+    -- el ratón quieto: una pausa corta medida fotograma a fotograma o, si no se puede medir, un repaso entero
+    local quiet = Mirar.StillFor()
+    if quiet then
+        if quiet < STILL_SECS then return blocked("raton", map, x, y, now) end
+    elseif still.n < 1 then
+        return blocked("raton", map, x, y, now)
+    end
     if WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown() then return false end
-    if not overWorld() then return false end
+    if not overWorld() then return blocked("ventana", map, x, y, now) end
     local r = ns.Ruta.Map(map)
     if not r then return false end
     local w, h = r.w, r.h

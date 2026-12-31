@@ -44,6 +44,9 @@ local cur = {}              -- [mapa] = número de servidor de la capa en la que
 local cand                  -- { map, id, guid }: un número nuevo visto en una sola criatura
 local shardAt               -- cuándo avisó el juego de un traslado
 local told = {}             -- [mapa:capa:nombre] = true: rivales ya anunciados en esta estancia
+local SUSPECT_BEFORE, SUSPECT_AFTER = 45, 30    -- s antes y después de desaparecer una planta en los que quien veas es sospechoso
+local recent = {}           -- [nombre] = { t, spd, lvl, cls }: jugadores vistos hace poco (objetivo, ratón o placa)
+local suspectTill           -- hasta cuándo quien aparezca queda apuntado
 
 local function secret(v) return issecretvalue and issecretvalue(v) or false end
 local function here() return C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or nil end
@@ -61,7 +64,7 @@ Capa.ZoneOf = Capa.LayerOf      -- nombre de antes
 
 function Capa.Auto() return OroborosDB and Ruta.DB().capaAuto ~= false or false end
 function Capa.Current(map) return cur[map] end
-function Capa._forget() cur, cand, shardAt, told = {}, nil, nil, {} end      -- para las pruebas
+function Capa._forget() cur, cand, shardAt, told, recent, suspectTill = {}, nil, nil, {}, {}, nil end      -- para las pruebas
 
 -- Lo guardado de las capas de un mapa: { n = cuántas se han numerado, L = { [número de servidor] = capa } }
 -- capa = { n = su número, first, last, marks, nmarks, at (cuándo se guardaron), riv = { [nombre] = visto } }
@@ -312,6 +315,54 @@ function Capa.Spot(name, unit, quiet)
     return true
 end
 
+-- Un jugador cualquiera a la vista (no eres tú): se recuerda un rato por si desaparece una planta
+local function glimpse(name, unit)
+    local now = time()
+    local e = recent[name] or {}
+    recent[name] = e
+    e.t = now
+    if GetUnitSpeed then
+        local ok, s = pcall(GetUnitSpeed, unit)
+        if ok and type(s) == "number" and not secret(s) and s > 7.5 and s < 30 and s > (e.spd or 0) then e.spd = s end
+    end
+    for k, v in pairs(recent) do if v.t < now - 300 then recent[k] = nil end end
+    if suspectTill and now <= suspectTill then Capa.Accuse(name, now) end
+end
+
+-- Apunta como competidor a alguien visto junto a una planta que ha desaparecido. Queda marcado como apuntado solo
+-- (auto) con las veces que ha pasado (rob); /oro capa olvidar lo quita si no lo es.
+function Capa.Accuse(name, now)
+    if not OroborosDB or OroborosDB.capaSolo == false then return false end
+    local e = recent[name]
+    local rec = rivals()[name]
+    local new = not rec
+    if not rec then rec = { n = 0, dry = 0, auto = true, t = now }; rivals()[name] = rec end
+    if rec.robT == suspectTill then return false end        -- ya contado en esta desaparición
+    rec.rob, rec.robT = (rec.rob or 0) + 1, suspectTill
+    if e and e.spd and e.spd > (rec.spd or 0) then rec.spd = e.spd end
+    local map = here()
+    told[(map or 0) .. ":" .. tostring(map and cur[map]) .. ":" .. name] = true
+    Capa.Spot(name, nil, true)
+    ns.Print(new and ("Se han llevado una planta que estaba a la vista: apunto a %s como competidor%s. Si no lo es: /oro capa olvidar %s")
+        :format(name, rec.spd and rec.spd >= EPIC and " (montura épica)" or "", name)
+        or ("Otra planta que desaparece con %s cerca (van %d)."):format(name, rec.rob))
+    return true
+end
+
+-- Una planta que estaba ya no está y no la has cogido tú: los jugadores vistos en el último rato, y los que veas en
+-- el siguiente medio minuto, quedan apuntados. El juego no dice quién fue ni a qué distancia está nadie: es quien
+-- tú has tenido delante (objetivo, ratón o placa).
+function Capa.Suspect(t)
+    if not OroborosDB or OroborosDB.capaSolo == false then return 0 end
+    local now = t or time()
+    suspectTill = now + SUSPECT_AFTER
+    local n = 0
+    for name, e in pairs(recent) do
+        if e.t >= now - SUSPECT_BEFORE and Capa.Accuse(name, now) then n = n + 1 end
+    end
+    return n
+end
+
 -- /oro capa rival [nombre]: apunta a ese jugador (sin nombre, el seleccionado) como competidor de la capa actual
 function Capa.AddRival(name)
     name = (name or ""):match("^%s*(.-)%s*$")
@@ -325,6 +376,11 @@ function Capa.AddRival(name)
         local ok, nm = pcall(UnitName, "target")
         local okMe, me = pcall(UnitName, "player")
         if isP and ok and type(nm) == "string" and not secret(nm) and not (okMe and nm == me) then name, unit = nm, "target" end
+        if name == "" and UnitIsPlayer then                 -- sin objetivo: el jugador que tengas bajo el ratón
+            local okp, v = pcall(UnitIsPlayer, "mouseover")
+            local okn, mn = pcall(UnitName, "mouseover")
+            if okp and v and okn and type(mn) == "string" and not secret(mn) and not (okMe and mn == me) then name, unit = mn, "mouseover" end
+        end
     end
     if name == "" then
         ns.Print("Capa: selecciona al jugador y escribe /oro capa rival, o /oro capa rival <nombre>.")
@@ -333,6 +389,7 @@ function Capa.AddRival(name)
     local rec = rivals()[name] or { n = 0, dry = 0 }
     rivals()[name] = rec
     rec.t = rec.t or time()
+    rec.auto = nil                                          -- apuntado a mano: ya no es una sospecha
     local map = here()
     told[(map or 0) .. ":" .. tostring(map and cur[map]) .. ":" .. name] = true     -- no hace falta decirlo dos veces
     Capa.Spot(name, unit, true)
@@ -430,9 +487,10 @@ local function unit(u)
         local okp, isP = pcall(UnitIsPlayer, u)
         if okp and isP and not secret(isP) then
             local okn, name = pcall(UnitName, u)
-            if okn and OroborosDB and OroborosDB.rivales and type(name) == "string" and not secret(name)
-                and OroborosDB.rivales[name] then
-                pcall(Capa.Spot, name, u)
+            local okMe, me = pcall(UnitName, "player")
+            if okn and OroborosDB and type(name) == "string" and not secret(name) and not (okMe and name == me) then
+                pcall(glimpse, name, u)
+                if OroborosDB.rivales and OroborosDB.rivales[name] then pcall(Capa.Spot, name, u) end
             end
             return
         end
@@ -465,6 +523,10 @@ function Capa.Command(rest)
         Capa.Reset("mano", here())
     elseif cmd == "rival" then
         Capa.AddRival(arg)
+    elseif cmd == "solo" then
+        OroborosDB.capaSolo = OroborosDB.capaSolo == false and nil or false
+        ns.Print(OroborosDB.capaSolo == false and "Capa: ya no apunto competidores solo; a mano con /oro capa rival."
+            or "Capa: cuando desaparezca una planta que estaba a la vista, apunto como competidor a quien tengas delante.")
     elseif cmd == "olvidar" then
         local had = arg ~= "" and OroborosDB.rivales and OroborosDB.rivales[arg]
         if had then OroborosDB.rivales[arg] = nil end
@@ -473,6 +535,6 @@ function Capa.Command(rest)
     elseif cmd == "" then
         for _, l in ipairs(Capa.Text()) do ns.Print(l) end
     else
-        ns.Print("uso: /oro capa (las capas de este mapa) · rival [nombre] · olvidar <nombre> · reset (contadores a cero) · auto")
+        ns.Print("uso: /oro capa (las capas de este mapa) · rival [nombre] · olvidar <nombre> · solo · reset (contadores a cero) · auto")
     end
 end

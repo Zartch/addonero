@@ -247,17 +247,18 @@ def plant_stops(groups, stops):
 
 def measure(groups, stops, box, ask, done=(), log=None, subsets=()):
     """Pregunta cada pareja a `ask(inst, a, b)` y devuelve las filas para farm_paths: [{"ax", "ay", "bx", "by",
-    "yards", "pts"}]. `done`: parejas ya medidas {(ax, ay, bx, by)}, que no se repiten. Sin camino: yards = -1.
+    "yards", "pts"}]. Cada pareja, en los dos sentidos. `done`: tramos ya medidos {(ax, ay, bx, by)}, que no se
+    repiten. Sin camino: yards = -1.
     `subsets`: grupos de paradas (las de una planta) que se miden además entre sí, para que su vuelta no tenga que
     encadenar tramos pasando por paradas que no son suyas."""
     rows, r4, done = [], lambda v: round(v, 4), set(done)
     todo = pairs(groups, stops, box["w"], box["h"])
     for st in subsets:
         todo += pairs(groups, st, box["w"], box["h"])
-    for i, j in todo:
+    for i, j in todo + [(j, i) for i, j in todo]:      # los dos sentidos: de un cortado se baja, no se sube
         a, b = groups[i], groups[j]
         key = (r4(a["x"]), r4(a["y"]), r4(b["x"]), r4(b["y"]))
-        if key in done or (key[2], key[3], key[0], key[1]) in done:
+        if key in done:
             continue
         done.add(key)
         yards, pts = ask(box["inst"], to_world(box, a["x"], a["y"]), to_world(box, b["x"], b["y"]))

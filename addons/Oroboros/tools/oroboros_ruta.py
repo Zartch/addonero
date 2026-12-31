@@ -642,10 +642,13 @@ def read_paths(archive, market):
     return out
 
 
-def real_graph(groups, ids, real, w, h):
+def real_graph(groups, ids, real, w, h, zg=None):
     """Los tramos medidos con PathLab, como grafo entre las paradas `ids`: {"edges": {i: {j: (yardas, puntos)}},
-    "memo"} o None si ninguno casa con una parada. Un tramo vale en los dos sentidos (se midió en uno). Una pareja
-    medida sin camino (yardas < 0) deja a las dos paradas en el grafo, pero sin unir."""
+    "memo", "cut"} o None si ninguno casa con una parada. Un tramo medido en un solo sentido vale en los dos; medido
+    en los dos, cada sentido lleva lo suyo (por un cortado se baja de un salto y se sube dando la vuelta). Una pareja
+    medida sin camino (yardas < 0) deja a las dos paradas en el grafo, pero sin unir.
+    `zg` (zone_graph): un tramo medido que pisa una zona prohibida no se usa ("cut" dice cuántos). PathLab sabe por
+    dónde se puede andar, no por dónde quieres pasar tú: una cueva llena de bichos se cierra dibujándole una zona."""
     def near(x, y):
         best = None
         for i in ids:
@@ -653,19 +656,31 @@ def real_graph(groups, ids, real, w, h):
             if d <= REAL_NEAR and (best is None or d < best[0]):
                 best = (d, i)
         return best[1] if best else None
-    edges = {}
+    polys = zg["polys"] if zg else []
+    def closed(p):
+        line = [(q[0] * w, q[1] * h) for q in [(p["ax"], p["ay"])] + [tuple(q) for q in p.get("pts") or []] + [(p["bx"], p["by"])]]
+        # una parada dentro de una zona: esa zona no cuenta para llegar a ella (lo mismo que en `path`)
+        ps = [z for z in polys if not _inside(line[0], z) and not _inside(line[-1], z)]
+        return bool(ps) and any(_blocked(c, e, ps) or any(_inside(e, z) for z in ps) for c, e in zip(line, line[1:]))
+    edges, own, none, cut = {}, {}, set(), 0
     for p in real or []:
         a, b = near(p["ax"], p["ay"]), near(p["bx"], p["by"])
         if a is None or b is None or a == b:
             continue
         edges.setdefault(a, {}); edges.setdefault(b, {})
         if p["yards"] < 0:
+            none.add((a, b))
             continue
-        pts = [[round(q[0], 4), round(q[1], 4)] for q in p.get("pts") or []]
-        for i, j, v in ((a, b, pts), (b, a, pts[::-1])):
-            if j not in edges[i] or p["yards"] < edges[i][j][0]:
-                edges[i][j] = (float(p["yards"]), v)
-    return {"edges": edges, "memo": {}} if edges else None
+        if polys and closed(p):
+            none.add((a, b)); cut += 1
+            continue
+        if (a, b) not in own or p["yards"] < own[(a, b)][0]:
+            own[(a, b)] = (float(p["yards"]), [[round(q[0], 4), round(q[1], 4)] for q in p.get("pts") or []])
+    for (a, b), (yd, pts) in own.items():
+        edges[a][b] = (yd, pts)
+        if (b, a) not in own and (b, a) not in none:
+            edges[b][a] = (yd, pts[::-1])
+    return {"edges": edges, "memo": {}, "cut": cut} if edges else None
 
 
 def real_leg(rg, groups, i, j):
@@ -717,7 +732,8 @@ def laps(groups, w, h, edits=None, real=None):
     Con `ajuste`, una vuelta más larga que la reaparición se queda con sus mejores paradas, y una más corta se
     alterna con un segundo circuito de puntos conocidos sin comprobar (se marcan `inc`).
     `real`: tramos medidos con PathLab (read_paths). Entre paradas medidas, las yardas y los puntos del tramo son los
-    del camino real a pie, y mandan sobre las zonas dibujadas a mano; "real" dice cuántos tramos de la vuelta lo son."""
+    del camino real a pie; "real" dice cuántos tramos de la vuelta lo son. Un tramo medido que pisa una zona
+    dibujada a mano no se usa: se encadenan los demás, y si no hay manera, se rodea la zona como sin medir."""
     edits = edits or {}
     zg = zone_graph(edits.get("zonas"), w, h, edits.get("bajadas"))
     stops = [i for i, g in enumerate(groups) if in_lap(g)]
@@ -725,7 +741,7 @@ def laps(groups, w, h, edits=None, real=None):
              and not g.get("off") and not g.get("inc") and (g.get("value") or 0) > 0
              and g.get("prof") in {groups[s].get("prof") for s in stops}]
     memo = {}
-    rg = real_graph(groups, stops + cands, real, w, h) if real else None
+    rg = real_graph(groups, stops + cands, real, w, h, zg) if real else None
     measured = set()
     def leg(i, j):
         if i == j:
@@ -735,11 +751,11 @@ def laps(groups, w, h, edits=None, real=None):
             if rl:
                 memo[(i, j)] = rl
                 measured.add((i, j))
-            elif rl is False:
+            elif rl is False and not (zg and rg.get("cut")):
                 memo[(i, j)] = (dist(groups[i], groups[j], w, h) * REAL_CUT, [])
-        if (i, j) not in memo:
+        if (i, j) not in memo:           # sin medir, o medido solo por dentro de una zona tuya: se rodea la zona
             memo[(i, j)] = path(groups[i], groups[j], zg, w, h)
-            if not (zg and zg["walls"]):
+            if not (zg and zg["walls"]) and (j, i) not in memo:
                 memo[(j, i)] = (memo[(i, j)][0], memo[(i, j)][1][::-1])
         return memo[(i, j)]
     D = lambda i, j: leg(i, j)[0]

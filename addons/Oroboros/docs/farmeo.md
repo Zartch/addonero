@@ -692,3 +692,27 @@ Límites: el suelo dice dónde hay malla, no si dos sitios están unidos (un cor
 Lo que ya hacía el modelo (un mínimo de 2–3 minutos y después la ocupación de cada nodo) coincide con esto; no se han tocado sus números. Lo nuevo es no fiarse de una ocupación fija del mapa.
 
 Por validar en el juego: todo. Lo más dudoso: que el tercer trozo sea de verdad la capa (si salen cambios sin motivo, `OroborosDB.ruta.capas` los guarda), que `SHARD_TRANSFER` exista, que `GetUnitSpeed` dé la velocidad de otros jugadores y que la línea de encima del panel no estorbe.
+
+## Duodécima tanda (30/12): que no haga falta pulsar «Vacío»
+
+Lo pedido: al entrar un nodo en el minimapa se comprueba solo (verde si hay planta, gris si no), y si una planta que estaba deja de estar es que se la han llevado. Sin botón.
+
+Lo medido antes de tocar: de los vacíos apuntados el 30/12, 347 salieron del minimapa y 378 de pasar de largo o del botón. La lectura sí llega lejos (ha visto plantas en todos los tramos hasta 180 yardas), así que lo que fallaba no era el alcance sino cuándo se podía leer y cuándo se daba la parada por resuelta.
+
+- **Leer antes.** El juego solo contesta bajo el ratón, con el ratón quieto y sin botones pulsados. Antes se pedía un repaso entero (1 s) sin moverlo; ahora se mide fotograma a fotograma y basta una pausa de 0,3 s (`STILL_SECS`, `Mirar.StillFor`). Lo que impide leer cuando había algo que leer se cuenta en `OroborosDB.mirarNo` (`raton`, `boton`, `ventana`), para saber qué estorba de verdad.
+- **La parada a la que vas, primero.** `N.Wants` pone sus puntos por delante de los demás y los relee cada 12 s (`READ_TARGET`), no cada 45: si se la llevan de camino, se nota antes de llegar.
+- **Desviarte es decir «vacío»** (`veering` en `Ruta.lua`). Si la parada ha estado entera dentro de lo que enseña tu minimapa (`Mirar.View`: el alcance aprendido, sin pasar del 90 % del radio del zoom) y te alejas 30 yardas (`VEER`) desde lo más cerca que estuviste sin recoger nada, se marca vacía. Para la parada a la que vas vale todo lo que ves; para las demás, solo el alcance corto de siempre (80 yardas), porque de lejos no es seguro que las hayas mirado. No se aplica a las raras (loto negro).
+- **Competidores solos** (`Capa.Suspect`, `Capa.Accuse`). Cuando una planta que estaba a la vista desaparece sin cogerla tú, quedan apuntados en la capa los jugadores que hayas tenido delante en los 45 s anteriores y los que veas en los 30 s siguientes (objetivo, ratón encima o placa; el juego no da la posición de otros jugadores, así que «cerca» es «a la vista»). Llevan la marca `auto` y la cuenta `rob`; se quitan con `/oro capa olvidar <nombre>` y se apaga con `/oro capa solo`. `/oro capa rival` sin nombre ni objetivo apunta al jugador bajo el ratón.
+
+Límite que no se puede saltar: con el botón derecho pulsado para girar la cámara el juego no deja leer el minimapa. Ahí lo que resuelve la parada es desviarte.
+
+Por validar en el juego: todo. Lo más dudoso: que 0,3 s de ratón quieto basten para una lectura limpia, que desviarte 30 yardas no dé por vacías paradas que no habías mirado, y que los apuntados solos sean de verdad competidores.
+
+## Tramos por sentido y zonas que cierran lo medido (30/12)
+
+Dos cosas que PathLab no arreglaba solo:
+
+- **Cortados.** PathLab da por bueno bajar de un salto, y el tramo se medía en un solo sentido y se usaba en los dos. En Cuna del Invierno, 8 de 168 parejas miden distinto según el sentido (hasta un 40 % más al subir). Desde ahora `oroboros_pathlab.py` mide cada pareja en los dos sentidos y `real_graph` lleva cada uno con lo suyo; un tramo medido en uno solo (los de `/oro ruta medir` en el juego) sigue valiendo en los dos.
+- **Sitios por los que se puede pasar pero no quieres** (una cueva llena de bichos). Antes lo medido mandaba sobre las zonas prohibidas. Ahora un tramo medido que pisa una zona dibujada no se usa (`cut` de `real_graph`): la vuelta encadena los demás tramos medidos y, si no hay manera, rodea la zona como sin medir. Una parada dentro de la zona sigue siendo alcanzable (esa zona no cuenta para sus tramos).
+
+Límites: de cada camino se guardan 10 puntos, así que una zona muy fina puede colarse entre dos; dibújala ancha. El botón «Revés» del juego recorre los mismos puntos al revés, sin las yardas del otro sentido.

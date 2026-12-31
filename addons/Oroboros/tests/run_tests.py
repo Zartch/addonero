@@ -5645,6 +5645,29 @@ check(ns.Mirar.Sight() == 60, "lectura automática: si pones el alcance a mano, 
 lua.execute("OroborosDB.ruta.reach = nil; OroborosDB.mirarYd = nil")
 lua.execute("CURSOR[1] = 510"); _at(521100)
 check(not ns.Mirar.Auto(1429, 0.45, 0.30, 521100), "lectura automática: si mueves el ratón, no lee")
+# con el ratón medido fotograma a fotograma basta una pausa de 0,3 s (no un repaso entero), y lo que estorba se cuenta
+lua.execute("CLOCKM = 100; _gt0 = GetTime; GetTime = function() return CLOCKM end")
+ns.Mirar._watch.scripts.OnUpdate()
+lua.execute("CLOCKM = 100.1"); _at(521110); _q1 = ns.Mirar.Auto(1429, 0.45, 0.30, 521110)
+lua.execute("CLOCKM = 100.5; IsMouseButtonDown = function() return true end"); _at(521116); _q3 = ns.Mirar.Auto(1429, 0.45, 0.30, 521116)
+lua.execute("IsMouseButtonDown = nil"); _at(521119); _q2 = ns.Mirar.Auto(1429, 0.45, 0.30, 521119)
+for _ in range(12):
+    if ns.Mirar._job() is not None: ns.Mirar._step()
+lua.execute("GetTime = _gt0")
+_mno = G.OroborosDB.mirarNo
+check(not _q1 and _q2 and not _q3 and ns.Mirar._job() is None and _mno is not None and (_mno.raton or 0) >= 1 and _mno.boton == 1
+      and ns.Mirar.View() == 80,
+      f"lectura automática: basta que el ratón pare 0,3 s; lo que impide leer queda contado (ratón {_mno and _mno.raton}, botón {_mno and _mno.boton})")
+# la parada a la que vas se lee la primera y se relee cada 12 s, por si se la llevan de camino
+RUTA.Tick(True)
+_tch = list(RUTA.Chain()[0].values()); _tg = _tch[0].i if _tch else None
+_tgg = lua.eval(f"OroborosFarmeo.ruta[1429].g[{_tg or 1}]"); _tx = _tgg.x - 100 / RUTA.Map(1429).w
+_wl = list(NN.Wants(1429, _tx, _tgg.y, 521400, 185, 20).values()); _wt = [q for q in _wl if q.tgt]
+for q in _wt: NN.Read(1429, q.i, q.k, q.pi, False, 521400, False, 50)
+_w13 = [q for q in NN.Wants(1429, _tx, _tgg.y, 521413, 185, 20).values() if q.tgt]
+_w5 = [q for q in NN.Wants(1429, _tx, _tgg.y, 521405, 185, 20).values() if q.tgt]
+check(_tg is not None and len(_wt) > 0 and _wl[0].tgt and all(q.i == _tg for q in _wt) and len(_w5) == 0 and len(_w13) == len(_wt),
+      f"lectura automática: la parada a la que vas va la primera y se relee a los 12 s ({_tg}, {[(q.i, bool(q.tgt)) for q in _wl][:6]}, {len(_w5)}, {len(_w13)})")
 G.SlashCmdList.OROBOROS("ruta mirar auto")
 check(G.OroborosDB.ruta.auto is False and any("ya no leo el minimapa solo" in l for l in G.LOG.values()), "lectura automática: /oro ruta mirar auto la apaga")
 lua.execute("Minimap = nil; C_TooltipInfo = nil; GetCursorPosition = nil; OroborosFarmeo.ruta = _RUTA1; OroborosDB.ruta = _DBR1; WORLD.X, WORLD.Y = 105, 300; time = _TIME1")
@@ -6239,6 +6262,51 @@ G.SlashCmdList.OROBOROS("ruta capa")
 check(RUTA.Last(1429, 2) is None and lua.eval("OroborosDB.ruta.capas[#OroborosDB.ruta.capas].w") == "mano", "capa: /oro ruta capa (o /oro capa reset) lo pone a cero a mano")
 G.SlashCmdList.OROBOROS("capa auto")
 check(lua.eval("OroborosDB.ruta.capaAuto") is None and ns.Opciones.Find("capaAuto") is not None, "capa: se vuelve a encender, y está en las opciones")
+# una planta que estaba a la vista desaparece: quien hayas tenido delante queda apuntado solo como competidor
+lua.execute("OroborosDB.rivales = nil; LOG = {}"); _at(G.time() + 1000)       # los vistos antes ya quedan lejos
+lua.execute('TARGET = { name = "Ladrón", player = true, spd = 14 }'); fire("PLAYER_TARGET_CHANGED")
+check(G.OroborosDB.rivales is None or G.OroborosDB.rivales["Ladrón"] is None, "competidores: ver a un jugador no lo apunta")
+_sn = CAPA.Suspect(G.time())
+_ld = G.OroborosDB.rivales["Ladrón"]
+lua.execute('TARGET = { name = "Tardío", player = true }'); fire("PLAYER_TARGET_CHANGED"); fire("PLAYER_TARGET_CHANGED")
+_td = G.OroborosDB.rivales["Tardío"]
+check(_sn == 1 and _ld is not None and _ld.auto and _ld.rob == 1 and _ld.spd == 14 and _td is not None and _td.rob == 1
+      and any("apunto a Ladrón como competidor (montura épica)" in str(l) for l in G.LOG.values()) and "Ladrón" in CAPA.Line(1429),
+      f"competidores: al desaparecer una planta, quien tenías delante (y quien aparece en el medio minuto siguiente) queda apuntado ({CAPA.Line(1429)})")
+lua.execute('TARGET = { name = "Ladrón", player = true }'); fire("PLAYER_TARGET_CHANGED"); CAPA.Suspect(G.time() + 10)
+check(_ld.rob == 2 and any("van 2" in str(l) for l in G.LOG.values()), "competidores: si se repite con el mismo, se cuenta")
+G.SlashCmdList.OROBOROS("capa solo"); lua.execute('TARGET = { name = "Inocente", player = true }'); fire("PLAYER_TARGET_CHANGED"); CAPA.Suspect(G.time() + 20)
+check(G.OroborosDB.rivales["Inocente"] is None and G.OroborosDB.capaSolo is False, "competidores: /oro capa solo lo apaga")
+G.SlashCmdList.OROBOROS("capa solo")
+# sin objetivo, /oro capa rival apunta al jugador que tienes bajo el ratón
+lua.execute("""TARGET = nil; MOUSEOVER = "Cursor"
+local un, ip = UnitName, UnitIsPlayer
+function UnitName(u) if u == "mouseover" then return MOUSEOVER end return un(u) end
+function UnitIsPlayer(u) if u == "mouseover" then return MOUSEOVER ~= nil end return ip(u) end
+_unOld = un""")
+G.SlashCmdList.OROBOROS("capa rival")
+check(G.OroborosDB.rivales["Cursor"] is not None and not G.OroborosDB.rivales["Cursor"].auto, "competidores: /oro capa rival vale con el jugador bajo el ratón")
+lua.execute("UnitName = _unOld")
+# desviarte es decir «vacío»: la parada a la que vas, entera a la vista en el minimapa, y te alejas 30 yardas
+lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.nmarks = {}; OroborosDB.ruta.resp = nil; OroborosDB.mirarYd = { a = { [15] = 3 }, v = {} }")
+RUTA.Rebuild(); RUTA.Tick(True)
+_vw = RUTA.Map(1429).w
+def _vgo(d):
+    lua.execute(f"WORLD.X, WORLD.Y = {(_vg.x - d / _vw) * 1000}, {_vg.y * 1000}"); RUTA.Tick()
+    _c = list(RUTA.Chain()[0].values())
+    return (_c[0] if _c else None), RUTA.Last(1429, _vtg)
+# se busca una parada que siga siendo el destino al ponerte a 100 yardas de ella
+for _ in range(6):
+    _vtg = list(RUTA.Chain()[0].values())[0].i; _vg = lua.eval(f"OroborosFarmeo.ruta[1429].g[{_vtg}]")
+    lua.execute("OroborosDB.ruta.marks = {}; OroborosDB.ruta.nmarks = {}")
+    _vgo(230); _c0, _v0 = _vgo(100)
+    if _c0 is not None and _c0.i == _vtg and _v0 is None: break
+_c1, _v1 = _vgo(95); _c2, _v2 = _vgo(118); _c3, _v3 = _vgo(132)
+check(ns.Mirar.View() == 150 and _c0 is not None and _c0.i == _vtg and _v0 is None and _v1 is None and _v2 is None and _v3 is not None
+      and (_c3 is None or _c3.i != _vtg),
+      f"vacío sin botón: la parada a la que vas se da por vacía al desviarte 30 yardas, sin llegar a ella, y la ruta pasa a otra ({_vtg}, {_c0 and _c0.i}, {_v0}, {_v2}, {_v3}, {_c3 and _c3.i}, w {_vw})")
+lua.execute("OroborosDB.mirarYd = nil; OroborosDB.ruta.marks = {}; OroborosDB.ruta.nmarks = {}; WORLD.X, WORLD.Y = 105, 300")
+RUTA.Rebuild()
 lua.execute("GetUnitSpeed, GetTime, UnitIsPlayer, TARGET = _oldSpeed, _oldGetTime, nil, nil; OroborosDB.rivales = nil; OroborosDB.ruta.capaDB = nil")
 CAPA._forget()
 # Grandes premios: fuera de uno nada cuenta; salida fija, calentamiento, N vueltas cruzando la salida y totales
@@ -6477,10 +6545,11 @@ def _ask(inst, a, b):
     return 123.4, [a, ((a[0] + b[0]) / 2 + 30, (a[1] + b[1]) / 2), b]
 _prow = _PL.measure(_pg, [0, 1, 2, 3], _bx0, _ask, done={(0.1, 0.5, 0.2, 0.5)})
 _p13 = [r for r in _prow if (r["ax"], r["bx"]) == (0.2, 0.3)][0]
-check(len(_prow) == 5 and len(_asked) == 5 and all(a[0] == 0 for a in _asked) and _p13["yards"] == 123 and len(_p13["pts"]) == 1
+check(len(_prow) == 11 and len(_asked) == 11 and all(a[0] == 0 for a in _asked) and _p13["yards"] == 123 and len(_p13["pts"]) == 1
+      and len([r for r in _prow if (r["ax"], r["bx"]) == (0.3, 0.2)]) == 1 and not [r for r in _prow if (r["ax"], r["bx"]) == (0.1, 0.2)]
       and abs(_p13["pts"][0][0] - 0.25) < 1e-3 and abs(_p13["pts"][0][1] - 0.485) < 1e-3
       and [r["yards"] for r in _prow if (r["ax"], r["bx"]) == (0.1, 0.4)] == [-1],
-      f"pathlab: cada parada se mide con sus vecinas una vez, lo ya medido no se repite y lo que no tiene camino queda como -1 ({len(_prow)})")
+      f"pathlab: cada parada se mide con sus vecinas en los dos sentidos, lo ya medido no se repite y lo que no tiene camino queda como -1 ({len(_prow)})")
 for _k, _g in enumerate(_pg): _g["items"] = [8846] if _k in (0, 2, 3) else [8838]
 _pss = _PL.plant_stops(_pg, [0, 1, 2, 3]); _n0 = len(_asked)
 _prw2 = _PL.measure(_pg, [0, 1, 2, 3], _bx0, _ask, done={(r["ax"], r["ay"], r["bx"], r["by"]) for r in _prow} | {(0.1, 0.5, 0.2, 0.5)}, subsets=_pss)
@@ -6491,7 +6560,7 @@ _pc = sqlite3.connect(_pdb); _pc.executescript("CREATE TABLE markets (market_id 
     "INSERT INTO markets VALUES (1, 'M-A');"); _pc.commit(); _pc.close()
 _PL.save(_pdb, "M-A", 1423, _prow, now=5); _PL.save(_pdb, "M-A", 1423, _prow, now=6)
 _prd = _ORO.read_paths(_pdb, "M-A")
-check(len(_prd[1423]) == 5 and sorted(p["yards"] for p in _prd[1423])[0] == -1 and any(p["pts"] for p in _prd[1423]),
+check(len(_prd[1423]) == 11 and sorted(p["yards"] for p in _prd[1423])[0] == -1 and any(p["pts"] for p in _prd[1423]),
       "pathlab: los tramos quedan en farm_paths, donde el planificador ya los lee, sin duplicarse")
 # sonido de los grandes premios: efectos por planta y por momento de la carrera, y música en bucle
 lua.execute("""SNDS = {}; MUSIC = nil
@@ -6733,6 +6802,29 @@ _qv = [v for k, v in _q2["lap"]["via"].items() if len(v) >= 2]
 check(_q2["lap"]["yards"] == 3600 and _q2["lap"]["real"] == 4 and len(_qv) == 1 and {tuple(q) for q in _qv[0]} >= {(.8, .8), (.2, .8)},
       f"medir: sin camino directo, el tramo encadena los medidos y pasa por las paradas de en medio ({_q2['lap']['yards']}, {_q2['lap']['via']})")
 check('["' in "\n".join(OR.lua_lines({1419: _q2})) and "via = {" in "\n".join(OR.lua_lines({1419: _q2})), "medir: los puntos del camino real van a Farmeo.lua como rodeo")
+# por sentidos: de un cortado se baja de un salto y se sube dando la vuelta
+_qg = [{"x": .2, "y": .2}, {"x": .8, "y": .2}, {"x": .8, "y": .8}]
+_qr = [{"ax": .2, "ay": .2, "bx": .8, "by": .2, "yards": 600, "pts": [[.5, .2]]}, {"ax": .8, "ay": .2, "bx": .2, "by": .2, "yards": 1400, "pts": [[.5, .6]]},
+       {"ax": .8, "ay": .2, "bx": .8, "by": .8, "yards": 700, "pts": [[.8, .5]]}]
+_qe = OR.real_graph(_qg, [0, 1, 2], _qr, 1000, 1000)
+check(_qe["edges"][0][1] == (600.0, [[.5, .2]]) and _qe["edges"][1][0] == (1400.0, [[.5, .6]]) and _qe["edges"][2][1] == (700.0, [[.8, .5]])
+      and OR.real_leg(_qe, _qg, 2, 0)[0] == 2100.0 and OR.real_leg(_qe, _qg, 0, 2)[0] == 1300.0,
+      f"medir: un tramo medido en los dos sentidos lleva cada uno lo suyo; medido en uno, vale en los dos ({_qe['edges']})")
+_qe2 = OR.real_graph(_qg, [0, 1, 2], _qr[:1] + [{"ax": .8, "ay": .2, "bx": .2, "by": .2, "yards": -1, "pts": []}], 1000, 1000)
+check(1 in _qe2["edges"][0] and 0 not in _qe2["edges"][1], "medir: si de vuelta no hay camino, el de ida no se da la vuelta")
+# una zona prohibida cierra los tramos medidos que la pisan (una cueva con bichos: PathLab pasa, tú no quieres)
+_qz = OR.zone_graph([[[.45, .1], [.55, .1], [.55, .3], [.45, .3]]], 1000, 1000)
+_qe3 = OR.real_graph(_qg, [0, 1, 2], _qr, 1000, 1000, _qz)
+check(_qe3["cut"] == 1 and 1 not in _qe3["edges"][0] and _qe3["edges"][1][0][0] == 1400.0 and OR.real_leg(_qe3, _qg, 0, 1) is False,
+      f"medir: el tramo medido que pisa una zona tuya no se usa; el que la rodea, sí ({_qe3['edges']})")
+_qcave = [{"ax": .2, "ay": .2, "bx": .8, "by": .2, "yards": 600, "pts": [[.5, .2]]}, {"ax": .2, "ay": .2, "bx": .2, "by": .8, "yards": 600, "pts": []},
+          {"ax": .2, "ay": .8, "bx": .8, "by": .8, "yards": 600, "pts": []}, {"ax": .8, "ay": .8, "bx": .8, "by": .2, "yards": 600, "pts": []}]
+_qzed = {"zonas": [[[.45, .1], [.55, .1], [.55, .3], [.45, .3]]]}
+_q4 = OR.build_map(1419, [], _sq, {1419: {"w": 1000, "h": 1000}}, {8846: 3000}.get, 60000, real=_qcave)
+_q5 = OR.build_map(1419, [], _sq, {1419: {"w": 1000, "h": 1000}}, {8846: 3000}.get, 60000, real=_qcave, edits=_qzed)
+check(_q4["lap"]["yards"] == 2400 and _adj(_q4, (.2, .2), (.8, .2)) and _q5["lap"]["yards"] == 3600 and _q5["lap"]["real"] == 4
+      and not any(.45 < q[0] < .55 and q[1] < .3 for v in _q5["lap"]["via"].values() for q in v),
+      f"medir: con la zona dibujada, la vuelta deja de pasar por ella y encadena los demás tramos ({_q4['lap']['yards']} → {_q5['lap']['yards']})")
 _q3 = _sqm([{"ax": .5, "ay": .5, "bx": .51, "by": .5, "yards": 9000, "pts": []}])
 check(_q3["lap"]["yards"] == 2400 and _q3["lap"]["real"] == 0, "medir: un tramo que no casa con ninguna parada no cambia nada")
 with _tf.TemporaryDirectory() as _tdp:

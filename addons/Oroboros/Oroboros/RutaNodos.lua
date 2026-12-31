@@ -23,6 +23,7 @@ local UNSEEN = 0.6          -- probabilidad de un nodo del que no se sabe nada
 local NMARK_KEEP, NMARK_MAX = 7200, 600
 local OBS_MAX, OBS_DAYS = 4000, 14
 local READ_AGAIN, READ_WATCH = 45, 8        -- s entre dos lecturas del mismo punto: en ruta y observando
+local READ_TARGET = 12                      -- y de la parada a la que vas: se relee a menudo, por si se la llevan de camino
 local FAR_CLOSER = 30       -- yardas que hay que acercarse para repetir una lectura lejana que no vio nada
 local READ_ALL = 90         -- s: todos los puntos de un nodo leídos vacíos en este rato = el nodo está vacío
 local LINK_ALL = 300        -- s: lo mismo para todos los nodos de un enlace
@@ -443,6 +444,8 @@ function N.Read(map, i, k, pi, present, t, far, yd)
     v.seen[k] = "empty"
     remember(map, n, t, "e")
     if ev == "taken" then
+        -- estaba y ya no: se la ha llevado alguien. Quien tengas a la vista ahora queda apuntado como competidor
+        if ns.RutaCapa and ns.RutaCapa.Suspect then pcall(ns.RutaCapa.Suspect, t) end
         log(map, n.pts[pi][1], n.pts[pi][2], t, "o", "d", n)
         if watch then N.WatchEvent("o", i, k, t, nil, true) end
     end
@@ -466,6 +469,8 @@ function N.Wants(map, x, y, now, sight, max)
     if not r then return out end
     local again = watch and READ_WATCH or READ_AGAIN
     local sure = ns.Mirar and ns.Mirar.Sight and ns.Mirar.Sight() or Ruta.Reach()
+    local ch, cm = Ruta.Chain()
+    local tgt = cm == map and ch and ch[1] and ch[1].i or nil        -- la parada a la que vas: lo primero que se lee
     for i, g in ipairs(r.g) do
         if g.k == "n" and not g.rare and Ruta.Usable(g) and Ruta.Yards(r, x, y, g.x, g.y) <= sight + (g.rad or 0) then
             local v = vis[map .. ":" .. i]
@@ -473,20 +478,24 @@ function N.Wants(map, x, y, now, sight, max)
                 if not (v and v.got[k]) then
                     local sn = state(map, i, k, n)
                     local wait = sn and sn.h and not sn.man and now - sn.h <= HERE_SECS and READ_WATCH or again
+                    if i == tgt then wait = math.min(wait, READ_TARGET) end
                     for pi, s in ipairs(n.pts) do
                         local yd = Ruta.Yards(r, x, y, s[1], s[2])
                         local id = map .. ":" .. i .. ":" .. k .. ":" .. pi
                         local last, lf = readAt[id], farAt[id]
                         local farWait = lf and yd > sure and yd > lf - FAR_CLOSER
                         if yd <= sight and not (last and now - last < wait) and not farWait then
-                            out[#out + 1] = { i = i, k = k, pi = pi, x = s[1], y = s[2], yd = yd }
+                            out[#out + 1] = { i = i, k = k, pi = pi, x = s[1], y = s[2], yd = yd, tgt = i == tgt or nil }
                         end
                     end
                 end
             end
         end
     end
-    table.sort(out, function(a, b) return a.yd < b.yd end)
+    table.sort(out, function(a, b)
+        if (a.tgt and 1 or 0) ~= (b.tgt and 1 or 0) then return a.tgt ~= nil end
+        return a.yd < b.yd
+    end)
     while #out > (max or 3) do table.remove(out) end
     return out
 end

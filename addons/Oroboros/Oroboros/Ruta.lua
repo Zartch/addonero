@@ -1083,9 +1083,60 @@ end
 
 -- El juego no deja leer los puntos del rastreo, pero tú los ves: pasar a la distancia del rastreo de un grupo y
 -- seguir de largo sin recoger nada lo da por vacío, sin tener que llegar ni tocar nada.
+local VEER = 30             -- yardas que hay que alejarse del punto más cercano al que llegaste para dar por hecho que pasas de largo
+local veer = {}             -- [grupo] = { map, min }: lo más cerca que has estado de tener la parada entera a la vista
+
+-- Desviarte es decir «vacío»: si la parada ha estado entera a la vista en tu minimapa y te alejas sin recoger nada,
+-- es que no había nada. No hace falta llegar ni pulsar «Vacío». Se mide desde lo más cerca que estuviste, no desde
+-- un radio fijo: en cuanto giras hacia otro lado, cuenta.
+local function veering(map, x, y, now, r)
+    -- La parada a la que vas la buscas con los ojos en cuanto entra en el minimapa: vale todo lo que ves. Las demás,
+    -- solo a la distancia corta de siempre (de lejos no es seguro que las hayas mirado).
+    local far0 = ns.Mirar and ns.Mirar.View and ns.Mirar.View() or Ruta.Reach()
+    local reach = Ruta.Reach()
+    local tgt = chainMap == map and chain[1] and chain[1].i or nil
+    for i, e in pairs(veer) do
+        if e.map ~= map or not r or not r.g[i] then veer[i] = nil end
+    end
+    if not r then return end
+    for i, g in ipairs(r.g) do
+        if g.k == "n" and not g.rare and Ruta.Usable(g) then
+            local d = Ruta.Yards(r, x, y, g.x, g.y)
+            local view = i == tgt and math.max(far0, reach) or reach
+            if d <= far0 + (g.rad or 0) + VEER then
+                -- lo lejos que queda su punto más lejano: hasta que no entra ese, la parada no se ha visto entera
+                -- (una zona sin puntos conocidos: su centro más su radio)
+                local far, known = d, false
+                for _, s in ipairs(g.pts or {}) do far, known = math.max(far, Ruta.Yards(r, x, y, s[1], s[2])), true end
+                for _, n in ipairs(g.nd or {}) do
+                    for _, s in ipairs(n.pts or {}) do far, known = math.max(far, Ruta.Yards(r, x, y, s[1], s[2])), true end
+                end
+                if not known then far = d + (g.rad or 0) end
+                local e = veer[i]
+                if far <= (i == tgt and view * 0.9 or view) then
+                    if not e then e = { map = map, min = far }; veer[i] = e end
+                    if far < e.min then e.min = far end
+                end
+                if e and not e.done and far >= e.min + VEER then
+                    e.done = true
+                    local skip = (inside[i] and inside[i].picked) or (looked[i] and (looked[i].picked or looked[i].done))
+                    if not skip then
+                        Ruta.Done(map, i)
+                        Ruta.Mark(map, g.x, g.y, now, true)
+                    end
+                end
+            elseif veer[i] then
+                veer[i] = nil
+            end
+        end
+    end
+end
+Ruta._veer = function() return veer end
+
 local function arrivals(map, x, y, now)
     local r = Ruta.Map(map)
     local reach = Ruta.Reach()
+    pcall(veering, map, x, y, now, r)
     for i, e in pairs(inside) do
         local g = e.map == map and r and r.g[i] or nil
         if not g then
