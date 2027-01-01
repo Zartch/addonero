@@ -28,6 +28,8 @@ El usuario quiere ganar oro con la subasta de WoW Forever sabiendo **cuándo** c
 | 8 | Pasada de corrección: las «vendidas» de la API no se dan por buenas sin más | ✅ Hecho (25/11); falta medir la precisión con tus subastas caducadas |
 | 9 | Ventas fiables (reventa aparte, demanda con confianza propia) y Aguasnegras en los dos sentidos con curva de inversión | ✅ Hecho fuera del juego (28/11); faltan 3 días de fotos con la regla nueva y comprobar la comisión de Aguasnegras |
 | 13 | Ruta de reaparición: grupos de nodos y bichos con temporizador y ruta en el mapa | ✅ Hecho fuera del juego (21/12); falta verlo en el juego |
+| 14 | Circuitos: la recolección como carrera (marcas por vuelta y por sesión, marcador, meta y tablón) | ✅ Las 4 entregas hechas fuera del juego (26 y 27/12); falta verlas en el juego, y las reglas de la 2 a la 4 las tiene que repasar Zartch. Diseño en `docs/planes/2026-12-26-circuitos.md`. El 28/12 se rehicieron el panel, el mapa, el tablón y las opciones (`docs/planes/2026-12-28-panel.md`), también sin ver en el juego |
+| 15 | Vaciadas: cuándo se llevan lo barato, hasta dónde sube y a qué precio poner la orden de 24 h | ✅ Hecho fuera del juego (29/12): detección y tabla permanente, líneas en el panel de precios del juego, pestaña Vaciadas del panel de escritorio, extra en Farmear e idea de compra en el plan. Falta verlo en el juego y en la ventana del panel, y repasar los umbrales con Zartch. Ver `docs/vaciadas.md` |
 | — | Muros y cebos (precio de venta desde el muro, aviso y compra por la cola, pestaña en el panel) | ✅ Hecho fuera del juego (12/12); falta verlo en el juego, ver `docs/cebos.md` y `CLAUDE.md`. Plan en `docs/planes/2026-12-12-cebos.md` |
 
 ## Fase 1: modelo de datos
@@ -316,6 +318,17 @@ Una cada vez, en este orden: la auditoría va antes que los eventos porque dirá
 - Con los datos del 21/12: 34 grupos de hierbas en Las Tierras Devastadas, todos de GatherMate2 (aún no hay apuntes propios) y con la reaparición supuesta de 10 minutos.
 - Por comprobar en el juego: que se guarda la posición al saquear, que los grupos caen donde están las plantas, las líneas y los puntos del mapa grande, la marca del minimapa, la velocidad montado y que no hay tirones cada 2 segundos.
 - Lo siguiente: con una o dos sesiones de apuntes, ver si la reaparición propuesta se parece a la real y si los 80 yardas agrupan bien.
+
+## Fase 14: circuitos, la recolección como carrera (26/12)
+
+**Qué esperamos:** que farmear en vuelta sea un juego contra uno mismo, sin que empuje a ganar menos: dos cuentas a la vez (la vuelta y la sesión). Diseño en `docs/planes/2026-12-26-circuitos.md`.
+
+**Estado:** diseño aprobado el 26/12. Se hace por entregas, una cada vez:
+
+1. **La carrera.** Hecho cuando: cada vuelta guarda plantas, oro y el paso por cada parada; la barra dice cómo vas frente a tu mejor vuelta; hay aviso de último tramo, resumen en la meta con titular y tablón con podio y antipodio (`/oro carrera`). ✅ Hecha fuera del juego (26/12), con pruebas (`Oroboros/Carrera.lua`); nada visto en el juego. Queda de Zartch: los cortes de `Carrera.Caso` y sus frases.
+2. **Fantasmas y sector maldito.** Hecho cuando: la peor vuelta te persigue, el peor tramo tiene nombre y superarlo se celebra, y el panel pinta el circuito por tramos. ✅ Hecha fuera del juego (27/12): fantasma en la barra y aviso al adelantarte, sector maldito con nombre, aviso al entrar y venganza, quinta fila del tablón, tabla `carrera_laps` del archivo y botón «Ver tramos» de la pestaña Mapas. Las reglas son decisiones del constructor, por repasar (apartado «Entrega 2» del diseño). Nada visto en el juego.
+3. **Azar y apuesta.** Hecho cuando: hay parada dorada en cada vuelta y apuesta de salida. ✅ Hecha fuera del juego (27/12): parada dorada con racha, racimos que dicen si salieron llenos o vacíos y `/oro carrera apuesta`. Reglas del constructor, por repasar. Nada visto en el juego.
+4. **Rivales y copas.** Hecho cuando: se puede apuntar un némesis a mano (privado) y encadenar circuitos con un resultado conjunto. ✅ Hecha fuera del juego (27/12): `/oro carrera rival`, némesis, `/oro carrera copa`, y el resumen por parada con el dibujo del circuito en el tablón. Reglas del constructor, por repasar. Nada visto en el juego.
 
 ## Ideas para después (fuera de estas fases)
 

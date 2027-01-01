@@ -101,6 +101,98 @@ local function neutralTxt(a)
     return table.concat(parts, " · ")
 end
 
+----------------------------------------------------------------------
+-- Vaciadas (docs/vaciadas.md): cuándo se llevan lo barato, hasta dónde sube y a qué precio poner la orden.
+-- Se calculan fuera del juego (tools/oroboros_vaciadas.py, bloque `vaciadas` de Resumen.lua); aquí solo se
+-- compara el precio en vivo con su base para decir si hay una en curso.
+----------------------------------------------------------------------
+PH.DRAIN_RISE = 1.20     -- en vivo a un 20 % sobre la base: vaciada en curso (la misma regla que fuera)
+PH.DRAIN_CHEAP = 0.90    -- un 10 % bajo el precio de compra: hoy está barato para guardar…
+PH.DRAIN_SHARE = 0.25    -- de lo que se llevan en una vaciada, cuento con la cuarta parte (como fuera)
+PH.DRAIN_BET = 10000     -- …si la apuesta deja al menos 1 oro con esa parte
+PH.DRAIN_LEAD = 2        -- la orden se publica 2 h antes de la franja en que se vacía, para que ya esté puesta
+local WEEKDAY = { [0] = "lun", "mar", "mié", "jue", "vie", "sáb", "dom" }
+PH.WEEKDAY = WEEKDAY
+
+-- Cuándo publicar la orden de 24 h: los días (lunes = 0) y la hora. Es DRAIN_LEAD horas antes de la franja;
+-- si la franja es la de madrugada, toca la noche del día anterior. Sin franja no hay hora.
+function PH.PostWhen(d)
+    local days, hour, back = {}, nil, 0
+    if d.band then
+        hour = d.band * 4 - PH.DRAIN_LEAD
+        if hour < 0 then hour, back = hour + 24, 1 end
+    end
+    for _, w in ipairs(d.wd or {}) do days[#days + 1] = (w - back) % 7 end
+    return days, hour
+end
+
+-- «dom y lun a las 14 h»; sin días habituales, «cualquier día a las 14 h»; nil si no se sabe ni día ni hora
+function PH.PostText(d)
+    local days, hour = PH.PostWhen(d)
+    if #days == 0 and not hour then return nil end
+    local names = {}
+    for _, w in ipairs(days) do names[#names + 1] = WEEKDAY[w] end
+    local txt = #names > 0 and table.concat(names, " y ") or "cualquier día"
+    return txt .. (hour and string.format(" a las %d h", hour) or "")
+end
+
+-- base;orden;entra;días;vaciadas;subida %;se llevan;había;días de la semana;franja;último día;compra
+function PH.ParseDrain(s)
+    if type(s) ~= "string" then return nil end
+    local f = split(s, ";")
+    local d = {
+        base = tonumber(f[1] or ""), order = tonumber(f[2] or ""), fill = tonumber(f[3] or ""), days = tonumber(f[4] or ""),
+        n = tonumber(f[5] or ""), up = tonumber(f[6] or ""), gone = tonumber(f[7] or ""), stock = tonumber(f[8] or ""),
+        wd = {}, band = tonumber(f[10] or ""), lastDay = tonumber(f[11] or ""), buy = tonumber(f[12] or ""),
+    }
+    for c in string.gmatch(f[9] or "", "%d") do d.wd[#d.wd + 1] = tonumber(c) end
+    if not (d.base and d.order and d.fill and d.days and d.n) then return nil end
+    return d
+end
+
+function PH.Drain(itemID)
+    local r = OroborosResumen
+    local m = type(r) == "table" and type(r.vaciadas) == "table" and r.vaciadas[ns.MarketKey()]
+    if not m or not itemID then return nil end
+    return PH.ParseDrain(m[itemID])
+end
+
+-- Las líneas de las vaciadas de un objeto y si hay una en curso (con el precio en vivo); nil si no tiene
+function PH.DrainLines(itemID, live)
+    local d = PH.Drain(itemID)
+    if not d then return nil end
+    local L, now = {}, false
+    if live and d.base > 0 and live >= d.base * PH.DRAIN_RISE then
+        now = true
+        L[#L + 1] = string.format("Vaciada en curso: un %d %% sobre su base (%s). Vende ahora.",
+            math.floor((live / d.base - 1) * 100 + 0.5), ns.Money(d.base))
+    end
+    local when = {}
+    for _, w in ipairs(d.wd) do when[#when + 1] = WEEKDAY[w] end
+    local txt = string.format("Vaciadas: %d en 60 días", d.n)
+    if d.up and d.gone then
+        txt = txt .. string.format(" · sube un %d %% y se llevan unas %d", d.up, d.gone)
+            .. (d.stock and string.format(" de %d", d.stock) or "")
+    end
+    if #when > 0 or d.band then
+        txt = txt .. " · " .. table.concat(when, " y ") .. (d.band and ((#when > 0 and ", " or "") .. bandTxt(d.band)) or "")
+    end
+    L[#L + 1] = txt
+    L[#L + 1] = string.format("Orden de 24 h: %s · habría entrado %d de %d días (si no entra, pierdes el depósito)",
+        ns.Money(d.order), d.fill, d.days)
+    local post = PH.PostText(d)
+    if post then L[#L + 1] = "Publícala " .. post .. " (2 h antes de que se vacíe)" end
+    if d.buy then
+        -- barato o no se mira con el valor de mercado de hoy, como la base: el mínimo siempre va algo por debajo
+        local s = PH.Get(itemID)
+        local ref = (s and s.today) or live
+        L[#L + 1] = "Para revender en la vaciada: compra solo por debajo de " .. ns.Money(d.buy)
+            .. ((ref and ref <= d.buy * PH.DRAIN_CHEAP and (d.buy - ref) * (d.gone or 0) * PH.DRAIN_SHARE >= PH.DRAIN_BET)
+                and " (hoy lo está; es una apuesta)" or "")
+    end
+    return L, now
+end
+
 -- Textos del panel (sin dibujar): nombre, hoy, mínimo/máximo, medias y franjas
 function PH.Lines(itemID, live)
     local L = { ns.DB.ItemName(itemID) }
@@ -131,6 +223,7 @@ function PH.Lines(itemID, live)
     if s.soldDay then L[#L + 1] = soldTxt(s.soldDay, s.soldSrc) end
     local an = neutralTxt(PH.GetNeutral(itemID))
     if an then L[#L + 1] = an end
+    for _, t in ipairs(PH.DrainLines(itemID, now) or {}) do L[#L + 1] = t end
     return L
 end
 
@@ -175,6 +268,8 @@ function PH.Model(itemID, live)
     if s.soldDay then bands[#bands + 1] = soldTxt(s.soldDay, s.soldSrc) end
     m.bandsText = #bands > 0 and table.concat(bands, " · ") or nil
     m.avg30 = s.avg30
+    local dl, dnow = PH.DrainLines(itemID, m.today)
+    if dl then m.drainText, m.drainNow = table.concat(dl, "\n"), dnow end
     local a = PH.GetNeutral(itemID)
     if a then
         m.anDays = {}
@@ -228,6 +323,7 @@ local function build()
     f.weekChart = ns.Chart.New(f, W - 2 * PAD, 76, "bar")
     f.bands = S.Text(f, "small")
     f.anBands = S.Text(f, "small")
+    f.drain = S.Text(f, "small")
     f.noHistory = S.Text(f, "small")
     f.noHistory:SetText("Sin historial todavía: genera el plan (o deja que lo haga el vigilante) y haz /reload.")
     S.Color(f.noHistory, "label")
@@ -282,7 +378,7 @@ local function render(f, m)
     end
     y = y - 32
 
-    local parts = { f.div1, f.dayTitle, f.legend, f.dayChart, f.weekTitle, f.weekChart, f.bands, f.anBands }
+    local parts = { f.div1, f.dayTitle, f.legend, f.dayChart, f.weekTitle, f.weekChart, f.bands, f.anBands, f.drain }
     if not m.hasHistory then
         for _, s in ipairs(f.stat) do s.label:Hide(); s.value:Hide(); s.sub:Hide() end
         for _, p in ipairs(parts) do p:Hide() end
@@ -335,6 +431,12 @@ local function render(f, m)
         S.Color(f.anBands, "alt")
     else
         f.anBands:Hide()
+    end
+    if m.drainText then
+        y = placeText(f, f.drain, y, m.drainText)
+        S.Color(f.drain, m.drainNow and "good" or "value")
+    else
+        f.drain:Hide()
     end
     f:SetHeight(-y + PAD)
 end

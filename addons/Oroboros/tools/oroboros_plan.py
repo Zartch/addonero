@@ -159,6 +159,8 @@ class Data:
         markets = [c["market"] for c in self.chars.values() if c["market"]]
         self.market = max(set(markets), key=markets.count) if markets else None
         self.other_markets = sorted(set(markets) - {self.market})
+        self.archive = archive if archive and os.path.exists(archive) else None
+        self.work_dir = os.path.dirname(os.path.abspath(db_path))
         # franjas horarias desde el archivo de escaneos (docs/franjas-horarias.md); vacío sin --archive
         self.hours = (oroboros_hours.analyze(archive, self.market)
                       if archive and os.path.exists(archive) else {})
@@ -298,6 +300,7 @@ class Data:
         self._src = {}
         # lo que subió cada objeto las veces que ya ha habido cada evento, y lo que sube ahora sin saber por qué
         self.event_memory, self.moves = {}, {"rows": [], "day": None}
+        self.drains = {}                            # vaciadas por objeto (docs/vaciadas.md)
         if archive and os.path.exists(archive) and self.market:
             acon = sqlite3.connect(archive, timeout=30)
             try:
@@ -305,6 +308,8 @@ class Data:
                 self.moves = oroboros_eventos.moves(acon, self.market, self.today, self.name, self.variants, self.catalog)
             except sqlite3.OperationalError:
                 pass                                    # archivo de una versión anterior
+            import oroboros_vaciadas
+            self.drains = oroboros_vaciadas.for_market(acon, self.market, self.now)
             acon.close()
 
     def name(self, item_id):
@@ -1347,6 +1352,80 @@ def apply_flip(plan, f):
 NEW_PROF_TOP = 30           # «si cambiaras de profesión»: las mejores 30
 
 
+WATCH_UNITS = 30        # un pergamino está «a buen precio» si se paga con estas unidades vendidas…
+WATCH_QUART = 0.25      # …y además está en el cuarto más barato de su historial por horas
+WATCH_HOURS = 24        # horas de historial mínimas para fiarse de ese cuarto
+WATCH_MIN_DAY = 10000   # cobre al día: por debajo de un oro, vigilarlo es ruido
+
+
+def watch_history(data, items):
+    """Por objeto, (precio del cuarto más barato, mínimo) de sus horas en la API de tu casa. Sin archivo, {}."""
+    out = {}
+    if not data.archive or not items:
+        return out
+    con = sqlite3.connect(data.archive, timeout=30)
+    try:
+        h = con.execute("SELECT h.house FROM api_houses h JOIN markets m USING (market_id) WHERE m.key=?",
+                        (data.market,)).fetchone()
+        if not h:
+            return out
+        for it in items:
+            ps = sorted(r[0] for r in con.execute(
+                "SELECT min FROM api_item_hour WHERE house=? AND item_id=? AND min>0", (h[0], it)))
+            if len(ps) >= WATCH_HOURS:
+                out[it] = (ps[int(len(ps) * WATCH_QUART)], ps[0])
+    except sqlite3.OperationalError:
+        pass                                    # archivo sin las tablas de la API
+    finally:
+        con.close()
+    return out
+
+
+def watch_manual(data):
+    """Lo que el usuario vigila a mano fuera del juego: work/vigilar.json, {"objeto": objetivo en cobre o null}.
+    Con null el objetivo es el cuarto más barato de su historial. Sin archivo, {}."""
+    try:
+        with open(os.path.join(getattr(data, "work_dir", None) or "", "vigilar.json"), encoding="utf-8") as fh:
+            return {int(k): v for k, v in json.load(fh).items() if str(k).isdigit()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def watch_list(data, learn):
+    """Vigilados: los pergaminos de las recetas que ganan dinero, que tu personaje ya puede aprender y que
+    solo se consiguen (o salen más baratos) en la subasta. `target` = lo que se paga con WATCH_UNITS unidades,
+    sin pasar del cuarto más barato de su historial; `hit` = hoy está a ese precio o menos."""
+    rows = {}
+    for e in learn:
+        it = e.get("scroll")
+        if (not it or e.get("new_profession") or e.get("reach") != "ok" or (e.get("daily_profit") or 0) < WATCH_MIN_DAY
+                or (e.get("profit") or 0) <= 0 or it in rows):
+            continue
+        if e.get("learn_vendor") and (not e.get("learn_ah") or e["learn_vendor"] <= e["learn_ah"]):
+            continue                            # el vendedor lo da más barato: no hay nada que vigilar
+        rows[it] = {"item": it, "name": data.name(it), "recipe": e["recipe"], "recipe_name": e["name"],
+                    "prof": e["prof"], "char": e.get("char"), "profit": e["profit"],
+                    "daily_profit": e["daily_profit"], "price": e.get("learn_ah"), "qty": e.get("learn_ah_qty") or 0,
+                    "pays": e["profit"] * WATCH_UNITS}
+    manual = watch_manual(data)
+    for it, target in manual.items():           # materiales y demás: sin receta, el objetivo sale del historial
+        p = data.prices.get(it)
+        rows[it] = {"item": it, "name": data.name(it), "manual": True, "fixed": target,
+                    "price": (p["min"] or p["mv"]) if p and p["qty"] else None, "qty": p["qty"] if p else 0}
+    hist = watch_history(data, list(rows))
+    for it, w in rows.items():
+        low, lo = hist.get(it, (None, None))
+        w["low"], w["min"] = low, lo
+        if w.get("manual"):
+            w["target"] = int(w["fixed"]) if w["fixed"] else int(low) if low else None
+            w["pay_units"] = None
+        else:
+            w["target"] = int(min(w["pays"], low) if low else w["pays"])
+            w["pay_units"] = math.ceil(w["price"] / w["profit"]) if w["price"] else None
+        w["hit"] = bool(w["price"] and w["target"] and w["price"] <= w["target"])
+    return sorted(rows.values(), key=lambda w: (not w["hit"], not w.get("manual"), -(w.get("daily_profit") or 0)))
+
+
 def pdb_source_text(info):
     """Dónde se aprende una receta, en una línea, a partir de ProfessionDB."""
     if not info:
@@ -1372,8 +1451,20 @@ def pdb_source_text(info):
     return " · ".join(parts) or None
 
 
+PAYBACK_SLOW = 14       # días: más allá, el mercado de hoy ya no vale para decidir
+
+
 def pdb_vendor_cost(info):
     return next((v[1] for v in (info or {}).get("vendor") or [] if v[1]), None)
+
+
+def scroll_price(data, info):
+    """Lo que cuesta hoy en la subasta el objeto que enseña la receta: (objeto, precio, a la venta)."""
+    it = (info or {}).get("scroll")
+    p = data.prices.get(it) if it else None
+    if not p or not p["qty"]:
+        return it, None, 0
+    return it, p["min"] or p["mv"], p["qty"]
 
 
 def learn_suggestions(data, horizon_h):
@@ -1392,6 +1483,7 @@ def learn_suggestions(data, horizon_h):
             r["borrowed"] = bool(info["req_borrowed"]) and not data.recipes_catalog_skill(r["id"])
             r["learn_cost"] = r.get("learn_cost") or pdb_vendor_cost(info)
             r["source"] = r.get("source") or pdb_source_text(info)
+            r["scroll"], r["learn_ah"], r["learn_ah_qty"] = scroll_price(data, info)
         cands.append(r)
     my_profs = {p for profs in data.professions.values() for p in profs}
     if data.pdb:
@@ -1441,7 +1533,13 @@ def learn_suggestions(data, horizon_h):
             m = re.search(r"(\d+)g(?:\s*(\d+)s)?", r["source"])
             if m:
                 cost = int(m.group(1)) * 10000 + int(m.group(2) or 0) * 100
+        # el pergamino en la subasta: muchas recetas solo salen de botín o de un vendedor lejano
+        vendor, ah = cost, r.get("learn_ah")
+        cost = min(c for c in (vendor, ah) if c) if (vendor or ah) else None
         e["learn_cost"] = cost
+        e["learn_how"] = None if not cost else "subasta" if cost == ah and cost != vendor else "vendedor"
+        e["learn_vendor"], e["learn_ah"], e["learn_ah_qty"] = vendor, ah, r.get("learn_ah_qty") or 0
+        e["scroll"] = r.get("scroll")
         e["source"] = r.get("source")
         e["learn_note"] = r.get("learn_note")
         e["new_profession"] = r.get("new_profession", False)
@@ -1462,7 +1560,9 @@ def learn_suggestions(data, horizon_h):
         else:
             e["reach"] = "desconocido"
         dp = e.get("daily_profit")
-        e["payback_days"] = (cost / dp) if (cost and dp and dp > 0) else (0 if dp and dp > 0 and not cost else None)
+        # sin saber lo que cuesta aprenderla no hay plazo: decir «menos de un día» sería inventarlo
+        e["payback_days"] = (cost / dp) if (cost and dp and dp > 0) else None
+        e["pay_units"] = math.ceil(cost / e["profit"]) if cost and (e.get("profit") or 0) > 0 else None
         if r.get("new_profession"):
             e["payback_days"] = None        # subir la profesión cuesta oro y tiempo que aquí no se cuentan
         verdict = []
@@ -1487,8 +1587,20 @@ def learn_suggestions(data, horizon_h):
                                + " cuesta materiales y tiempo que aquí no se cuentan.")
             elif cost:
                 pb = e["payback_days"]
-                verdict.append(f"Aprenderla cuesta {money(cost)}: se paga en "
+                where = (f"El pergamino cuesta {money(cost)} en la subasta ({e['learn_ah_qty']} a la venta)"
+                         if e["learn_how"] == "subasta" else f"Aprenderla cuesta {money(cost)} en el vendedor")
+                units = f" con {e['pay_units']} unidades vendidas," if e.get("pay_units") else ""
+                verdict.append(f"{where}: se paga{units} en "
                                + ("menos de un día." if pb < 1 else f"{pb:.1f} días."))
+                if e["learn_how"] == "vendedor" and ah:
+                    verdict.append(f"En la subasta el pergamino está a {money(ah)}: más caro que el vendedor.")
+                if pb > PAYBACK_SLOW:
+                    verdict.append(f"Tarda más de {PAYBACK_SLOW} días en pagarse y el precio de hoy no dura tanto: "
+                                   "no la compres por esto.")
+            else:
+                verdict.append("Se aprende en el instructor: lo que cobra no está en los datos."
+                               if "instructor" in (r.get("source") or "") or "profesión" in (r.get("source") or "")
+                               else "No sé lo que cuesta aprenderla: ni vendedor con precio ni pergamino en la subasta.")
             if e["skill_gap"]:
                 verdict.append(f"Te faltan {e['skill_gap']} puntos de {r['prof']} ({skill}/{r['skill_req']}).")
             elif skill is not None and r.get("skill_req"):
@@ -2089,6 +2201,7 @@ def build_plan(data, horizon_h=48, budget_pct=0.8, synthetic=False, spec_pct=0.1
         "not_profitable": sorted(bad, key=lambda o: -(o.get("profit") or -1e12)),
         "transformations": transformations(data),
         "learn": learn,
+        "watch": {"t": int(data.now), "items": watch_list(data, learn)},
         "cocina": oroboros_cocina.compare(data, horizon_h),
         "ideas": ideas,
         "eventos": eventos,
@@ -2179,11 +2292,14 @@ def to_lua(x):
                           for k, v in x.items() if v is not None) + "}"
 
 
-def write_recetas(recipes, path, market, generated):
+def write_recetas(recipes, path, market, generated, watch=None):
     """Escribe Oroboros/Recetas.lua (ignorado en git), que lee RecipePanel.lua. Devuelve su tamaño en bytes."""
     lines = [f"-- Generado por tools/oroboros_plan.py el {time.strftime('%d/%m/%Y %H:%M', time.localtime(generated))}. No editar.",
              f"OroborosRecetas = {{ v = 1, t = {int(generated)}, market = {to_lua(market)}, recipes = {{"]
     lines += [f"[{int(r)}] = {to_lua(v)}," for r, v in sorted(recipes.items())]
+    lines.append("}, vigilar = {")           # pergaminos vigilados: precio objetivo y lo que costaba al generar
+    lines += [f"[{int(w['item'])}] = {to_lua({'target': w['target'], 'price': w['price'], 'qty': w['qty'], 'units': w['pay_units'], 'recipe': w.get('recipe_name')})},"
+              for w in (watch or []) if w.get("target")]
     lines.append("} }")
     text = "\n".join(lines) + "\n"
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -2235,7 +2351,7 @@ def main():
         print(f"Farmeo.lua: {plan['farm']['farmeo_bytes'] / 1024:.0f} KB → {a.farmeo}")
     game = plan.pop("game_recipes", {})      # va al juego, no a la página
     if a.recetas:
-        n = write_recetas(game, a.recetas, data.market, data.now)
+        n = write_recetas(game, a.recetas, data.market, data.now, plan["watch"]["items"])
         print(f"Recetas.lua: {len(game)} recetas, {n / 1024:.0f} KB → {a.recetas}")
     asked = plan.pop("pedido")               # va al archivo: es la memoria de la auditoría
     if a.archive:

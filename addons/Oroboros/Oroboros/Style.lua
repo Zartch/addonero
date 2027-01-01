@@ -23,7 +23,7 @@ Style.C = C
 local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 -- papel → tamaño y color
 local ROLES = {
-    label = { 10, C.label }, value = { 14, C.value }, big = { 22, C.value },
+    label = { 10, C.label }, value = { 14, C.value }, big = { 22, C.value }, mid = { 17, C.value },
     small = { 11, C.value }, title = { 13, C.value }, muted = { 10, C.muted },
 }
 
@@ -120,4 +120,81 @@ function Style.Divider(parent)
     t:SetColorTexture(unpack(C.border))
     t:SetHeight(1)
     return t
+end
+
+----------------------------------------------------------------------
+-- Colores por significado: los mismos en la barra de la ruta, el mapa, el minimapa y el tablón
+----------------------------------------------------------------------
+Style.Sem = {
+    ready   = { 0.30, 0.95, 0.35 },     -- lista: hay algo ahora
+    soon    = { 1.00, 0.70, 0.20 },     -- reaparece pronto
+    far     = { 0.62, 0.64, 0.70 },     -- le falta
+    robbed  = { 1.00, 0.32, 0.30 },     -- te la quitaron
+    unknown = { 1.00, 0.82, 0.00 },     -- aún no has pasado
+    ext     = { 0.45, 0.45, 0.48 },     -- sin datos tuyos
+    lap     = { 0.35, 0.80, 1.00 },     -- la vuelta
+    mark    = { 0.90, 0.72, 0.30 },     -- una marca
+}
+C.ready, C.soon, C.far, C.robbed = Style.Sem.ready, Style.Sem.soon, Style.Sem.far, Style.Sem.robbed
+
+-- Un rato, corto: «45s», «3m»
+function Style.Clock(secs)
+    secs = secs or 0
+    if secs < 60 then return ("%ds"):format(math.max(0, secs)) end
+    return ("%dm"):format(math.floor(secs / 60 + 0.5))
+end
+
+Style.NUM_FONT = "Fonts\\ARIALN.TTF"       -- estrecha y limpia: para números pequeños encima de un mapa
+
+-- Una cuenta atrás, como en un reloj y sin letras: «0:45», «3:01»; de dos horas en adelante, «2h»
+function Style.Time(secs)
+    secs = math.max(0, math.floor((secs or 0) + 0.5))
+    if secs >= 7200 then return ("%dh"):format(math.floor(secs / 3600 + 0.5)) end
+    return ("%d:%02d"):format(math.floor(secs / 60), secs % 60)
+end
+
+-- Color de una probabilidad (0 a 1): verde, ámbar o rojo
+function Style.ProbKey(p)
+    return p >= 0.7 and "ready" or p >= 0.4 and "soon" or "robbed"
+end
+
+-- Explicación al pasar el ratón: f.tipTitle y f.tipLines (lista o función que la da)
+function Style.Tip(f, title, lines)
+    f.tipTitle, f.tipLines = title, lines
+    if f.EnableMouse then f:EnableMouse(true) end
+    f:SetScript("OnEnter", function(self)
+        if not GameTooltip or not self.tipTitle then return end
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(self.tipTitle)
+        local ls = self.tipLines
+        if type(ls) == "function" then ls = ls(self) end
+        for _, l in ipairs(type(ls) == "table" and ls or {}) do GameTooltip:AddLine(l, 0.85, 0.85, 0.85, true) end
+        GameTooltip:Show()
+    end)
+    f:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    return f
+end
+
+-- Botón (o insignia, sin onClick) que es solo un icono, con su explicación. b.icon es la textura.
+function Style.IconButton(parent, tex, size, title, lines, onClick)
+    local b = CreateFrame(onClick and "Button" or "Frame", nil, parent)
+    b:SetSize(size, size)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints(b)
+    b.icon:SetTexture(tex)
+    if b.icon.SetTexCoord then b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end     -- sin el borde del icono
+    Style.Tip(b, title, lines)
+    if onClick then
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(b)
+        hl:SetColorTexture(1, 1, 1, 0.18)
+        b:SetScript("OnClick", onClick)
+    end
+    -- encendido o apagado a la vista: apagado va gris y más tenue
+    function b:SetOn(on)
+        self.on = on and true or false
+        if self.icon.SetDesaturated then self.icon:SetDesaturated(not on) end
+        self.icon:SetAlpha(on and 1 or 0.55)
+    end
+    return b
 end

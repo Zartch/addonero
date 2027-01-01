@@ -303,8 +303,416 @@ Una zona o un racimo solo se dan por vistos cuando todos sus puntos caben en el 
 
 Los grupos de `Farmeo.lua` los hace el vigilante con lo guardado, y el juego solo guarda al recargar o al salir: una planta recogida en un sitio nuevo no salía en el mapa hasta recargar, pasar el vigilante y volver a recargar. Ahora cada recogida de nodo sin grupo propio a menos de 120 yardas hace en el juego un grupo provisional (`Ruta.Live`, `g.live`), con el valor medio de los grupos propios del mapa (10 platas si no hay), horquilla de 3 a 15 minutos y sin clasificar. Se rehacen al cargar con `OroborosDB.farm.picks` del personaje y desaparecen cuando `Farmeo.lua` ya trae un grupo ahí. Valen también en un mapa sin ruta. El loto negro no hace grupo. De paso, `Ruta.Nearest` ya solo mira los grupos que entran en la ruta del personaje: antes una recogida podía apuntarse a un grupo oculto de GatherMate2.
 
-### La misma planta en 300 yardas (22/12)
+### La misma planta en 300 yardas (22/12; sustituida el 25/12 por las reglas de nodos, al final)
 
 Regla del jugador: la misma planta (mismo nodo) en un radio de 300 yardas (`POOL`), de la que solo se coge una por pasada, es un único nodo que salta de sitio. Con dos pasadas o más y todas de una sola recogida, esas recogidas van en un solo grupo (`pool`), que sale como zona con todos sus puntos; si en alguna pasada salieron dos, no se juntan. Coincide con los grupos compartidos de AzerothCore.
 
 En el juego, una zona o un racimo con puntos conocidos ya no se da por vista desde el centro: queda vacía cuando has pasado a la distancia del rastreo de todos sus puntos sin recoger, en menos de 15 minutos (`looked`). La flecha lleva al punto más cercano que falta por mirar, cada punto es un aro pequeño en el minimapa, y lo recogido junto a cualquiera de sus puntos se apunta a la zona. Riesgo: dos nodos distintos de la misma planta, visitados siempre con más de 4 minutos entre uno y otro, se juntan por error hasta que una pasada los pille a la vez.
+
+### Modo vuelta, medida por vuelta y ritmo (22/12, tras repasar las guías)
+
+**Por qué.** Las guías de hierbas farmean en vuelta cerrada y, con alguien delante, la dan al revés. El servidor no repone el punto sino el grupo de puntos, en otro sitio (cmangos: 9 de 56 puntos llenos en Frondavil y uno nuevo 5 minutos después de recoger otro). Un contador por grupo promete más de lo que se puede saber, y elegir «lo mejor ahora» a cada paso daba saltos.
+
+- **Vuelta** (`Ruta.Circuit`, `Ruta.Lap`; modo por defecto): circuito cerrado por los grupos de nodos propios, calculado en el juego (vecino más cercano y 2-opt), así que incluye los grupos al momento. La siguiente parada es la que sigue a la última visitada; los contadores solo saltan lo que aún no toca. Loto negro y criaturas no son del circuito: entran si pillan de camino. `/oro ruta modo` vuelve al modo anterior (`Ruta.Next`); `/oro ruta reves` y el botón «Revés» cambian el sentido.
+- **Medida por vuelta** (`OroborosDB.ruta.laps`, `Ruta.LapStats`, `Ruta.LapAdvice`, `/oro ruta vuelta`): cada vuelta apunta lo que duró, las paradas visitadas y las que tenían algo. Con menos de la mitad llenas, vas más rápido que la reaparición (alargar o alternar); con el 85 % o más, sobra.
+- **Competencia**: tres paradas seguidas vacías en una vuelta avisan en el chat, el botón pasa a «¡Revés!» y se propone el mejor otro sitio medido (`Ruta.Elsewhere`). No usa los «expoliados»: con la horquilla de 3 a 15 minutos y vueltas de 6, casi nunca se puede afirmar un expolio.
+- **Ritmo** (`Ruta.Pace`, tercera línea de la barra): nodos y oro por hora de la visita abierta (desde los 5 minutos) y tu mejor visita de más de 10 minutos a esa zona.
+- **Loto negro**: las dos recogidas de loto con posición salieron de su propio nodo (176589), no de hierbas. Las paradas de loto se quedan.
+- La prueba `/oro ruta mirar` (`Mirar.lua`) se quitó el 22/12 sin haberla probado en el juego y se repuso el 24/12: sigue pendiente de probar.
+- Por probar en el juego: Frondavil (las guías lo ponen primero para Gromsanguina y Hojasueño) con una visita medida de 30 minutos.
+
+### Barra recogida en un icono (22/12)
+
+Con la ruta apagada ya no queda la barra encogida en pantalla: se recoge en un icono de 30 píxeles (`OroborosRutaIcono`, arrastrable). Un clic lo despliega y enciende la ruta (`Ruta.Unfold`); el botón «Nodos» de la barra la apaga y la recoge. `/oro nodos boton` quita también el icono.
+
+### Loto negro de regalo (23/12)
+
+El 22/12 dos Gromsanguinas (nodo 142145) de Las Tierras Devastadas dieron un loto negro además de su planta: Forever tiene lo de los reinos Aniversario (las hierbas altas dan a veces loto). Antes, una recogida con loto se trataba como un punto de loto y hacía una parada «rare» donde había salido; ahora solo cuenta como punto de loto el nodo de loto (176589). El loto de regalo se quita del valor del sitio donde salió y se reparte: cada nodo de `LOTUS_HERBS` (las seis hierbas de la lista de Aniversario; visto solo en Gromsanguina) vale lo suyo más precio del loto × frecuencia medida (`lotus_rate`: lotos de regalo entre nodos propios de esas hierbas, con 50 nodos como mínimo). A 23/12: 2 lotos en 122 nodos, 1,6 %. La Solea no está en la lista y lleva 75 nodos sin loto.
+
+### La ruta en el mapa grande, solo mientras farmeas (23/12)
+
+El mapa grande pinta la ruta (líneas, grupos y textos) solo si has recogido algo en los últimos 30 minutos (`MAP_IDLE`) o acabas de encender la ruta. Pasado ese tiempo deja de pintarla; recoger una planta o una veta la vuelve a pintar. Un botón con el icono de herboristería, abajo a la izquierda del mapa, la quita o la pone a mano: si la quitas, no vuelve hasta que recojas o pulses otra vez. Marcar un sitio vacío no cuenta como recoger. La barra y el minimapa no cambian. Por validar en el juego: dónde cae el botón y que no tapa nada.
+
+## Mapas de farmeo: la capa de edición (23/12)
+
+Pestaña **Mapas** del panel de escritorio (`tools/oroboros_mapas.py`, rutas `/api/mapas`). Enseña, por cada mapa
+donde has recogido algo, tus grupos, tus recogidas (un puntito por recogida, de un color por planta, unido a su
+grupo) y la vuelta. Lo que se cambia a mano se guarda en `work/ruta_edits.json`, manda sobre lo calculado y no se
+pierde al rehacer los datos. Al guardar se reescribe solo el bloque `ruta` de `Farmeo.lua`
+(`oroboros_farm.patch_ruta`): el juego lo ve con el siguiente `/reload`.
+
+- **Un sitio es una parada.** Antes de nada, los grupos tuyos de la misma profesión cuyos centros están a menos de
+  60 yardas (`MERGE`) se juntan, sea cual sea la planta. La regla de «la misma planta en 300 yardas» sigue decidiendo
+  la forma (zona ancha), pero ya no deja un grupo por planta en el mismo sitio.
+- **Herramientas**: unir grupos, partir uno entre varios centros, mover la parada, quitar un grupo de la ruta,
+  incluir un punto conocido solo por GatherMate2, ordenar la vuelta a clics y dibujar zonas prohibidas.
+- **Las ediciones nombran los grupos por el punto donde estaban**, no por su número: los grupos se rehacen con cada
+  recogida. Una edición que ya no encuentra su grupo (a más de 240 yardas) sale marcada y no hace nada.
+- **Zonas prohibidas**: polígonos. La distancia entre dos paradas es el camino que los rodea por sus esquinas
+  (`path`), y la vuelta se calcula con esas distancias. Una parada dentro de una zona no queda aislada. En el juego
+  las líneas siguen siendo rectas: el rodeo solo cuenta para el orden y para el tiempo.
+- **La vuelta por tiempo** (`laps`): yardas a 14 yardas/s más 6 s por parada. Se compara con la reaparición (la
+  mediana de las paradas; sin medir, la mitad de la horquilla de 3 a 15 minutos). Es una previsión: lo medido de
+  verdad son las vueltas del juego (`/oro ruta vuelta`).
+- **El ajuste** (apagado mientras no lo pidas): si la vuelta dura más que la reaparición, se queda con las mejores
+  paradas mientras suba lo que se gana por hora; si dura menos, se alterna con un segundo circuito de puntos
+  conocidos sin comprobar (GatherMate2), que el juego recorre a continuación del primero. Partir tus propias paradas
+  en dos circuitos no sirve de nada: el ciclo dura lo mismo que una sola vuelta por todas.
+- **El juego** (`Ruta.lua`): `off` saca un grupo, `inc` mete uno de GatherMate2, y si el mapa trae `lap`, el
+  circuito es ese y no se recalcula; solo se añaden, donde menos desvían, los grupos provisionales de la sesión.
+- **Fondo**: los mapas del juego no se pueden sacar. Se pega una captura del mapa con Ctrl+V en la pestaña (o se
+  elige el archivo) y queda en `work/mapas/<mapa>.png`. Con la herramienta «Fondo» se encaja sobre los puntos
+  (arrastrar y rueda; con Mayús se mueve la vista) y el encaje se guarda en `work/mapas/<mapa>.json`.
+
+Sin hacer: pintar las recogidas en el mapa grande del juego y enseñar la vuelta medida junto a la prevista.
+
+**Fondo sin captura (23/12).** El botón «Buscar el mapa» de la herramienta Fondo trae el mapa de la zona de guildorder.com (`oroboros_mapas.buscar_fondo`): van por número de mapa del juego y a tamaño completo, así que las coordenadas coinciden y no hay que encajar nada. Solo se pide al pulsar el botón; si no tienen esa zona (pasa con los continentes), queda la captura pegada con Ctrl+V. La imagen se queda en `work/mapas/`, fuera de git.
+
+**Bajadas (24/12).** Además de las zonas prohibidas (polígonos por los que no se pasa), el editor tiene la herramienta «Bajada» para los cortados que se bajan pero no se suben: una línea a lo largo del borde, con flechas hacia el lado al que se puede cruzar («invertir» en la lista le da la vuelta). Va en `bajadas` de las ediciones del mapa. `oroboros_ruta._oneway` corta los tramos que la cruzan a contramano y `path` los rodea por los extremos de la línea, así que ir de A a B ya no mide lo mismo que de B a A; por eso `_tour`, cuando las distancias no son iguales en los dos sentidos, mide la vuelta entera en cada cambio, prueba a mover paradas de puesto y elige el sentido de giro más corto. Solo cuenta para el orden y el tiempo de la vuelta: el juego sigue ese orden, pero su flecha apunta en línea recta.
+
+**Rodeos en el juego y barra plegable (24/12).** Hasta ahora a `Farmeo.lua` solo iba el orden de la vuelta: el panel rodeaba las zonas, pero el juego pintaba y medía cada tramo en línea recta, cruzándolas. Ahora `lua_lines` escribe también `via = { ["de:a"] = { {x, y}, … } }` con los puntos intermedios de cada tramo con rodeo, y `Ruta.lua` los usa (`Ruta.Via`, `Ruta.Path`, `Ruta.PathYards`): la línea del mapa grande, las flechitas del minimapa, las yardas y el tiempo de la barra («· con rodeo») y la flecha, que apunta al siguiente punto del rodeo y no a la parada. El rodeo solo se sigue de una parada de la vuelta a la siguiente; desde otro sitio (al empezar, tras un desvío) el tramo va recto. Al revés se usan los mismos puntos en orden contrario, lo que con una bajada puede no valer. El modo «mejor» (`/oro ruta modo`) no conoce las zonas. La barra lleva un botón «–» (`/oro ruta plegar`) que la recoge en el icono sin apagar la ruta. `/oro ruta mirar` apunta cada lectura en `OroborosDB.mirar` (las últimas 60) para repasar fuera del juego cuándo acierta. Por validar en el juego: todo.
+
+**PathLab (24/12).** PathLab es un addon aparte que lleva la malla de por dónde se puede andar y ofrece una API pública (`PathlabAPI`, versión 3: `SetGoal`, `ClearGoal`, `GetGoal`, `HasRoute`, `GetRoute`, `FindWorldPath`, `Subscribe`). No se copia nada suyo: si está cargado, `Ruta.Guide` (en cada repaso) le pasa la primera parada como destino a nombre de «Oroboros», y entonces la línea del primer tramo es la suya, la barra da sus yardas («· PathLab», con nuestro tiempo de montura) y la flecha apunta a la siguiente esquina de su camino. Un destino puesto por el jugador o por otro addon no se pisa. `/oro ruta pathlab` lo apaga y lo enciende; al apagar la ruta se quita el destino. Sin PathLab todo va como antes (rodeos del panel). Pendiente, si las rutas son buenas en el juego: pedir con `FindWorldPath` las yardas reales entre paradas y ordenar la vuelta con ellas. Por validar en el juego: todo.
+
+**Reglas de nodos (25/12).** La regla de las 300 yardas encadenaba puntos y salían «zonas» de más de 200 yardas de radio, donde una planta recogida muchas veces no se marcaba. Estudio de Tierras Devastadas (296 recogidas, 64 puntos, 8 sesiones): de 61 pasadas con dos o más plantas a menos de 120 yardas, 53 eran de plantas distintas; es decir, cada planta tiene su propio nodo en cada sitio. `find_nodes` (en `oroboros_ruta.py`) lo decide con todas las recogidas del mapa:
+
+1. Un nodo es de una planta; cada punto (`SPOT`, 25 yardas) es de entrada un nodo. Si un punto ha dado varias plantas y nunca a la vez, es un nodo de varias plantas.
+2. Dos puntos de la misma planta recogidos en la misma pasada (`SAME_PASS`, 120 s: menos que la reaparición más corta medida) son dos nodos.
+3. Los que nunca coinciden, a menos de `NODE` (120 yardas) del primero y sin encadenar, son un nodo que cambia de punto, si suman `UNION_PASSES` (3) pasadas; con menos, cada punto queda suelto.
+4. Una parada es lo que se ve a la vez: los puntos conocidos y los nodos propios a `STOP` (80 yardas) del centro. Cada nodo va entero a una parada.
+5. Lo editado a mano (unir, partir) sigue mandando.
+
+El tipo de la parada sale de sus nodos: `c` varios nodos, `z` un nodo de varios puntos, `f` un nodo en un punto, `u` una sola pasada. Cada grupo lleva `nodes` (plantas, puntos, recogidas, pasadas y cobre por planta), y a `Farmeo.lua` va `nd = { {v, id, pts}, … }` en las paradas de varios nodos; el juego aún no lo usa (paso 2: contadores por nodo y expolio selectivo). Con los datos del 25/12, Tierras Devastadas queda en 29 paradas y 46 nodos, 12 de ellos de varios puntos (el de gromsanguina del oeste, con sus cuatro) y uno de dos plantas; el radio mayor baja de 282 a 134 yardas. Límite conocido: solo se guardan recogidas, no lo que se ve vacío, así que «nunca coinciden» puede ser casualidad con pocas pasadas; los nodos enlazados a más distancia esperan a que se apunten las observaciones.
+
+**Contadores por nodo y expolio selectivo (25/12, `Oroboros/RutaNodos.lua`).** El juego lee `nd` y lleva una cuenta de reaparición por nodo: recoger uno no pone a cero los demás de la parada. Una parada con varios nodos (o con alguno enlazado) se valora nodo a nodo: lo probable que es que haya algo es la media pesada por lo que vale cada planta, y la parada vuelve a tocar cuando vuelve el primero de sus nodos. Al acabar la visita (te alejas, pasan 4 minutos o la parada se da por vacía), los nodos que no cogiste ni viste quedan vacíos; uno vacío cuando ya tenía que estar es un expolio de ese nodo solo. **Expolio selectivo**: en una visita, el nodo caro expoliado y alguno barato presente. «Caro» es el doble de la planta mediana de tus nodos del mapa. A los 3 seguidos (`SEL_WARN`) avisa en el chat, el valor esperado de los nodos caros baja a la mitad (`SEL_CUT`) y la vuelta deja de dar un rodeo de más de 40 yardas por una parada que casi solo tiene eso; volver a coger una planta cara lo desmiente.
+
+**Lectura automática del minimapa (25/12, `Mirar.lua`).** `Mirar.Auto` lee solo, cada segundo como mucho una tanda de tres puntos y con 3 s entre tandas, los puntos de los nodos que tienes a la vista (hasta 185 yardas o lo que enseñe el zoom). Solo con el ratón quieto un repaso entero, sin botones pulsados, fuera de combate, con el mapa grande cerrado y el puntero sobre el mundo (no sobre una ventana). Una respuesta vacía se pregunta otra vez antes de darla por buena. «Hay algo» vale a cualquier distancia; «no hay nada» solo cuenta dentro de tu alcance del rastreo (`/oro ruta alcance`), porque más lejos el juego puede no enseñarlo todavía. Resultado por punto: con algo, el nodo queda seguro y verde, y es a donde apunta la flecha; vacíos todos los puntos de un nodo, gris, y arranca su cuenta (o su expolio). Si estaba y deja de estar sin que lo recojas, se apunta «se lo llevó otro», con duda. Con todos los nodos de una parada leídos vacíos, la parada se da por vista sin llegar. `/oro ruta mirar auto` la apaga; `/oro ruta mirar` sigue siendo la lectura a mano. Mientras lee, el minimapa desaparece unos fotogramas: es el precio de la técnica. Cada lectura queda en `OroborosDB.mirar` (`auto = 1`).
+
+**Lo observado (25/12).** Todo lo que se ve de un punto, se recoja o no, se apunta en `OroborosDB.farm.obs` (`s`: h hay algo, v vacío, o se la llevó otro, a ha salido; `w`: m minimapa, p al pasar de largo, b botón, d deducido; `o = 1` durante una observación) y pasa al archivo (`farm_obs`). Es lo que faltaba para distinguir «nunca coinciden» de «nunca se miró».
+
+**Modo observación (25/12).** `/oro ruta observar` empieza a observar las paradas que tienes a la vista: dos reapariciones largas si se conoce la del mapa, 10 minutos si no. Mientras dura, la ruta no manda a otro sitio, la barra enseña el reloj y el estado de cada nodo, el minimapa se relee cada 8 s y los botones de la barra pasan a ser «Ha salido» y «Otro» (también `/oro ruta salio [n]` y `/oro ruta otro [n]`; sin número, el nodo más cercano). «Otro» confirma lo que el addon ya había deducido con duda. Termina sola al acabar el tiempo o al alejarte 150 yardas, o con el mismo comando; resume en el chat cuántas veces salió cada nodo, cada cuánto vuelve y si dos tuvieron planta a la vez, y guarda la sesión en `OroborosDB.ruta.watches`.
+
+**La ruta como barrido y forma de viaje (25/12).** `sweep` (planificador) acerca cada parada de la vuelta a la línea que une la anterior con la siguiente, tanto como deja su radio (`SWEEP_REACH` 80 − margen 10 − radio): desde ese punto se ve la parada entera sin llegar al centro. No se mueve la que tiene un rodeo a la entrada o a la salida. A `Farmeo.lua` van `bx, by` por parada, `ls` (segundos de la vuelta barrida) y `sr`. En el juego la flecha lleva al punto de barrido; llegar a 15 yardas de él sin nada a la vista da la parada por barrida (`Ruta.Pass`) y la vuelta sigue, sin esperar a alejarte (el vacío se sigue apuntando al pasar de largo). Lo que el minimapa enseña pasa por delante de la vuelta: la planta más cara primero (`RutaNodos.Chain`); una barata solo se deja si ir a por ella cuesta más de lo que vale a tu ritmo de la visita. Un druida hace los tramos cortos en forma de viaje (40 % más que a pie, sin invocar; se aprende la velocidad al verle en ella) y monta a partir de unas 98 yardas con la épica (`Ruta.Cut`); la barra dice cuál toca. `/oro ruta vuelta` compara la vuelta prevista con la medida. Con los datos del 25/12, la vuelta de Tierras Devastadas baja de 4.192 a 3.584 yardas.
+
+**Nodos enlazados y aprendizaje (25/12).** `find_links` mira los pares de nodos de la misma planta a menos de 600 yardas: están enlazados si se han visto los dos en la misma vuelta (observaciones a menos de 300 s) al menos 8 veces, nunca con planta a la vez, y eso saldría por casualidad menos de un 5 % de las veces con lo que da cada uno; una sola vez con planta en los dos los desenlaza. En el editor, «Enlazar» los une sin esperar a los datos y «No son el mismo» lo impide. Un enlace lleva un solo contador en el juego (`lk`): recoger en uno pone la cuenta en todos, la planta vista en uno salta los demás, y ver vacío uno no dice nada hasta haber mirado todos. `learn_resp` saca la horquilla de reaparición del mapa de las observaciones con hora de recogida conocida (30 para dar el mapa por «medido»); la ajusta con el primer 70 % y solo la usa si, con el 30 % final, acierta más que la supuesta. Lo aprendido y los enlaces quedan en `work/ruta_params.json`, y la pestaña Mapas lo enseña («Lo que se sabe de este mapa»).
+
+**Lo que faltaba de aquel plan (25/12, segunda tanda).**
+
+- *Botón «Observar»* en la barra (pasa a «Terminar» mientras dura); la barra mide 576 de ancho.
+- *Elegir el nodo.* Con varios nodos a la vista, «Ha salido» y «Otro» ya no suponen el más cercano: sale bajo la barra una lista con un botón por nodo (número, planta y yardas) y el chat dice cómo hacerlo por comando (`/oro ruta otro 2`). Con uno solo, va directo.
+- *Corregir lo observado.* La pestaña Mapas enseña las últimas 60 observaciones del mapa («Lo observado»): se cambia lo que se vio (un «vacío» que fue «se la llevó otro»), se borra una lectura o, con una parada elegida, se añade una que faltó con su fecha y hora. Las correcciones van en `work/ruta_edits.json` (`obs`: `quitar`, `cambiar`, `poner`) y `edit_obs` las aplica cada vez sobre lo que manda el juego, que vuelve a exportar sus apuntes durante 14 días y pisaría un cambio hecho en el archivo.
+- *Parámetros por mapa.* Radio de nodo, radio de parada, vueltas para enlazar y rareza se pueden fijar por mapa en el editor (`params` de las ediciones, con sus límites en `PARAM_LIMITS`); lo fijado a mano manda. El radio de nodo además se aprende (`learn_node`): con el primer 70 % de las recogidas se hacen los nodos con cada radio de 60 a 200 yardas y con el resto se cuenta cuántas uniones aguantan y cuántas quedan desmentidas (sus dos puntos dan planta en la misma pasada). **Solo se encoge**: se toma el mayor radio, sin pasar de 120, con menos uniones desmentidas. Agrandarlo no se aprende de las recogidas, porque unir más siempre parece acertar más («nunca coinciden» sale también por casualidad); con los datos del 25/12 esa medida elegía 200 yardas y devolvía las zonas gigantes. Para lo que salta lejos están los enlaces, que se comprueban con lo que se ve vacío. En Tierras Devastadas, a 120 yardas aguantan 25 uniones y 2 quedan desmentidas; ningún radio menor lo mejora, así que se queda en 120. La tabla va en `params` de cada mapa y en `work/ruta_params.json`.
+
+**Plantas contadas a la mitad y lo cobrado de verdad (26/12).** Cruzando el libro de ventas con lo medido salió que se vendía el doble de lo apuntado (982 gromsanguinas vendidas, 501 recogidas; la misma proporción cada día) y que ninguna de 562 recogidas pasaba de 3 unidades, cuando en el juego se ven hasta 6: Forever dobla la recolección de plantas y `GetLootSourceInfo` (cantidad por origen) daba la cantidad sin doblar. Es una hipótesis que cuadra con los números; no está comprobada en el juego.
+
+- *En el juego* (`Farm.lua`): la cantidad de un hueco es la mayor entre la suma de sus orígenes y lo que enseña la ventana (`GetLootSlotInfo`). Además, de cada objeto recogido de un nodo se guarda cuánto llevabas (`GetItemCount`) y, al cerrarse el botín y actualizarse las bolsas, si ha entrado más de lo contado la diferencia se suma al mismo nodo y a su apunte de ruta; si entra menos (bolsas llenas) no se resta. `farm.qfix = { t, slot, bag }` dice desde cuándo se cuenta así y cuántas unidades añadió cada comprobación: con esos dos contadores se sabe cuál de las dos hacía falta.
+- *Lo ya apuntado*: lo recogido de nodos antes de `qfix.t` se multiplica por 2 al leerlo (`GATHER_X`, en `read_measured` y `read_picks`), y la zona lleva la etiqueta «plantas ×2 corregido». Hasta que no llega una exportación con `qfix` no se corrige nada, porque no se sabe dónde acaba lo viejo. Vale para plantas; si la minería no está doblada en Forever, lo de minería anterior saldría de más (el personaje actual no es minero).
+- *Lo cobrado* (`measured_zones`): cada venta de la subasta desde la primera visita (tabla `trades`, todos los personajes, porque se vende con otros) se reparte entre las zonas en proporción a lo que se sacó allí de ese objeto. Si se vendió más de lo sacado (comprado o fabricado, como la mañagrana), lo de más no es de ninguna zona. Lo sacado y aún sin vender cuenta al precio de hoy. «De verdad» = cobrado + sin vender + monedas, y su oro por hora sale junto al de «a precio de hoy». Es un reparto, no un seguimiento de lotes: una planta vendida no lleva escrito dónde se recogió. El ritmo de farmeo que usa el plan para comparar (`farm_rate`) sigue siendo a precio de hoy, ahora con las plantas corregidas.
+
+### Circuitos, entregas 3 y 4 (27/12)
+
+Parada dorada (una al azar por vuelta, con racha de premios), racimos que dicen si salieron llenos o vacíos, apuesta de
+salida, rivales apuntados a mano con némesis, copas de varios circuitos y, en el tablón, el dibujo del circuito por
+tramos con la última vuelta parada a parada. Reglas en `docs/planes/2026-12-26-circuitos.md`, apartado «Entregas 3 y 4».
+
+### La vuelta en el mapa, PathLab por los rodeos y la suerte (27/12)
+
+El mapa grande pinta en modo vuelta el circuito entero (azul, con puntas de flecha y rodeos), la meta y las paradas
+hechas. Con PathLab, la vuelta la pinta siempre Oroboros y el destino que se le da es la esquina del rodeo o, sin
+rodeo, la planta. Cada vuelta guarda sus unidades y su suerte frente a lo que suele dar cada nodo. Detalle en
+`docs/planes/2026-12-26-circuitos.md`, apartado «Tras la primera prueba en el juego».
+
+### Circuitos, entrega 2: fantasma y sector maldito (27/12)
+
+La peor vuelta guardada te persigue en la cuarta línea de la barra y avisa si te adelanta. La parada que menos plantas
+da por paso es el sector maldito: tiene nombre, avisa al entrar y celebra la venganza. Cada paso guarda el centro de su
+parada, porque los números de grupo cambian al rehacer la ruta. Las vueltas pasan al archivo (`carrera_laps`) y la
+pestaña Mapas las pinta con «Ver tramos». Reglas y dudas en `docs/planes/2026-12-26-circuitos.md`, apartado «Entrega 2».
+
+### Circuitos: la vuelta como carrera (26/12)
+
+El modo vuelta tiene ahora marcas (`Oroboros/Carrera.lua`, `/oro carrera`): plantas y oro de cada vuelta entera, oro por hora de la sesión, podio y antipodio. `Ruta.lua` solo avisa (vuelta abierta, parada, cerrada o dejada) y `Farm.Close` apunta la sesión; lo medido por vuelta de antes (`OroborosDB.ruta.laps`, `/oro ruta vuelta`) sigue igual. Reglas, pantallas y lo que queda por validar, en `docs/planes/2026-12-26-circuitos.md`.
+
+## Panel cerrado, todo en silencio (28/12)
+
+Todo lo de los nodos pasa solo con el panel (la barra de la ruta) abierto. El botón «–» y `/oro ruta plegar` ya no pliegan la barra dejando la ruta encendida: la cierran (`Ruta.Fold`) y apagan la ruta. Cerrado no se lee el minimapa, no se pinta nada en el minimapa ni en el mapa grande, PathLab se queda sin destino y no hay carrera ni avisos; queda el icono, y lo recogido se sigue apuntando en silencio (`Farm.lua`). Un clic en el icono abre (`Ruta.Unfold`). Lo guardado como «plegado y encendido» pasa a cerrado al entrar. El estado es de la cuenta, no del personaje: si cierras con uno, entras cerrado con todos.
+
+Los destellos van aparte: no dependen del panel (solo los apaga `/oro destellos`; el botón «Nodos» enciende o apaga la ruta y no los toca). Brillan plantas y vetas (verde y dorado), objetos de misión (amarillo) y botín que se coge (blanco); no brilla lo que solo se usa o se lee (libros, palancas, buzones). La regla va por el nombre del icono que pone el juego (`Destellos.KindOf`: «quest», «pickup» o «loot»); cada icono visto se apunta en `OroborosDB.destellos.seen` con lo decidido, para afinarla. Un objeto de misión al que el juego le ponga el engranaje genérico no se distingue de un libro y no brilla.
+
+## El panel, el mapa y las opciones, rehechos (28/12)
+
+Diseño y decisiones en `docs/planes/2026-12-28-panel.md`. En corto:
+
+- **Panel** (`Oroboros/RutaBarra.lua`, 430 de ancho): la parada (número y nombre), una línea con solo yardas, tiempo y probabilidad (en verde, ámbar o rojo), y una insignia con explicación por cada cosa que antes era texto (forma, PathLab, rodeo, expoliado, sin datos, a la vista, cómo ir, «se llevan lo caro»). Los botones son seis iconos con explicación. Con vuelta en curso, cuatro casillas (plantas, oro, tiempo, fantasma) en verde o rojo frente a tu mejor vuelta (`Carrera.Cells`). Los datos salen de `Ruta.Info`; `Ruta.Summary` da las mismas dos frases de antes. El panel y el icono recuerdan su sitio (`OroborosDB.ruta.pos`) y el clic derecho abre un menú corto.
+- **Mapa** (`Oroboros/RutaMapa.lua`): cada parada es un punto del color de su estado (verde lista, ámbar en menos de 2 minutos, gris le falta, rojo expoliada, dorado sin pasar), con el número de orden dentro si es de las siguientes y la cuenta atrás debajo, pequeña y al 70 %. La meta es un aro blanco y la dorada una estrella. El círculo y los sitios de una zona, solo en la siguiente parada. El detalle sale al pasar el ratón por el punto y la leyenda en un botón «?». Clic derecho en el botón del mapa: todo o solo la vuelta.
+- **Tablón** (`/oro carrera`): una tabla con marca, podio, cuándo, última vuelta y diferencia (en verde o rojo; resaltada la marca que tiene la última vuelta) y una segunda pestaña con la última vuelta parada a parada.
+- **Avisos**: `/oro carrera avisos todo|marcas|silencio`; los carteles salen de uno en uno.
+- **Por personaje**: el panel abierto o cerrado (`OroborosDB.ruta.byChar`, `Ruta.CharSwap`).
+- **Opciones** (`Oroboros/Opciones.lua`): una sola lista (`Opciones.LIST`) que se registra en Ajustes → Addons si el cliente tiene `Settings.RegisterVerticalLayoutCategory`; si no, `/oro opciones` abre una ventana propia con lo mismo.
+- **Colores**: la paleta por significado está en `Style.Sem` y la usan el panel, el mapa, el minimapa y el tablón.
+
+## Cambio de capa: contadores a cero (28/12)
+
+Al pasar a otra capa del mismo mapa (un grupo, o el juego que te mueve) las plantas son otras, y lo apuntado de
+cada parada deja de valer. `Oroboros/RutaCapa.lua` lo nota y lo borra.
+
+- **Cómo se nota.** El juego no avisa. Cada criatura lleva en su identificador el número de la zona en la que vive
+  (el quinto trozo), distinto en cada capa. Se miran el objetivo, lo que hay bajo el ratón y las placas que aparecen.
+- **Cuándo se da por bueno.** Cuando dos criaturas distintas seguidas traen el mismo número nuevo en el mismo mapa.
+  Una sola no basta, y una de la capa de siempre entre medias borra la sospecha. Cada mapa lleva su número.
+- **Qué se borra.** Las horas de las paradas y de los nodos (`marks`, `nmarks`) y el aviso de «alguien se lleva lo
+  caro». La vuelta en curso se suelta: no puntúa a medias entre dos capas.
+- **Qué no se borra.** Lo aprendido: horquillas de reaparición, tramos medidos y marcas de la carrera.
+- **A mano.** `/oro ruta capa` lo hace en el momento; `/oro ruta capa auto` (o la opción) apaga el reinicio solo.
+- **Registro.** Cada cambio queda en `OroborosDB.ruta.capas` (hora, mapa, número viejo y nuevo), para ver en el juego
+  si salta sin motivo.
+
+Pendiente: el planificador no sabe de capas, así que al aprender la reaparición puede medir un hueco que cruza un
+cambio.
+
+## Cartel pequeño y números grandes en el panel (28/12)
+
+- **Cartel.** Sale arriba (a 36 del borde de la pantalla, antes a 210), con el fondo al 60 % y del tamaño de su
+  texto: de 140 a 520 de ancho y 15 de alto por línea. Se arrastra y recuerda el sitio; un clic lo quita.
+- **Panel.** Mide 540 (antes 430), con 12 de aire a cada lado.
+- **Tabla de la vuelta** (`Carrera.Table`), al pie del panel; sustituye a las cuatro casillas y a los seis números
+  grandes de la primera versión. Seis columnas y, de arriba abajo, lo de ahora (grande y de color), su diferencia,
+  el récord, la media y la peor de tus vueltas enteras en este circuito (la peor pide dos):
+  - PLANTAS: frente al récord a la misma altura, y «fin ~N»: dónde acabas si lo que queda da lo de siempre (la
+    media de lo que dieron tus vueltas desde esta parada). Verde si igualas o superas el récord, rojo si vas por
+    debajo de tu peor vuelta, ámbar entre medias.
+  - ORO: frente a tu vuelta de más oro a la misma altura.
+  - TIEMPO: frente a lo que tardó tu mejor vuelta en llegar a esta parada. El récord es la más rápida.
+  - POR PLANTA: unidades por recogida; debajo, la suerte (`Carrera.Luck`) o la diferencia con lo normal.
+  - PARADAS: hechas de cuántas, y la racha en blanco más larga de la vuelta. El récord es la menor.
+  - SESIÓN: oro por hora de la visita frente a tus sesiones en este circuito.
+- Sin vuelta en curso salen el récord, la media y la peor. Se quita con la opción «Tabla de la vuelta en el panel».
+- El panel entero mide 540 × 150 con tabla (66 sin ella). La frase de la vuelta sale al pasar el ratón por la tabla.
+
+## Lectura que descarta sola, PathLab al llegar y la vuelta en el minimapa (29/12)
+
+Tres cosas que fallaban en el juego.
+
+- **La lectura no descartaba nodos.** En los datos guardados, 51 de 60 lecturas automáticas decían «nada» y casi ninguna servía: se leía el punto a 100–180 yardas, eso no prueba nada (más allá del alcance el juego puede no enseñarlo todavía) y, aun así, el punto no se volvía a leer en 45 segundos; para entonces ya habías llegado y tocaba pulsar «Vacío». Ahora una lectura lejana vacía no gasta la espera: se repite al entrar en el alcance o al acercarte 30 yardas (`FAR_CLOSER`, `farAt` en `RutaNodos.lua`). Las tandas van cada 2 segundos en vez de 3.
+- **El alcance seguro se aprende** (`Mirar.Sight`). Cada lectura automática se apunta por su distancia en `OroborosDB.mirarYd` (tramos de 10 yardas; `a` con algo, `v` vacías). El tramo más lejano en el que ya se ha visto algo tres veces marca hasta dónde «no hay nada» es que está vacío (tope 180). Sin datos vale el alcance del rastreo (80); si lo pones a mano con `/oro ruta alcance`, manda el tuyo. La regla de pasar de largo sigue con el alcance de siempre.
+- **PathLab repetía «you are at the goal».** Al llegar, PathLab quita el destino; Oroboros se lo volvía a poner en el repaso siguiente y PathLab volvía a llegar. Ahora el destino al que has llegado (o que has quitado tú, o del que estás a menos de 8 yardas) queda hecho hasta que la ruta proponga otro punto (`guideDone` en `Ruta.Guide`).
+- **La vuelta y la meta en el minimapa.** Puntitos azules cada 22 yardas por donde pasa la vuelta (con sus rodeos), solo a menos de 290 yardas de ti, y una banderita de cuadros en la meta de la vuelta en curso, que se queda en el borde si está lejos. Solo en modo vuelta; se quita en las opciones («Vuelta y meta en el minimapa», `miniLap`).
+
+Hecho con la simulación. Por validar en el juego: que con esto las paradas vacías se salten solas (si no, mirar `OroborosDB.mirarYd` y `OroborosDB.mirar`), que el alcance aprendido no dé vacíos falsos, que PathLab calle al llegar y que los puntitos y la bandera se vean sin estorbar.
+
+## El mapa grande, más limpio (29/12)
+
+El mapa se veía recargado: puntos opacos, letra con contorno grueso y tiempos con letras («~8m», «3m-9m»). Ahora:
+
+- La cuenta atrás va como en un reloj y con un solo número: «3:01» es lo que falta para que pueda salir; «<3:01», con la horquilla ya abierta, lo que falta como mucho (`Ruta.Count`, `Style.Time`). Lo mismo en el minimapa. El detalle con palabras sigue al pasar el ratón.
+- Letra estrecha (`Style.NUM_FONT`, Arial Narrow) sin contorno, sobre una pastilla oscura del tamaño del texto y translúcida.
+- Cada punto lleva un borde oscuro fino y es algo transparente: 0,85 las siguientes paradas, 0,7 las demás y 0,3 las ya hechas. Las líneas son más finas y dejan ver el mapa (vuelta 0,45; lo siguiente 0,7; círculo de zona 0,3). La meta es un aro blanco alrededor del punto, sin el disco negro de antes.
+- Todo el aspecto está junto en la tabla `LOOK` de `RutaMapa.lua`, para retocarlo en un sitio.
+
+Hecho con la simulación; por validar en el juego: que `Fonts\ARIALN.TTF` existe en Forever (si no, no saldría letra), que la pastilla cae justo detrás del número y el conjunto se lee con el mapa de fondo.
+
+## La vuelta, como el plano de un circuito (29/12)
+
+Sustituye a la línea azul del mapa y a los puntitos del minimapa (apartados anteriores).
+
+- **Pista.** Cada tramo se pinta dos veces: un borde fino del color de la vuelta y, encima, una banda de asfalto oscuro algo más estrecha, las dos translúcidas. En el mapa lleva flechas blancas de sentido y, por lo siguiente, la trazada en dorado, fina. En el minimapa la pista son líneas recortadas al círculo (`Ruta._clip`), no puntos: solo los trozos a menos de 320 yardas.
+- **Línea de meta.** Dos filas de cuadros blancos y negros atravesadas a la pista, justo delante de la parada de salida (`Ruta.Checker`, común al mapa y al minimapa). En el minimapa se queda en el borde si la meta está lejos. Ya no hay aro blanco ni banderita.
+- El aspecto sigue junto en `LOOK` (`RutaMapa.lua`) y `MINI` (`Ruta.lua`).
+
+Hecho con la simulación; por validar en el juego: que las líneas se pueden crear sobre el minimapa (`CreateLine` en un marco hijo suyo), que los cuadros giran con `SetRotation`, y que la pista no tapa demasiado.
+
+## Grandes premios: correr cuando tú digas (29/12)
+
+Hasta ahora toda vuelta contaba: tiempos, récords y carteles saltaban aunque fueras de paseo. Ahora hay dos estados.
+
+- **Libre** (lo normal). La ruta guía, pero nada cuenta: ni vueltas, ni tiempos, ni récords, ni carteles. El panel lo dice en su tercera línea.
+- **Gran premio** (`Oroboros/GranPremio.lua`, `/oro gp`). `/oro gp 5`, o el botón del cronómetro del panel, abre uno de cinco vueltas en el circuito del mapa donde estás. Clic derecho en el botón cambia las vueltas (3, 5, 7, 10) o, con uno en marcha, lo para.
+  - **Salida fija** por circuito (`OroborosDB.carrera[mapa].start`): la primera vez queda en la parada del circuito más cercana a ti; `/oro gp salida` la mueve. Es la meta que pintan el mapa y el minimapa, haya carrera o no.
+  - **Calentamiento** hasta llegar a 45 yardas de la salida. Ahí empieza la primera vuelta.
+  - **Una vuelta** se cierra al volver a cruzar la salida después de haberte alejado 110 yardas y de haber pasado a 160 de la parada de la otra punta del circuito. No depende de cuántas paradas visites: en la segunda vuelta la ruta se salta lo que aún no ha reaparecido, y la vuelta cuenta igual.
+  - Por dentro, cada vuelta la sigue llevando `Carrera.lua` (plantas, oro, fantasma, récords de vuelta, tabla del panel).
+  - **Al acabar** la última vuelta: totales (plantas, oro, tiempo), la mejor vuelta y la comparación con tu mejor gran premio de las mismas vueltas en ese circuito (por oro). Se guarda en `OroborosDB.carrera[mapa].gps` (60 por circuito).
+  - `/oro gp parar`: en el calentamiento, se cancela sin rastro; en carrera, se guarda como abandonado con las vueltas hechas y no entra en la clasificación. Dos horas sin novedad lo abandonan solo.
+  - `/oro gp lista` junta los grandes premios de cada día con su total; `lista detalle` los desglosa vuelta a vuelta (`GP.Days`).
+- La opción «Contar también fuera de un gran premio» (`libre`) deja la carrera como antes. Las pruebas antiguas de la carrera corren así (`GP.legacy`).
+
+Hecho con la simulación; por validar en el juego: todo. Decidido sin Zartch, por repasar: las tres distancias, que el récord sea por oro y solo entre grandes premios de las mismas vueltas, y que las vueltas de antes sigan en el tablón.
+
+### Zona de carrera, sectores, pestaña del tablón y archivo (29/12, segunda tanda)
+
+- **Zona de carrera** (`OroborosDB.carrera[mapa].zona`). Un polígono dibujado en el mapa grande: botón del mapa a la derecha de la ayuda, o `/oro gp zona`; un clic por esquina, clic derecho o `/oro gp zona fin` la cierra, `/oro gp zona borrar` la quita. Con zona, el circuito (`Ruta.Circuit`) son solo las paradas de dentro, y la ruta ya no te saca de ahí. Hacen falta tres paradas dentro. Cada gran premio guarda la zona con la que se corrió (`z`) y solo se compara con los de esa misma zona; al borrarla vuelven los récords del mapa entero. Una por mapa, de momento. Su contorno sale en el mapa, fino y blanco.
+- **Sectores** (`GP.SectorOf`, `GP.LapSectors`, `GP.SectorStats`). El circuito se parte en tres tercios desde la salida, en el sentido de la vuelta. De cada vuelta de un gran premio se guarda lo que dio cada uno (plantas, oro, tiempo). En el mapa, con salida puesta, el borde de la pista va por sectores: rojo, azul y amarillo.
+- **Tablón**: tercera pestaña, «Grandes premios» (`GP.Text`): el circuito (zona y salida), el récord de cada número de vueltas, la media por vuelta de cada sector y lo corrido por días, con las plantas de cada vuelta y la mejor en verde.
+- **Archivo**: `append_carrera` copia también los grandes premios a la tabla `carrera_gps` (vuelta a vuelta y con sectores). El panel de escritorio aún no los enseña.
+
+Hecho con la simulación; por validar en el juego: que los clics sobre el mapa se recogen bien (`GetNormalizedCursorPosition` del mapa; si no existe, se calcula con el cursor y el lienzo) y que el texto de la pestaña cabe.
+
+### Sonido de los grandes premios (29/12, tercera tanda)
+
+`Oroboros/Sonido.lua` (`ns.Sonido`) y la carpeta `Oroboros/Sonidos/`. Solo suena con un gran premio corriendo; fuera, nada.
+
+- **Por planta** (`Sonido.Judge`, al cerrarse el botín y con la cantidad ya corregida por la bolsa): según las unidades que dio (`Sonido.CORTES`): 1, `fallo`; 2 o 3, `poco`; 4 o 5, `notbad`; 6 o más, `wow`. Los cofres no suenan.
+- **Por momento**: `calentamiento` al abrir, `salida` (semáforo) al cruzar la salida, `vuelta` al cerrar una, `rapida` si es la mejor del gran premio hasta entonces, `ultima` (campana) al empezar la última, y al acabar `meta`, `record` (si bate el récord de esas vueltas) o `abandono`.
+- **Música** (`Sonido.Sync`, cada 2 s y tras cada cambio): `musica` en carrera y `musica_final` (más rápida y un tono arriba) en la última vuelta; nada en el calentamiento. Se calla al acabar, al cerrar el panel o al apagar la opción, y vuelve sola tras un `/reload`. Sustituye a la música de la zona y sigue el volumen de música del juego (con la música del juego apagada, no suena).
+- **Opciones**: «Efectos de sonido en los grandes premios» y «Música en los grandes premios» (`sonidos` y `musica` de `Carrera.Cfg`).
+- **Los archivos** los fabrica `python tools/oroboros_sonidos.py` (síntesis propia de 8 bits: cuadradas, triangular y ruido; hace falta ffmpeg; `--wav` para oírlos sin él). Para cambiar uno: otro `.ogg` con el mismo nombre en `Oroboros/Sonidos/` y reiniciar el juego (`/reload` no ve archivos nuevos). Si se vuelve a lanzar el generador, pisa los que haya.
+
+Hecho con la simulación; por validar en el juego: todo. Lo más dudoso: que `PlaySoundFile` y `PlayMusic` acepten la ruta del addon en Forever, que la música haga el bucle sin corte, los volúmenes, y que el sonido por planta no llegue tarde (espera 0,4 s a la bolsa).
+
+### En vivo: sectores, diferencia, combo y medallas (29/12, cuarta tanda)
+
+Todo en `GranPremio.lua`, colgado de `GP.OnStop` (lo llama `Carrera.Stop` con cada parada nueva de la vuelta en carrera) y de `GP.Lap`.
+
+- **Sector cerrado** (al pisar la primera parada del sector siguiente, o al cruzar la meta): color por el oro que dio frente a todas tus vueltas en esa zona. Morado, el mejor de siempre; verde, por encima de tu media; amarillo, por debajo; gris, sin historia. Cartel corto, sonido (`sector_morado`, `sector_verde`, `sector_amarillo`) y `S1 S2 S3` con su color en la tercera línea del panel.
+- **Diferencia contra el récord** (`GP.RefAt`): en cada sector cerrado, el oro y el tiempo que llevas frente a lo que llevaba en ese mismo punto el mejor gran premio de las mismas vueltas y zona. Sale en el cartel del sector y, el oro, en el panel. Solo se compara con récords que ya guardan sectores.
+- **Combo**: paradas seguidas con planta. Desde la segunda suena (`combo2` a `combo5`, cada vez más agudo) y el panel pone `x3`; una parada marcada vacía lo rompe (`combo_roto`). No puntúa: el mejor combo se guarda en el gran premio (`cb`) y sale en el resumen.
+- **Medallas** (`GP.Medal`, `GP.Medals`, constantes `MEDAL`): con dos grandes premios enteros anteriores de las mismas vueltas y zona. Oro, al 95 % de la marca a batir o más; plata, tu media o más; bronce, el 85 % de tu media o más. Se guarda en el gran premio (`md`) y sale en el resumen, la lista y el tablón.
+
+Hecho con la simulación; por validar en el juego: todo. Reglas decididas sin Zartch, por repasar: los umbrales de las medallas, que el color vaya por oro y no por tiempo, y que el combo cuente paradas y no plantas. Lo más dudoso: demasiados sonidos juntos al recoger en una parada que cambia de sector (planta, combo y sector).
+
+### Varias zonas, titular de la meta y grandes premios en el panel (29/12, quinta tanda)
+
+- **Varias zonas por mapa** (`GP.Zones`, `GP.UseZone`; `carrera[mapa].zonas`, hasta 8). Dibujar una zona ya no pisa la anterior: se añade y queda puesta. `/oro gp zona lista` las enseña, `/oro gp zona <n>` pone una y `/oro gp zona 0` vuelve al mapa entero; `zona borrar` quita la puesta. Cada zona recuerda su salida y tiene sus récords, sus sectores y sus medallas. La zona única de antes pasa a ser la número 1.
+- **Titular de la meta** (`Carrera.Caso`, cortes en `Carrera.CASO`): «casi», a menos de un 10 % del récord de oro; «peor», la de menos oro de todas; «mala», por debajo del 70 % de tu media; con menos de tres vueltas enteras no se juzga. Seis frases por caso y doce nombres de sector maldito. La regla de la venganza (`Carrera.Venganza`) se queda como estaba.
+- **Panel de escritorio**: en la pestaña Mapas, «Ver tramos» enseña también los grandes premios del mapa (`oroboros_mapas.read_gps`, `gps_view`): récord por zona y número de vueltas, media de cada sector y lo corrido por días con las plantas de cada vuelta. En el panel las zonas van numeradas por orden de aparición, que puede no coincidir con el número del juego.
+
+Hecho con la simulación; por validar: en el juego, cambiar de zona y que la salida de cada una vuelve; en el panel, ver la tabla en la ventana (solo se comprobó que el JavaScript no tiene errores y que el servidor da los datos). Los cortes del titular se decidieron sin Zartch.
+
+### Circuito de una sola planta (29/12, sexta tanda)
+
+**Lo que dicen los datos** (Tierras Devastadas, 21 a 29/12: 800 recogidas, 338 de gromsanguina, 10 h 30 min de sesiones):
+
+- La gromsanguina es entre el 73 % y el 81 % del oro de cada día, con el 42 % de las recogidas. Vale 37,9 de plata la unidad; la flor de fuego 8,1 y el sansam 8,7.
+- Entre dos gromsanguinas seguidas pasan unos 72 s si no se coge nada en medio, y 30 s más por cada otra planta. Una gromsanguina deja 1,54 de oro (4,06 unidades de media desde el arreglo del 26/12); otra planta, unos 0,33. Pararse por otra planta rinde a unos 40 de oro por hora; el ritmo medido de las sesiones es de 56 a 86.
+- Hay 27 sitios de gromsanguina repartidos por todo el mapa: la vuelta que pasa solo por ellos mide 4.050 yardas, casi lo mismo que la completa (4.400). No se ahorra camino: se ahorran paradas.
+- Se cogen de 30 a 45 gromsanguinas por hora, muy por debajo de lo que darían 27 sitios con la reaparición medida (unos 6 minutos). O no están todos activos a la vez, o hay competencia. Por eso los datos no dicen si ir solo a por ella da más por hora: si lo que limita es cuántas salen, ir más rápido no da más. Hay que correrlo y comparar.
+
+**El modo** (`/oro gp planta gromsanguina`, o `/oro gp solo …`; `GP.SetPlant`, `GP.FindPlant`): es una zona más del mapa (`zona.item`), sin contorno. El circuito son las paradas que tienen esa planta (18 de las 29 en las Tierras Devastadas). Como cualquier zona, tiene su salida, sus récords, sus sectores y sus medallas, y `/oro gp zona 0` vuelve al mapa entero.
+
+- En cada parada, los nodos de otra planta no deciden si toca ir ni cuánto promete (`minor` en `RutaNodos.lua`, con los objetos del juego que dan la planta, sacados de lo ya recogido: `zona.objs`). Si están y los coges de paso, cuentan igual.
+- **Comparativa** (`GP.Compare`): oro por hora, tiempo por vuelta y plantas por vuelta de los grandes premios enteros de cada circuito del mapa. Sale en la pestaña «Grandes premios» del tablón y en `/oro gp zona lista`.
+
+Hecho con la simulación; por validar en el juego: todo. Lo más dudoso: que los objetos de `nd.id` de `Farmeo.lua` sean los mismos números que guarda `farm.picks` (si no, ningún nodo se trata como «de otra planta» y la parada se comporta como siempre). Sin hacer: visitar de paso paradas sin la planta cuando caen en el camino.
+
+### Ocupación: las plantas saltan de sitio (29/12, séptima tanda)
+
+**El fallo.** La ruta daba cada nodo por lleno en cuanto pasaba su reaparición: con 48 nodos en la vuelta de las Tierras Devastadas esperaba unas 40 plantas. Las vueltas enteras medidas dan de 5 a 9.
+
+**Lo que dicen los datos** (3.418 observaciones de un nodo con hora conocida de la última planta):
+
+- Tras irse la planta, la probabilidad de volver a verla en ese sitio sube durante unos 6 minutos y se queda plana en el **23 %**, aunque pasen horas (25 % con más de una hora). No es que tarde: es que vuelve a salir en otro sitio.
+- Sitios de la misma planta a menos de 80 yardas casi nunca tienen planta a la vez (2 coincidencias donde por azar tocarían 10); más allá de 150 yardas ya van por libre. El salto es sobre todo entre vecinos.
+- Vivas a la vez en todo el mapa: unas 5 gromsanguinas (en 20 sitios), 3 flores de fuego (en 16) y 3 sansam (en 12). Unas 11 plantas, no 48.
+
+**El arreglo** (`oroboros_ruta.learn_occ`, `params["occ"]`): la ocupación se mide (de las observaciones con más de 10 minutos desde que se fue la planta, cuántas la tienen) junto con la horquilla en la que sube; cada nodo lleva la suya, tirando hacia la media del mapa cuando tiene pocas pasadas; un grupo enlazado es un solo nodo. Solo se usa si acierta más que darlo todo por lleno (en las Tierras Devastadas falla 0,14 frente a 0,61). No se han fusionado sitios a mano: la ocupación ya recoge el salto sin tener que adivinar qué sitios comparten planta.
+
+- El planificador da `plants` (plantas esperadas por vuelta: 10,9 allí) y el oro por hora con la ocupación (55 de oro por hora en vez de 190); la pestaña Mapas lo enseña en «La vuelta» y en «Lo que se sabe de este mapa».
+- `Farmeo.lua` lleva `oc` en cada parada y en cada nodo. En el juego, la probabilidad de una parada o de un nodo al que ya le toca es `oc`, no 1 (`Ruta.ProbAt`, `RutaNodos.Prob`).
+- `Ruta.Fill`: la parte de las paradas con algo que es normal en el circuito. Con ella, el aviso de «llevas a alguien delante» pide más paradas vacías seguidas (las que por azar solo pasarían 3 de cada 100 veces) y el consejo de ritmo de `/oro ruta vuelta` compara con lo normal, no con «todo lleno».
+
+Por validar en el juego: que la ruta en modo «mejor» y los avisos se comportan con sentido con probabilidades tan bajas. Hace falta regenerar `Farmeo.lua` (reiniciar el panel o lanzar el plan) y `/reload`. Los mapas con pocas observaciones siguen como antes hasta juntar 40 tardías.
+
+## Medir la vuelta con PathLab (29/12)
+
+En mapas con relieve (Cuna del Invierno) la vuelta ordenada en línea recta cruza montañas. Dibujar zonas prohibidas a mano no escala, y los datos de PathLab no se leen fuera del juego (son paquetes suyos, comprimidos). Se le pregunta dentro:
+
+- **En el juego** (`Oroboros/RutaMedir.lua`, `/oro ruta medir`): por cada parada de la vuelta del mapa en que estás, pide a PathLab (`PathlabAPI.FindWorldPath`) el camino a pie a sus 6 vecinas más cercanas, de una en una. Apunta en `OroborosDB.farm.paths` las yardas y hasta 10 puntos del camino; `-1` si no hay camino a pie. Lo ya medido no se repite (`/oro ruta medir todo` sí; `parar` lo corta). Solo pregunta y apunta: no mueve al personaje ni cambia el destino de PathLab.
+- **Al archivo**: tabla `farm_paths` (un tramo por pareja de extremos; la última medida manda).
+- **Fuera** (`oroboros_ruta.read_paths`, `real_graph`, `real_leg`; parámetro `real` de `laps`): un tramo medido es de la parada que tenga a menos de 40 yardas (`REAL_NEAR`). Entre dos paradas medidas la distancia es la del camino real; si no se midieron entre sí, se encadenan tramos medidos pasando por las paradas de en medio. Medidas las dos y sin manera de unirlas, la recta por 3 (`REAL_CUT`). Lo medido manda sobre las zonas dibujadas a mano; lo no medido sigue como antes. Los puntos del camino van a `Farmeo.lua` como `via`, así que el juego pinta y mide el tramo por donde se pasa. `lap["real"]` dice cuántos tramos de la vuelta son medidos.
+
+El ciclo: recoger en el mapa → `/reload` → el panel hace las paradas → `/oro ruta medir` en el mapa → `/reload` → el panel reordena la vuelta.
+
+Hecho con la simulación. Por validar en el juego: que `C_Map.GetWorldPosFromMapPos` da las yardas que espera PathLab, cuánto tarda en contestar cada tramo, que no estorba a su guía mientras mide, y que las paradas no se mueven tanto entre dos procesados como para dejar de casar con sus tramos (40 yardas).
+
+### La ruta de una sola planta lleva su propio orden (29/12, octava tanda)
+
+Hasta ahora el circuito de una planta (`/oro gp planta gromsanguina`) era la vuelta del panel sin las paradas que sobran, en el mismo orden. Esa vuelta está pensada para pasar por las 29 paradas; al quitarle 11, quedan rodeos. Desde ahora `Ruta.Circuit` hace el orden de nuevo (vecino más cercano y 2-opt) cuando la zona es de una planta. Las zonas dibujadas siguen con el orden del panel.
+
+Cuentas con los datos de las Tierras Devastadas (simulación: 5 gromsanguinas, 3 flores de fuego y 3 sansam vivas a la vez, que al recogerse vuelven en 60–240 s a otro sitio; ritmo sacado de 45 vueltas reales: 29,6 yardas por segundo y 26 s por planta; competencia ajustada para que la vuelta entera dé lo que das tú, unas 7 plantas en 5 minutos):
+
+| Ruta | Yardas | Vuelta | Gromsanguinas/h | Oro/h |
+|---|---|---|---|---|
+| Entera, cogiendo todo | 4.405 | 300–350 s | 32–36 | 66–75 |
+| Gromsanguina, orden de la entera | 3.861 | 183–198 s | 40–48 | 68–80 |
+| Gromsanguina, orden propio | 3.336 | 166–179 s | 45–52 | 75–87 |
+| Propio, cogiendo también lo que haya en sus paradas | 3.336 | 202–222 s | 42–48 | 77–87 |
+
+El orden propio da un 9–11 % más de gromsanguinas que el heredado y un 14–16 % más de oro que la vuelta entera. Coger las otras plantas de las mismas paradas ni suma ni resta oro (cada una cuesta 26 s y vale 0,3; una gromsanguina, 1,7). Los números son de una simulación, no medidos: los grandes premios de cada circuito (`GP.Compare`) dirán. Por validar en el juego: todo; el orden propio no conoce el orden puesto a mano ni las bajadas de un solo sentido del panel (sí los rodeos de las zonas prohibidas entre paradas que ya los tenían).
+
+## PathLab fuera del juego y la vuelta de cada planta (29/12, novena tanda)
+
+**PathLab fuera del juego** (`tools/oroboros_pathlab.py`, `tools/pathlab_harness.lua`). Los mapas de PathLab van comprimidos con un formato suyo, pero su código es Lua: se carga el addon instalado, tal cual, en un Lua 5.1 (lupa) con una API de WoW de mentira, y se le pregunta con su función pública `PathlabAPI.FindWorldPath` el camino a pie entre paradas. Contesta en un segundo por tramo. No se copia nada suyo al repositorio. Lo que contesta va a `farm_paths`, la misma tabla que llena `/oro ruta medir` en el juego, así que el planificador ya lo usa (`real`): ordena la vuelta con esas yardas y pinta los tramos por donde se pasa. No hacen falta zonas prohibidas dibujadas a mano en los mapas medidos.
+
+```
+python tools/oroboros_pathlab.py --find "F:/World of Warcraft/_forever_" --map 1423
+```
+
+- **La caja del mapa.** PathLab trabaja en yardas del mundo y la ruta de 0 a 1 dentro del mapa. La esquina del mapa se saca casando tus recogidas con los puntos de aparición de AzerothCore (`work/fuentes/azerothcore/gameobject.sql`, 10 MB, se descarga una vez): cada pareja vota una esquina y gana la más votada (`fit_box`). En Peste del Este, 58 recogidas casan a 3,3 yardas. Hacen falta 4 recogidas en el mapa.
+- **Qué se mide.** Cada parada con sus 6 vecinas, y además las paradas de cada planta entre sí (`plant_stops`), para que la vuelta de una planta no encadene tramos pasando por paradas ajenas. Lo ya medido no se repite (`--todo` sí).
+- **Límites.** Depende de la versión instalada de PathLab (probado con la 3.1.0): si cambia por dentro, el arnés puede dejar de cargarlo. Solo carga el continente del mapa.
+
+**La vuelta de cada planta sale del planificador** (`laps` → `plant`, `pl` en `Farmeo.lua`). Para cada planta que tengan 3 paradas o más de la vuelta (y no todas), el planificador hace su propia vuelta con las mismas yardas (a pie, si están medidas) y sus rodeos. En el juego, `/oro gp planta <nombre>` usa esa (`r.pl[objeto]`); si no viene, la calcula como antes.
+
+**Lo que pilla de camino con la ocupación medida** (`Ruta.WayMin`). Para desviarse un poco a por una parada que no es del circuito hacía falta un 50 % de probabilidad; con la ocupación medida ninguna llega. Ahora basta la mitad de lo normal del mapa. Es lo que hace que en la vuelta de una planta se recoja lo demás que quede de paso (rodeo de menos de 40 yardas o del 30 % del tramo).
+
+**Peste del Este (1423), con las primeras vueltas (58 recogidas, 52 paradas).** 362 tramos medidos, todos con camino a pie. El terreno casi no estorba: la mitad de los tramos mide lo mismo que la recta y solo 11 se alargan más de un 30 %, casi todos hacia una parada (34, 40). La vuelta entera: 14.257 yardas a pie (12.766 en recta), unos 22 minutos. La de hojasueño: 12 paradas, 7.365 yardas (6.766 en recta), unos 10 minutos. Sin ocupación medida todavía (hacen falta más pasadas). Por validar en el juego: todo.
+
+## La vuelta de cada planta, el interruptor de paradas y el suelo de PathLab en el panel (décima tanda, 29/12)
+
+En la pestaña Mapas del panel:
+
+- **Vueltas por planta.** Bajo las herramientas hay una fila «Vuelta entera / Solo <planta>». Al elegir una planta se pinta en verde su vuelta (la de `/oro gp planta …`, `lap.plant` del planificador, `pl` en `Farmeo.lua`), numerada, con sus caminos medidos; la vuelta entera queda atenuada debajo.
+- **Activar / quitar.** La herramienta «Quitar» es ahora un interruptor: un clic saca la parada de la ruta (`borrar`) y otro clic sobre una quitada la devuelve. Con la vuelta de una planta elegida, el clic la quita o la devuelve **solo en esa vuelta**: se guarda en las ediciones como `plantas: {"<objeto>": {"off": [[x, y], …]}}` (`clean_edits`), `laps()` la respeta y la parada sigue en la vuelta entera. Con menos de tres paradas no hay vuelta: lo quitado no se aplica.
+- **Suelo de PathLab.** `oroboros_pathlab.py` lee la malla de PathLab (sus teselas, con `PackReader.read`) y pinta cada triángulo en una rejilla de 6 yardas (`GROUND` en `pathlab_harness.lua`): tierra, agua o nada. Sale `work/mapas/<mapa>_suelo.png` (rojo: sin suelo por el que andar; azul: agua; transparente: tierra), que el panel pinta sobre el mapa (botón «Ver suelo», `/api/mapas/<mapa>/suelo`). Tarda segundos. Peste del Este: 84 % tierra, 5 % agua, 11 % sin paso.
+- **Importar de PathLab** (botón, `POST /api/mapas/<mapa>/pathlab`): hace lo mismo que `python tools/oroboros_pathlab.py --find <WoW> --map <n>` (caja del mapa, tramos a pie que falten y suelo) y rehace la ruta. Necesita que el panel se haya arrancado con `--find`. `--suelo` en la línea de comandos saca solo la imagen.
+
+Límites: el suelo dice dónde hay malla, no si dos sitios están unidos (un cortado con suelo arriba y abajo sale todo como tierra); para eso están los tramos medidos, que son los que ordenan la vuelta. La imagen no cambia la ruta por sí sola. De PathLab no se copia nada al repositorio: la imagen y los tramos viven en `work/`.
+
+## Capas, competidores y lo que dicen los datos de la reaparición (undécima tanda, 30/12)
+
+**El fallo.** El 30/12 el jugador pasó por cuatro capas de las Tierras Devastadas en 18 minutos (lo apuntó LayerSwap) y Oroboros no notó ninguna. `RutaCapa.lua` miraba el quinto trozo del identificador de las criaturas, que en Forever cambia de una criatura a otra, así que dos criaturas nunca traían «el mismo número nuevo». La capa es el **tercer** trozo (el servidor), el mismo que usa LayerSwap. Además el juego avisa de los traslados con `SHARD_TRANSFER`: tras ese aviso basta una criatura.
+
+**Qué hace ahora** (`Oroboros/RutaCapa.lua`, `/oro capa`):
+
+- Numera las capas de cada mapa (1, 2, 3…; no son las letras de LayerSwap) y las recuerda un día.
+- Al cambiar, guarda las horas de las paradas de la capa que dejas y recupera las de la capa a la que llegas si ya estuviste (hasta dos horas). Una capa nueva empieza a cero. La vuelta en curso se suelta.
+- **Competidores**: `/oro capa rival` (jugador seleccionado, o con nombre) o el menú del clic derecho. Son los mismos rivales de la carrera (`OroborosDB.rivales`). Cuando uno apuntado aparece (objetivo, ratón o placa) se anota en la capa actual y se le mira la velocidad: 14 yardas por segundo es montura épica (cuenta 2; la normal 1; sin verlo montado 1,5). Cuentan tres horas.
+- **Ocupación en vivo** (`Capa.Look`, `Capa.Fill`): de los nodos mirados en la capa en los últimos 20 minutos (un nodo, una vez cada 4), cuántos tenían planta. Hacen falta 12 miradas.
+- Encima del panel, en pequeño: «Capa 2 · 12 % con planta · 2 rivales: Ana*, Luis». Al pasar el ratón o con `/oro capa`, todas las capas y cuál es la mejor: primero la de más ocupación medida (si difieren 5 puntos o más), luego la de menos competidores.
+- `/oro capa reset` (o `/oro ruta capa`) pone los contadores a cero a mano; `/oro capa auto` apaga el seguimiento.
+
+**Lo que dicen los datos** (Tierras Devastadas, 48 nodos, 6.100 apuntes; el estudio no está en el repositorio, solo sus conclusiones):
+
+- Tras recoger una planta, ese sitio no rebrota antes de 2 minutos (0 de 31 miradas entre 1 y 2 minutos). A partir de 2–4 minutos tiene planta el 16–25 % de las veces **y ahí se queda**: a los 5 minutos, a la media hora y a las horas es lo mismo. No hay un contador por sitio que «madure»: hay un fondo de plantas vivas que se reparten entre los sitios (unas 4,5 gromsanguinas vivas para 20 sitios, 3,4 flores de fuego para 16, 3,3 soleas para 12).
+- Una planta vista y no recogida dura poco: al volver a los 5–10 minutos sigue ahí el 9–16 % de las veces. Se la lleva otro.
+- La ocupación depende sobre todo de la gente: 9–10 % de 12 a 18 h, 15 % de 18 a 21 h y 27 % de 21 a 3 h. Triplica de la tarde a la noche. Por eso se mide en vivo por capa, y el planificador la da también por franja (`hours` de `learn_occ`, en la pestaña Mapas).
+- No se ha podido ver en los datos si recoger una planta hace salir otra en otro sitio (casi todas las miradas tienen una recogida cerca en el tiempo: no hay con qué comparar).
+- Fuera: AzerothCore da 900 s de reaparición a estas hierbas y 26 sitios de gromsanguina en la zona; Forever va claramente más rápido. En los foros de Classic se describe el mismo modelo de fondo común (la planta recogida vuelve en otro punto de la zona), sin cifras fiables.
+
+Lo que ya hacía el modelo (un mínimo de 2–3 minutos y después la ocupación de cada nodo) coincide con esto; no se han tocado sus números. Lo nuevo es no fiarse de una ocupación fija del mapa.
+
+Por validar en el juego: todo. Lo más dudoso: que el tercer trozo sea de verdad la capa (si salen cambios sin motivo, `OroborosDB.ruta.capas` los guarda), que `SHARD_TRANSFER` exista, que `GetUnitSpeed` dé la velocidad de otros jugadores y que la línea de encima del panel no estorbe.
+
+## Duodécima tanda (30/12): que no haga falta pulsar «Vacío»
+
+Lo pedido: al entrar un nodo en el minimapa se comprueba solo (verde si hay planta, gris si no), y si una planta que estaba deja de estar es que se la han llevado. Sin botón.
+
+Lo medido antes de tocar: de los vacíos apuntados el 30/12, 347 salieron del minimapa y 378 de pasar de largo o del botón. La lectura sí llega lejos (ha visto plantas en todos los tramos hasta 180 yardas), así que lo que fallaba no era el alcance sino cuándo se podía leer y cuándo se daba la parada por resuelta.
+
+- **Leer antes.** El juego solo contesta bajo el ratón, con el ratón quieto y sin botones pulsados. Antes se pedía un repaso entero (1 s) sin moverlo; ahora se mide fotograma a fotograma y basta una pausa de 0,3 s (`STILL_SECS`, `Mirar.StillFor`). Lo que impide leer cuando había algo que leer se cuenta en `OroborosDB.mirarNo` (`raton`, `boton`, `ventana`), para saber qué estorba de verdad.
+- **La parada a la que vas, primero.** `N.Wants` pone sus puntos por delante de los demás y los relee cada 12 s (`READ_TARGET`), no cada 45: si se la llevan de camino, se nota antes de llegar.
+- **Desviarte es decir «vacío»** (`veering` en `Ruta.lua`). Si la parada ha estado entera dentro de lo que enseña tu minimapa (`Mirar.View`: el alcance aprendido, sin pasar del 90 % del radio del zoom) y te alejas 30 yardas (`VEER`) desde lo más cerca que estuviste sin recoger nada, se marca vacía. Para la parada a la que vas vale todo lo que ves; para las demás, solo el alcance corto de siempre (80 yardas), porque de lejos no es seguro que las hayas mirado. No se aplica a las raras (loto negro).
+- **Competidores solos** (`Capa.Suspect`, `Capa.Accuse`). Cuando una planta que estaba a la vista desaparece sin cogerla tú, quedan apuntados en la capa los jugadores que hayas tenido delante en los 45 s anteriores y los que veas en los 30 s siguientes (objetivo, ratón encima o placa; el juego no da la posición de otros jugadores, así que «cerca» es «a la vista»). Llevan la marca `auto` y la cuenta `rob`; se quitan con `/oro capa olvidar <nombre>` y se apaga con `/oro capa solo`. `/oro capa rival` sin nombre ni objetivo apunta al jugador bajo el ratón.
+
+Límite que no se puede saltar: con el botón derecho pulsado para girar la cámara el juego no deja leer el minimapa. Ahí lo que resuelve la parada es desviarte.
+
+Por validar en el juego: todo. Lo más dudoso: que 0,3 s de ratón quieto basten para una lectura limpia, que desviarte 30 yardas no dé por vacías paradas que no habías mirado, y que los apuntados solos sean de verdad competidores.
+
+## Tramos por sentido y zonas que cierran lo medido (30/12)
+
+Dos cosas que PathLab no arreglaba solo:
+
+- **Cortados.** PathLab da por bueno bajar de un salto, y el tramo se medía en un solo sentido y se usaba en los dos. En Cuna del Invierno, 8 de 168 parejas miden distinto según el sentido (hasta un 40 % más al subir). Desde ahora `oroboros_pathlab.py` mide cada pareja en los dos sentidos y `real_graph` lleva cada uno con lo suyo; un tramo medido en uno solo (los de `/oro ruta medir` en el juego) sigue valiendo en los dos.
+- **Sitios por los que se puede pasar pero no quieres** (una cueva llena de bichos). Antes lo medido mandaba sobre las zonas prohibidas. Ahora un tramo medido que pisa una zona dibujada no se usa (`cut` de `real_graph`): la vuelta encadena los demás tramos medidos y, si no hay manera, rodea la zona como sin medir. Una parada dentro de la zona sigue siendo alcanzable (esa zona no cuenta para sus tramos).
+
+Límites: de cada camino se guardan 10 puntos, así que una zona muy fina puede colarse entre dos; dibújala ancha. El botón «Revés» del juego recorre los mismos puntos al revés, sin las yardas del otro sentido.

@@ -10,6 +10,8 @@ local DEFAULTS = {
     undercut      = 1,      -- cobre que se rebaja respecto al más barato ajeno
     ahCut         = 0.05,   -- comisión de la casa de subastas
     autoscan      = 1,      -- 1 = escaneo completo automático al abrir la subasta (si han pasado 15 min)
+    avisoCebos    = 1,      -- 1 = aviso de cebos al entrar con el banco (0 lo quita)
+    avisoVigilar  = 1,      -- 1 = aviso de vigilados al entrar (0 lo quita)
 }
 
 ----------------------------------------------------------------------
@@ -35,12 +37,23 @@ ns.HELP = {
         { "farmear", "dónde farmear a tu nivel" },
         { "ruta", "ruta de reaparición en el mapa (enciende o apaga)" },
         { "ruta vacio", "la siguiente parada no tiene nada" },
+        { "ruta reves", "la vuelta, en el otro sentido" },
+        { "ruta vuelta", "lo que mide la vuelta y cómo vas de ritmo" },
+        { "ruta modo", "en vuelta fija o a lo mejor de cada momento" },
+        { "carrera", "tus circuitos: tablón · apuesta · rival · copa" },
+        { "capa", "capas del mapa y competidores: rival · olvidar · reset" },
+        { "gp", "gran premio: /oro gp 5 · parar · zona · planta · lista" },
+        { "opciones", "todas las opciones (también en Ajustes → Addons)" },
         { "ruta externos", "con o sin los grupos de GatherMate2" },
+        { "ruta medir", "mide con PathLab el camino real entre paradas" },
         { "destellos", "brillo sobre la planta o veta que tienes al lado" },
-        { "nodos", "enciende o apaga la ruta y los destellos a la vez" },
+        { "nodos", "enciende o apaga la ruta (los destellos no)" },
         { "nodos boton", "quita o pone el botón de los nodos" },
         { "ruta alcance <yardas>", "distancia a la que ves un grupo" },
         { "cebos", "cebos y muros de la subasta" },
+        { "vaciadas", "qué publicar, qué día y a qué hora" },
+        { "vigilar", "recetas y objetos a su precio objetivo" },
+        { "vigilar <objeto> <oros>", "avisa cuando baje de ese precio" },
         { "import", "pegar una ruta hecha fuera del juego" },
     } },
     { "Subasta", {
@@ -171,12 +184,36 @@ local frame = CreateFrame("Frame")
 ns.eventFrame = frame
 local handlers = {}
 
--- Si el juego bloquea una acción de Oroboros, se apunta cuál (OroborosDB.blocked) y se avisa en el chat
+-- Miga: lo último delicado que ha hecho Oroboros (tocar un marco del juego). Si el juego bloquea algo, dice de dónde.
+function ns.Crumb(what)
+    ns.crumb = { what, GetTime and GetTime() or 0 }
+end
+
+-- Si el juego bloquea una acción de Oroboros, se apunta cuál (OroborosDB.blocked, y las diez últimas en
+-- OroborosDB.blockedLog, con la pila de llamadas, si había combate y la última miga) y se avisa en el chat.
+local BLOCK_QUIET = 60      -- s sin repetir el mismo aviso en el chat
+local lastSaid = {}
 local function onBlocked(kind)
     return function(addon, func)
         if addon ~= "Oroboros" then return end
-        if OroborosDB then OroborosDB.blocked = { t = time(), kind = kind, func = tostring(func) } end
-        ns.Print("el juego ha bloqueado " .. tostring(func) .. " (" .. kind .. "). Avísalo para corregirlo.")
+        func = tostring(func)
+        local combat = InCombatLockdown and InCombatLockdown() and true or false
+        local c, now = ns.crumb, GetTime and GetTime() or 0
+        local crumb = c and (now - c[2]) < 1 and c[1] or nil
+        local ok, stack = pcall(function() return debugstack and debugstack(2, 12, 0) or nil end)
+        local e = { t = time(), kind = kind, func = func, combat = combat, crumb = crumb,
+                    stack = ok and type(stack) == "string" and stack:sub(1, 1500) or nil }
+        if OroborosDB then
+            OroborosDB.blocked = e
+            local log = OroborosDB.blockedLog or {}
+            OroborosDB.blockedLog = log
+            log[#log + 1] = e
+            while #log > 10 do table.remove(log, 1) end
+        end
+        if lastSaid[func] and now - lastSaid[func] < BLOCK_QUIET and now >= lastSaid[func] then return end
+        lastSaid[func] = now
+        ns.Print("el juego ha bloqueado " .. func .. " (" .. kind .. (combat and ", en combate" or "")
+            .. (crumb and (", tras " .. crumb) or "") .. "). Avísalo para corregirlo.")
     end
 end
 
@@ -290,12 +327,24 @@ SlashCmdList.OROBOROS = function(msg)
         ns.FarmPanel.Toggle()
     elseif cmd == "ruta" then
         ns.Ruta.Command(rest)
+    elseif cmd == "carrera" then
+        ns.Carrera.Command(rest)
+    elseif cmd == "gp" then
+        ns.GP.Command(rest)
+    elseif cmd == "capa" then
+        ns.RutaCapa.Command(rest)
+    elseif cmd == "opciones" then
+        ns.Opciones.Command(rest)
     elseif cmd == "destellos" then
         ns.Destellos.Toggle()
     elseif cmd == "nodos" then
         ns.Nodos.Command(rest)
     elseif cmd == "cebos" then
         ns.CebosPanel.Toggle()
+    elseif cmd == "vaciadas" then
+        ns.VaciadasPanel.Toggle()
+    elseif cmd == "vigilar" then
+        ns.Vigilar.Command(rest)
     elseif cmd == "precio" and rest:lower() == "debug" then
         ns.PriceHistory.Debug()
     elseif cmd == "precio" then

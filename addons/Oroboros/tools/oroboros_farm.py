@@ -113,6 +113,17 @@ def _sell(ac, qty_h, prices):
     return items_h, saturated
 
 
+def _drain(qty, drains, ac, prices):
+    """Lo que dejaría de más vender en la vaciada (docs/vaciadas.md): {"extra", "items"} o None. No cambia el
+    orden de las zonas: es una orden de 24 h que puede no entrar."""
+    if not drains:
+        return None
+    import oroboros_vaciadas
+    val = {it: unit_value(it, ac, prices) for it in qty if it in drains}
+    total, rows = oroboros_vaciadas.extra(qty, drains, val)
+    return {"extra": total, "items": [list(r) for r in rows[:3]]} if total > 0 else None
+
+
 def node_qty(ac, name):
     """{itemID: cantidad esperada} por nodo con ese nombre, o None si AzerothCore no lo conoce."""
     lids = ac["nodes"].get(name)
@@ -138,7 +149,7 @@ def gather_skills():
     return _SKILLS
 
 
-def gathering(gm, ac, prices, profs):
+def gathering(gm, ac, prices, profs, drains=None):
     """Mapas de recolección ordenados por oro por hora. gm: gathermate.load.
     profs: {"herb": nivel, "mine": nivel} (nivel None = sin comprobar) o un conjunto {"herb", "mine"}.
     Fuera: los nodos por encima de tu nivel y los raros (Loto negro). Nodos por hora: GATHER_NPH, menos si el mapa
@@ -176,7 +187,7 @@ def gathering(gm, ac, prices, profs):
                 for it, x in q.items():
                     qty_h[it] = qty_h.get(it, 0) + nph * n / total * x
             items_h, saturated = _sell(ac, qty_h, prices)
-            out.append({"map": mapid, "kind": kind, "nodes": total, "nph": nph,
+            out.append({"map": mapid, "kind": kind, "nodes": total, "nph": nph, "drain": _drain(qty_h, drains, ac, prices),
                         "gph": sum(v for _, _, v in items_h), "top_items": items_h[:3],
                         "unvalued": sorted(unvalued), "saturated": saturated, "skill": skill,
                         "above_skill": sorted(above), "rare": sorted(rare), "unchecked": sorted(unchecked)})
@@ -275,11 +286,18 @@ def read_measured(archive, market):
     cls}}, …} y los totales del método anterior al 16/12, sin entrada ni salida: "mobs" y "gather"."""
     import json
     import sqlite3
-    out = {"mobs": [], "npcs": {}, "places": {}, "maps": {}, "gather": [], "visits": []}
+    out = {"mobs": [], "npcs": {}, "places": {}, "maps": {}, "gather": [], "visits": [], "qfix": None, "sales": {}}
     if not archive or not os.path.exists(archive):
         return out
+    import oroboros_ruta
     con = sqlite3.connect(archive)
     try:
+        out["qfix"] = oroboros_ruta.qfix(con)
+        try:        # lo cobrado en la subasta (libro del juego, todos los personajes): {objeto: [(t, unidades, cobre)]}
+            for it, t, q, total in con.execute("SELECT item_id, t, qty, total FROM trades WHERE op = 'SELL' ORDER BY t"):
+                out["sales"].setdefault(int(it), []).append((t, q or 0, total or 0))
+        except sqlite3.OperationalError:
+            pass
         for key, field in (("farm_places", "places"), ("farm_maps", "maps")):
             row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
             if row:
@@ -310,15 +328,19 @@ def read_measured(archive, market):
                             "copper": copper or 0, "items": {int(k): v for k, v in json.loads(items or "{}").items()},
                             "span": sp or 0})
     out["npcs"] = {n: {"name": name, "lvl": lvl, "cls": cls} for n, name, lvl, cls in npcs}
+    # lo recogido de nodos antes del arreglo del 26/12 estaba a la mitad (ver oroboros_ruta.qfix): se corrige aquí
+    cut = (out["qfix"] or {}).get("t") or 0
+    X = oroboros_ruta.GATHER_X
     for sub, zone, mapid, nodes, secs, items, sp in gat:
-        out["gather"].append({"sub": sub, "zone": zone, "map": mapid, "nodes": nodes or 0, "secs": secs or 0,
-                              "items": {int(k): v for k, v in json.loads(items or "{}").items()}, "span": sp or 0})
-    ints = lambda d: {int(k): v for k, v in (d or {}).items()}
+        out["gather"].append({"sub": sub, "zone": zone, "map": mapid, "nodes": nodes or 0, "secs": secs or 0, "span": sp or 0,
+                              "items": {int(k): v * (X if cut else 1) for k, v in json.loads(items or "{}").items()}})
+    ints = lambda d, x=1: {int(k): v * x for k, v in (d or {}).items()}
     for char, t0, t1, zone, mapid, secs, kills, nodes, subs in vis:
-        subs = {name: dict(b, items=ints(b["items"]), mobs={int(n): dict(m, items=ints(m["items"])) for n, m in b["mobs"].items()})
+        x = X if t0 < cut else 1
+        subs = {name: dict(b, items=ints(b["items"], x), mobs={int(n): dict(m, items=ints(m["items"])) for n, m in b["mobs"].items()})
                 for name, b in json.loads(subs or "{}").items()}
         out["visits"].append({"char": char, "t0": t0, "t1": t1, "zone": zone, "map": mapid, "secs": secs or 0,
-                              "kills": kills or 0, "nodes": nodes or 0, "subs": subs})
+                              "kills": kills or 0, "nodes": nodes or 0, "subs": subs, "x2": x > 1})
     return out
 
 
@@ -336,6 +358,7 @@ def chunks(meas):
     for v in meas.get("visits") or []:
         for name, b in v["subs"].items():
             out.append({"zone": v["zone"], "map": v["map"], "sub": name, "old": False, "secs": b["secs"], "kills": b["kills"],
+                        "x2": v.get("x2"),
                         "nodes": b["nodes"], "mobs": b["mobs"], "copper": b["copper"], "items": b["items"]})
     for m in meas.get("mobs") or []:
         out.append({"zone": m["zone"], "map": m.get("map"), "sub": m["sub"], "old": True, "kills": m["kills"], "nodes": 0,
@@ -388,7 +411,7 @@ def _top(qty, ac, prices, n=3):
     return sorted(rows, key=lambda x: -x[2])[:n]
 
 
-def measured_zones(meas, ac, prices):
+def measured_zones(meas, ac, prices, drains=None):
     """«Donde ya has farmeado»: por zona y, dentro, por subzona, criatura y lo recogido. Oro por hora = lo que cayó entre
     el tiempo desde que entras hasta que sales. Lo del método anterior va en filas aparte (old), siempre de confianza baja.
     Es la misma lista en la página y en /oro farmear."""
@@ -396,7 +419,9 @@ def measured_zones(meas, ac, prices):
     for c in chunks(meas):
         z = zones.setdefault((c["zone"] or "?", c["old"]), {
             "zone": c["zone"] or "?", "old": c["old"], "map": c["map"], "value": 0.0, "timed": 0.0, "secs": 0, "kills": 0,
-            "nodes": 0, "gathered": 0.0, "qty": {}, "gqty": {}, "subs": {}, "mobs": {}})
+            "nodes": 0, "gathered": 0.0, "qty": {}, "gqty": {}, "subs": {}, "mobs": {}, "copper": 0, "x2": False})
+        z["copper"] += c["copper"]
+        z["x2"] = z["x2"] or bool(c.get("x2"))
         vm, vg = chunk_value(c, ac, prices)
         s = z["subs"].setdefault(c["sub"] or z["zone"], {"sub": c["sub"] or z["zone"], "value": 0.0, "timed": 0.0, "secs": 0,
                                                        "kills": 0, "nodes": 0, "qty": {}})
@@ -415,6 +440,33 @@ def measured_zones(meas, ac, prices):
             for it, q in m["items"].items():
                 for d in (z["qty"], s["qty"], r["qty"]):
                     d[it] = d.get(it, 0) + q
+    # Lo cobrado de verdad (26/12): cada venta de la subasta desde la primera visita se reparte entre las zonas en
+    # proporción a lo que se sacó allí de ese objeto. Si se vendió más de lo sacado (comprado, fabricado), el resto no
+    # es de ninguna zona. Lo sacado y aún sin vender cuenta al precio de hoy.
+    first = min((v["t0"] for v in meas.get("visits") or []), default=None)
+    sold = {}
+    for it, rows in (meas.get("sales") or {}).items():
+        rows = [r for r in rows if first is not None and r[0] >= first]
+        if rows:
+            sold[it] = (sum(r[1] for r in rows), sum(r[2] for r in rows))
+    got = {}
+    for z in zones.values():
+        if not z["old"]:
+            for it, q in z["qty"].items():
+                got[it] = got.get(it, 0) + q
+    for z in zones.values():
+        z["sold"] = z["unsold"] = 0.0
+        z["sold_items"] = {}
+        if z["old"]:
+            continue
+        for it, q in z["qty"].items():
+            units, total = sold.get(it, (0, 0))
+            cash = total * q / max(got[it], units) if units else 0.0
+            left = max(0, got[it] - units) * q / got[it]
+            z["sold"] += cash
+            z["unsold"] += left * unit_value(it, ac, prices)
+            if cash:
+                z["sold_items"][it] = cash
     out = []
     for z in zones.values():
         mobs = []
@@ -433,6 +485,12 @@ def measured_zones(meas, ac, prices):
         conf = "baja" if z["old"] or z["secs"] < RATE_LOW_SECS else "media" if z["secs"] < RATE_HIGH_SECS else "alta"
         out.append({"zone": z["zone"], "old": z["old"], "map": z["map"], "value": z["value"], "secs": z["secs"],
                     "kills": z["kills"], "nodes": z["nodes"], "gph": _gph(z["timed"], z["secs"]), "confidence": conf,
+                    # cobrado + sin vender + las monedas que cayeron; None en lo antiguo, que no tiene fechas
+                    "sold": z["sold"], "unsold": z["unsold"],
+                    "real": None if z["old"] else z["sold"] + z["unsold"] + z["copper"],
+                    "gph_real": None if z["old"] else _gph(z["sold"] + z["unsold"] + z["copper"], z["secs"]),
+                    "sold_items": sorted(([it, round(c)] for it, c in z["sold_items"].items()), key=lambda r: -r[1])[:5],
+                    "x2": z["x2"], "drain": _drain(z["qty"], drains, ac, prices),
                     "visits": sum(1 for v in meas.get("visits") or [] if v["zone"] == z["zone"]) if not z["old"] else 0,
                     "top_items": _top(z["qty"], ac, prices), "subs": subs[:SUBS_MAX], "mobs": mobs,
                     "gather": {"nodes": z["nodes"], "value": z["gathered"], "items": _top(z["gqty"], ac, prices, 20)}})
@@ -539,16 +597,16 @@ def gather_kinds(professions):
     return out
 
 
-def farm_plan(ac, gm, prices, chars, meas, explore_n=10, gather_n=5):
+def farm_plan(ac, gm, prices, chars, meas, explore_n=10, gather_n=5, drains=None):
     """Bloque «farm» del plan: lo medido (común) y, por personaje, «por explorar» y «recolección»."""
     by = per_npc(mob_rows(meas))
-    out = {"zones": measured_zones(meas, ac, prices), "visits": last_visits(meas, ac, prices),
+    out = {"zones": measured_zones(meas, ac, prices, drains), "visits": last_visits(meas, ac, prices),
            "has_ac": ac is not None, "has_gm": gm is not None, "chars": {}}
     for ck, c in chars.items():
         level = c.get("level")
         explore = combine(estimate(ac, prices, level), by, ac, prices)[:explore_n] if ac and level else []
         kinds = gather_kinds(c.get("professions"))
-        gather = gathering(gm, ac, prices, kinds)[:gather_n] if ac and gm and kinds else []
+        gather = gathering(gm, ac, prices, kinds, drains)[:gather_n] if ac and gm and kinds else []
         out["chars"][ck] = {"level": level, "kinds": sorted(kinds), "skills": kinds, "explore": explore, "gather": gather}
     return out
 
@@ -644,6 +702,7 @@ def item_ids(farm):
         rows += c["explore"] + c["gather"]
     for r in rows:
         ids.update(it for it, _, _ in r["top_items"])
+        ids.update(x[0] for x in (r.get("drain") or {}).get("items", ()))
     return ids
 
 
@@ -665,8 +724,41 @@ def route(archive, market, gm_base, ac, prices, farm, meas=None):
     rate = farm.get("rate") or {}
     maps = set(picks) | {v["map"] for v in (meas or {}).get("visits") or [] if v.get("map")}
     maps |= {g["map"] for c in farm["chars"].values() for g in c["gather"]}
-    return oroboros_ruta.build(points, picks, sizes, lambda i: unit_value(i, ac, prices), rate.get("gph"), node_items,
-                               kinds, maps)
+    val = lambda i: unit_value(i, ac, prices)
+    work = os.path.dirname(os.path.abspath(archive)) if archive else None
+    if work and picks:          # lo que el panel necesita para rehacer la ruta al editarla (pestaña Mapas)
+        oroboros_ruta.write_base(work, market, points, node_items, val, picks, rate.get("gph"), kinds, maps)
+    edits = oroboros_ruta.load_edits(work) if work else {}
+    out = oroboros_ruta.build(points, picks, sizes, val, rate.get("gph"), node_items, kinds, maps, edits,
+                              oroboros_ruta.read_obs(archive, market), oroboros_ruta.read_paths(archive, market))
+    if work:
+        oroboros_ruta.save_params(work, out)
+    return out
+
+
+def patch_ruta(path, ruta):
+    """Cambia solo el bloque `ruta` de un Farmeo.lua ya escrito (lo usa el panel al editar los mapas). Devuelve
+    False si el archivo no existe o no es de los nuestros."""
+    import oroboros_ruta
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().split("\n")
+    except OSError:
+        return False
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines or lines[-1] != "}" or not lines[0].startswith("-- Generado por tools/oroboros_farm.py"):
+        return False
+    new = oroboros_ruta.lua_lines(ruta)
+    if "ruta = {" in lines:
+        i = lines.index("ruta = {")
+        j = lines.index("},", i)
+        lines[i:j + 1] = new
+    else:
+        lines[-1:] = new + ["}"]
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return True
 
 
 def for_plan(data, archive, ac_dir=None, wow_path=None, farmeo_path=None):
@@ -685,7 +777,7 @@ def for_plan(data, archive, ac_dir=None, wow_path=None, farmeo_path=None):
         prices.setdefault(i, {"value": None, "vol": None}).update(vendor=it.get("vendor_sell"), quality=it.get("quality"))
     meas = read_measured(archive, data.market)
     farm = farm_plan(ac, gm, prices, {k: {"level": c["level"], "professions": data.professions.get(k, {})}
-                                      for k, c in data.chars.items()}, meas)
+                                      for k, c in data.chars.items()}, meas, drains=getattr(data, "drains", None))
     farm["places"], farm["maps"] = meas["places"], meas["maps"]
     farm["rate"] = farm_rate(meas, ac, prices, (getattr(data, "catalog", None) or {}).get("farm_overhead"))
     ruta = route(archive, data.market, base, ac, prices, farm, meas)
